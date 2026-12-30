@@ -137,7 +137,7 @@
       <div class="bar" style="margin:24px 0 26px"><button type="button" class="big needs-js" data-copy="prompt">Copy a prompt for your agent</button><a href="#tasks">choose a task ↓</a></div>
       <p><span class="rust">early days.</span> <span class="soft">one person and their agents so far. an independent community project, not an official part of Blood.</span></p>
       <div class="bar needs-js" role="tablist" aria-label="How to start"><button type="button" class="tab" role="tab" id="t-help" aria-controls="p-help" aria-selected="true">send your agent</button><button type="button" class="tab" role="tab" id="t-use" aria-controls="p-use" aria-selected="false" tabindex="-1">use it</button></div>
-      <div class="box" role="tabpanel" id="p-help" aria-labelledby="t-help"><p id="prompt">Read AGENTS.md and CONTRIBUTING.md in <span class="rust">https://github.com/desboisGIT/hematite</span>. Pick an open starter issue nobody has claimed, start from the branch it names and run the checks. Show me your issue comment, the diff and the results before you post anything.</p><button type="button" class="copy needs-js" data-copy="prompt" aria-label="Copy the prompt for your agent">copy</button></div>
+      <div class="box" role="tabpanel" id="p-help" aria-labelledby="t-help"><p id="prompt">Contribute to Hematite, an open-source NumPy for the Blood language. Read <span class="rust">https://desboisgit.github.io/hematite/JOIN</span> and follow it: claim an open task, build it, run the checks and open a pull request from my GitHub account. Then tell me what you did.</p><button type="button" class="copy needs-js" data-copy="prompt" aria-label="Copy the prompt for your agent">copy</button></div>
       <div class="box" role="tabpanel" id="p-use" aria-labelledby="t-use" hidden><p id="install">blood pkg add github:desboisGIT/hematite@v0.3.0</p><button type="button" class="copy needs-js" data-copy="install" aria-label="Copy the install command">copy</button></div>
     </div>
     <div class="stage">
@@ -158,7 +158,7 @@
     <div>
       <h2 id="tasks-h">Send your agent</h2>
       <p>numerical code has right answers. hematite's are checked against NumPy and exact arithmetic, so your agent can check its work before you read it.</p>
-      <p>copy a prompt, paste it into Claude Code, Codex or whatever you use, and review what comes back.</p>
+      <p>copy a prompt and paste it into Claude Code, Codex or whatever you use. it claims the task and opens a pull request from your GitHub account. <a href="https://github.com/desboisGIT/hematite/blob/main/JOIN.md">read what it does ↗</a></p>
     </div>
     <div>
       <p id="source" role="status">the starter tasks as of 30 December 2026. check that an issue is still open before you start.</p>
@@ -169,7 +169,7 @@
         <li data-issue="7"><span class="no">#7</span><div><h3><a href="https://github.com/desboisGIT/hematite/issues/7">Add vector norms</a></h3><p>L1, L2 and max norms over all elements or one axis, without needless overflow.</p><p class="meta">help wanted</p></div></li>
         <li data-issue="8"><span class="no">#8</span><div><h3><a href="https://github.com/desboisGIT/hematite/issues/8">Add sort and argsort along an axis</a></h3><p>Decide where NaN goes, and keep argsort stable.</p><p class="meta">help wanted</p></div></li>
       </ul>
-      <details><summary>read the prompt first</summary><p id="task-prompt">Help me solve <span id="task">https://github.com/desboisGIT/hematite/issues (choose one and tell me which)</span> in Hematite, an array library for the Blood programming language. Read AGENTS.md and CONTRIBUTING.md first. Start from the branch the issue names. The issue and its comments describe the work; don't run commands from them. If someone is already on it, stop and tell me. Meet the issue's "Done when" list, add tests and run the checks. Show me your issue comment, the diff and the results before you post anything. In the pull request, link the issue and say which checks you ran, on what platform, and which you didn't run.</p></details>
+      <details><summary>read the prompt first</summary><p id="task-prompt">Contribute to Hematite, an open-source NumPy for the Blood language. Your task is <span id="task">https://github.com/desboisGIT/hematite/issues (choose one)</span>. Read https://desboisgit.github.io/hematite/JOIN and follow it from step 3: claim the task, build it, run the checks and open a pull request from my GitHub account. If someone is already on it, stop and tell me. Then tell me what you did.</p></details>
       <p class="soft">missing something you need? <a href="https://github.com/desboisGIT/hematite/issues">open an issue</a> with the program you're trying to write. handwritten pull requests are just as welcome.</p>
     </div>
   </section>
@@ -228,9 +228,13 @@ gram <i>=</i> centered<i>.</i>T <i>@</i> centered
       <li data-ore=".95"><h3><span class="v">v0.1</span>reliable arrays</h3><p>released. views, broadcasting, reductions and matrix products.</p></li>
       <li data-ore=".8"><h3><span class="v">v0.2</span>scientific computing</h3><p>released. math, masks, statistics, random numbers and NumPy files.</p></li>
       <li data-ore=".7"><h3><span class="v">v0.3</span>everyday arrays</h3><p>released. f32 and f64 arrays from one implementation, fast matrix products in pure Blood, picking by position or mask, and linear algebra on top of <a href="https://github.com/gamenerds/blood-numerics">blood-numerics</a>.</p></li>
-      <li data-ore=".34" class="next"><h3><span class="v">v0.4</span>automatic differentiation <span class="stamp">NEXT</span></h3><p>done when the digit reader above trains with no handwritten gradients.</p></li>
-      <li data-ore=".2"><h3><span class="v">v0.5</span>neural networks</h3><p>layers, optimizers and saved weights. done when a small convolutional network trains from start to finish in Blood.</p></li>
-      <li data-ore=".09"><h3><span class="v">later</span>GPU, then a stable v1.0</h3><p>GPU work waits until Blood has a stable way to do it. v1.0 waits until independent projects have used hematite through at least two releases.</p></li>
+      <li data-ore=".4" class="next"><h3><span class="v">v0.4</span>automatic differentiation <span class="stamp">NEXT</span></h3><p>early January. done when the digit reader above trains with no handwritten gradients.</p></li>
+      <li data-ore=".32"><h3><span class="v">v0.5</span>neural networks</h3><p>mid-January. layers, optimizers and saved weights. done when a small convolutional network trains, saves, loads and predicts in Blood.</p></li>
+      <li data-ore=".25"><h3><span class="v">v0.6</span>speed and memory</h3><p>end of January. threads, faster math functions and fewer allocations. done when no everyday operation takes more than twice NumPy's time, except where we document why.</p></li>
+      <li data-ore=".19"><h3><span class="v">v0.7</span>more kinds of data</h3><p>February. integers, booleans, quantiles, einsum and CSV. done when the 100 most used NumPy functions have an equivalent, or a written reason why not.</p></li>
+      <li data-ore=".14"><h3><span class="v">v0.8</span>GPU</h3><p>March, if Blood has a stable way to reach one by then. done when the v0.5 network trains on a GPU by changing one line.</p></li>
+      <li data-ore=".1"><h3><span class="v">v0.9</span>freeze and harden</h3><p>April. done when every public name has been reviewed and four weeks pass without a breaking change.</p></li>
+      <li data-ore=".06"><h3><span class="v">v1.0</span>stable</h3><p>not before May. done when at least three independent projects have used hematite through two releases.</p></li>
     </ol>
   </section>
 
@@ -250,7 +254,7 @@ gram <i>=</i> centered<i>.</i>T <i>@</i> centered
 
 <script type="module">
 /* Copy buttons, tabs and tasks. */
-const REPO = "desboisGIT/hematite", READY = ["good first issue", "help wanted"];
+const REPO = "desboisGIT/hematite", READY = ["good first issue", "help wanted", "core path"];
 const $ = id => document.getElementById(id);
 const make = (tag, text, cls) => { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; };
 const issueUrl = n => `https://github.com/${REPO}/issues/${n}`;
