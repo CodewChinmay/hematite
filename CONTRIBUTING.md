@@ -1,0 +1,76 @@
+# Contributing to Hematite
+
+A useful issue includes the Blood version, OS, CPU architecture, provider,
+input shapes, strides, a small reproducer and the expected and actual
+result. For numerical differences, include the tolerance and reference
+calculation. Remove private input data.
+
+## Local verification
+
+Install Blood 0.0.28 with the bundled std-store and Clang 16+. To run
+native examples and comparisons, use Accelerate on macOS or install LP64
+OpenBLAS on Linux. For example, on Ubuntu install `libopenblas-dev`.
+The oracle and benchmark driver use Python 3.13 or later with NumPy 2.6.0.
+The library itself is written in Blood.
+
+```sh
+blood pkg fetch
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install numpy==2.6.0
+make verify
+```
+
+| Command | Coverage |
+|---|---|
+| `blood test` | Development loop. The compiler can reuse cached tests. |
+| `make check` | Frozen check, lint, development, release, guarded native and 256 seeds per generated property |
+| `make check SEEDS=4096` | Extended property run. The separate seed pass selects seeded tests only. |
+| `blood test --engine native --asan` | Additional native AddressSanitizer run |
+| `make examples` | Check the README code against the source, then build and execute all three programs |
+| `make consumer` | Install the local Git HEAD into an isolated consumer, run it and expect compiler rejection for a dangling view and for aliased output |
+| `make compare` | Release build and deterministic differential checks against NumPy and math.fsum |
+| `make benchmark` | Release timings with correctness checks. See [the methodology](benchmarks/README.md). |
+
+The consumer target uses committed source. Rerun it after committing
+your edits. The other targets examine your working tree. Keep the
+library package free of native capability grants and executable entry
+points. Test-only Python lives outside the library code. The native
+programs opt in explicitly in separate manifests.
+
+## Reproducing numerical failures
+
+[The driver](validation/compare.py) constructs input buffers in NumPy,
+sends original f64 bit patterns and transform descriptions to
+[the Blood binary](validation/main.blood), and independently performs
+the operations in NumPy. It compares all dimensions before values.
+Exact cases compare non-NaN bits and NaN positions. Matrix and sum/mean
+comparisons on bounded random inputs use an absolute and relative
+tolerance of 1e-12 each. The cancellation corpus uses two ulps against
+`math.fsum` and is limited to dyadic residuals surrounded by opposite
+large powers of two. It is an empirical test of compensation.
+
+The default seed is 20261230. For a longer run use
+`make compare ROUNDS=1024`. Replay with
+`python3 validation/compare.py --seed 20261230 --rounds 128 --case 0`,
+substituting the options printed on failure. For a Blood property use
+`blood test --release --seed 17` or the replay token reported by a VM
+test. Reduce the input and keep a regression in the sibling
+`*_tests.blood` file.
+
+## Changes and releases
+
+1. Read the [release criteria](docs/ACCEPTANCE.md). Check `blood pkg search`
+   and `blood map --sig` for existing functionality. Prefer small changes
+   with a demonstrated use case. Keep helpers private and public errors
+   recoverable.
+2. Add tests for changed behavior. For kernel work, profile the actual
+   operation, compare old and new builds on the same host and publish
+   accuracy, timing and allocation evidence. Record tradeoffs and failed
+   approaches in [the engineering log](docs/ENGINEERING.md).
+3. Update public contracts and executable examples together. Run
+   `make verify` and submit a focused pull request with the verification
+   commands and platform. Both hosted systems must pass.
+4. For a release, tag the exact verified commit, push that tag, then add
+   the public tag in a fresh consumer with a separate package cache.
+   Run the portable and native examples and confirm the locked commit.

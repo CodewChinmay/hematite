@@ -101,3 +101,22 @@ remains mandatory.
 - All three examples ran. The downstream compiler rejected both dangling
   views and overlapping input and output borrows. Added both negative
   compile checks and raw platform measurements to CI.
+
+## 2026-12-30 · 15:27–18:04 · Release candidate evidence
+
+- All 32 local tests passed in development, release, guarded native and
+  AddressSanitizer runs. All five generated properties passed 4,096
+  release seeds each. Native examples and both consumer lifetime checks
+  passed. A fresh package cache resolved the public Git revision and the
+  native consumer produced the expected predictions.
+- [CI for b80a2e8](https://github.com/desboisGIT/hematite/actions/runs/52780738805)
+  passed on macOS arm64 with Accelerate and Linux x86-64 with OpenBLAS.
+  The [report and raw data](../benchmarks/README.md) include all three
+  machines. The hosted Mac's small broadcast case varied from 5.13 to
+  15.57 µs. A local profile attributed 23 of 26 mapped samples to the
+  vector loop and 3 to row addressing. The anomaly did not reproduce
+  on the local Mac or Linux. No additional special case was justified.
+- Remaining limits include explicit provider selection, scalar handling
+  of arbitrary strides, allocation of view metadata, slow portable BLAS,
+  finite intermediate overflow and a pre-alpha compiler. GPU and
+  differentiation remain future work.
