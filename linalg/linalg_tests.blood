@@ -1,0 +1,143 @@
+namespace hematite_linalg
+
+// The provider for products inside these tests. The package itself needs none.
+priv fn times(a: hematite.View<f64>, b: hematite.View<f64>) -> hematite.Tensor<f64> fails { hematite.Error, blas.Error } {
+    provide { hematite.Portable } { a.matmul(b)? }
+}
+
+priv fn largest(a: hematite.View<f64>) -> f64 fails { hematite.Error } {
+    if a.is_empty() { return 0.0 }
+    a.abs().view().reduce(.Max)?
+}
+
+priv fn gap(a: hematite.View<f64>, b: hematite.View<f64>) -> f64 fails { hematite.Error } {
+    largest(a.sub(b)?.view())?
+}
+
+priv fn identity_gap(q: hematite.View<f64>) -> f64 fails { hematite.Error, blas.Error } {
+    let g = times(q.transpose()?, q)?
+    let one = hematite.Tensor.eye<f64>(g.shape()[0])?
+    gap(g.view(), one.view())?
+}
+
+test "solve, inverse and determinant agree on well conditioned systems" (seed: u64, mut t: std.Tape) {
+    let n = 1 + t.pick(24)
+    let rng = std.rand.seeded(seed)
+    let noise = hematite.Tensor.normal<f64>([n, n], mut rng)?
+    // A dominant diagonal keeps the condition number small.
+    let shift = hematite.Tensor.eye<f64>(n)?.view().mul(hematite.Tensor.scalar<f64>(4.0 * n.to_f64()).view())?
+    let a = noise.view().add(shift.view())?
+    let x = hematite.Tensor.normal<f64>([n, 3], mut rng)?
+    let b = times(a.view(), x.view())?
+    assert gap(solve(a.view(), b.view())?.view(), x.view())? < 1.0e-12
+    let one = solve(a.view(), b.view().select(1, 0)?)?
+    assert one.shape() == [n]
+    assert gap(one.view(), x.view().select(1, 0)?)? < 1.0e-12
+    let product = times(a.view(), inverse(a.view())?.view())?
+    assert gap(product.view(), hematite.Tensor.eye<f64>(n)?.view())? < 1.0e-12
+    // Transposing exercises a strided view and leaves the determinant unchanged.
+    let d = determinant(a.view())?
+    assert (determinant(a.view().transpose()?)? / d - 1.0).abs() < 1.0e-12
+}
+
+test "factorizations rebuild their matrix with orthonormal vectors" (seed: u64, mut t: std.Tape) {
+    let m = 1 + t.pick(18)
+    let n = 1 + t.pick(18)
+    let k = std.num.min(m, n)
+    let rng = std.rand.seeded(seed)
+    let a = hematite.Tensor.normal<f64>([m, n], mut rng)?
+    let f = qr(a.view())?
+    assert f.q.shape() == [m, k] && f.r.shape() == [k, n]
+    assert gap(times(f.q.view(), f.r.view())?.view(), a.view())? < 1.0e-12
+    assert identity_gap(f.q.view())? < 1.0e-12
+    for i in 0..k { for j in 0..std.num.min(i, n) { assert f.r.get([i.to_i64(), j.to_i64()])? == 0.0 } }
+    let s = svd(a.view())?
+    assert s.u.shape() == [m, k] && s.values.shape() == [k] && s.vt.shape() == [k, n]
+    let scaled = s.u.view().mul(s.values.view())?
+    assert gap(times(scaled.view(), s.vt.view())?.view(), a.view())? < 1.0e-12
+    assert identity_gap(s.u.view())? < 1.0e-12
+    assert identity_gap(s.vt.view().transpose()?)? < 1.0e-12
+    for i in 1..k { assert s.values.as_slice()[i - 1] >= s.values.as_slice()[i] }
+    assert s.values.as_slice()[k - 1] >= 0.0
+}
+
+test "symmetric eigenvectors and Cholesky rebuild their matrix" (seed: u64, mut t: std.Tape) {
+    let n = 1 + t.pick(18)
+    let rng = std.rand.seeded(seed)
+    let x = hematite.Tensor.normal<f64>([n + 4, n], mut rng)?
+    let a = times(x.view().transpose()?, x.view())?
+    let e = eigen_symmetric(a.view())?
+    assert identity_gap(e.vectors.view())? < 1.0e-12
+    let left = times(a.view(), e.vectors.view())?
+    let right = e.vectors.view().mul(e.values.view())?
+    assert gap(left.view(), right.view())? < 1.0e-11
+    for i in 1..n { assert e.values.as_slice()[i - 1] <= e.values.as_slice()[i] }
+    let l = cholesky(a.view())?
+    assert gap(times(l.view(), l.view().transpose()?)?.view(), a.view())? < 1.0e-12 * largest(a.view())?
+}
+
+test "least squares leaves a residual orthogonal to the columns" (seed: u64, mut t: std.Tape) {
+    let n = 1 + t.pick(8)
+    let m = n + 1 + t.pick(20)
+    let rng = std.rand.seeded(seed)
+    let a = hematite.Tensor.normal<f64>([m, n], mut rng)?
+    let b = hematite.Tensor.normal<f64>([m], mut rng)?
+    let f = least_squares(a.view(), b.view())?
+    assert f.x.shape() == [n] && f.rank == n && f.singular_values.shape() == [n]
+    let rest = b.view().sub(times(a.view(), f.x.view())?.view())?
+    assert largest(times(a.view().transpose()?, rest.view())?.view())? < 1.0e-11
+}
+
+test "least squares picks the shortest answer when columns repeat" {
+    let a = hematite.Tensor.from_vec<f64>([3, 2], [1.0, 1.0, 2.0, 2.0, 3.0, 3.0])?
+    let b = hematite.Tensor.from_vec<f64>([3], [2.0, 4.0, 6.0])?
+    let f = least_squares(a.view(), b.view())?
+    assert f.rank == 1
+    for x in f.x.as_slice() { assert (x - 1.0).abs() < 1.0e-14 }
+    assert (try least_squares(a.view(), b.view(), .Some(-1.0))) is .Err(.InvalidTolerance)
+    assert (try least_squares(a.view(), b.view(), .Some(std.f64.NAN))) is .Err(.InvalidTolerance)
+}
+
+test "unsuitable input returns a typed error" {
+    let wide = hematite.Tensor.ones<f64>([2, 3])?
+    let two = hematite.Tensor.ones<f64>([2, 2])?
+    let line = hematite.Tensor.ones<f64>([3])?
+    let bad = hematite.Tensor.from_vec<f64>([2, 2], [1.0, std.f64.NAN, 0.0, 1.0])?
+    let far = hematite.Tensor.from_vec<f64>([2], [1.0, std.f64.INFINITY])?
+    let one = hematite.Tensor.eye<f64>(2)?
+    assert (try solve(two.view(), two.view())) is .Err(.Singular)
+    assert (try inverse(two.view())) is .Err(.Singular)
+    assert determinant(two.view())? == 0.0
+    assert (try solve(wide.view(), two.view())) is .Err(.NotSquare)
+    assert (try solve(two.view(), line.view())) is .Err(.Rows)
+    assert (try solve(line.view(), line.view())) is .Err(.Rank)
+    assert (try solve(one.view(), far.view())) is .Err(.NotFinite)
+    assert (try solve(one.view(), hematite.Tensor.scalar<f64>(1.0).view())) is .Err(.Rank)
+    assert (try determinant(bad.view())) is .Err(.NotFinite)
+    assert (try svd(bad.view())) is .Err(.NotFinite)
+    assert (try qr(bad.view())) is .Err(.NotFinite)
+    assert (try eigen_symmetric(bad.view())) is .Err(.NotFinite)
+    assert (try eigen_symmetric(wide.view())) is .Err(.NotSquare)
+    assert (try least_squares(bad.view(), two.view())) is .Err(.NotFinite)
+    let negative = hematite.Tensor.from_vec<f64>([2, 2], [1.0, 2.0, 2.0, 1.0])?
+    assert (try cholesky(negative.view())) is .Err(.NotPositiveDefinite)
+}
+
+test "empty matrices keep their shapes" {
+    let none = hematite.Tensor.zeros<f64>([0, 0])?
+    let tall = hematite.Tensor.zeros<f64>([3, 0])?
+    let flat = hematite.Tensor.zeros<f64>([0, 3])?
+    assert determinant(none.view())? == 1.0
+    assert solve(none.view(), flat.view())?.shape() == [0, 3]
+    assert inverse(none.view())?.shape() == [0, 0]
+    assert cholesky(none.view())?.shape() == [0, 0]
+    assert eigen_symmetric(none.view())?.vectors.shape() == [0, 0]
+    let s = svd(tall.view())?
+    assert s.u.shape() == [3, 0] && s.values.shape() == [0] && s.vt.shape() == [0, 0]
+    assert svd(flat.view())?.vt.shape() == [0, 3]
+    let q = qr(tall.view())?
+    assert q.q.shape() == [3, 0] && q.r.shape() == [0, 0]
+    let f = least_squares(tall.view(), hematite.Tensor.ones<f64>([3])?.view())?
+    assert f.x.shape() == [0] && f.rank == 0
+    assert least_squares(flat.view(), hematite.Tensor.zeros<f64>([0])?.view())?.x.as_slice() == [0.0, 0.0, 0.0]
+}

@@ -50,6 +50,32 @@ def sensors():
     print("sensors: means, sample SD, peak scores, correlations and CSV handling passed")
 
 
+def regression():
+    payload = (DATA / "regression.csv").read_bytes()
+    got = run("regression", payload)
+    x = np.genfromtxt(io.BytesIO(payload), skip_header=1, delimiter=",")
+    x = x[np.isfinite(x).all(axis=1)]
+    if got["rows"] != 59 or got["skipped"] != 1 or got["terms"][-1] != "intercept" or got["outcome"] != "heating":
+        raise AssertionError("incorrect regression input")
+    y = x[:, -1].copy()
+    design = np.column_stack([x[:, :-1], np.ones(len(x))])
+    # Independent route: normal equations on centered, scaled predictors.
+    mid, spread = design[:, :-1].mean(axis=0), design[:, :-1].std(axis=0)
+    z = (design[:, :-1] - mid) / spread
+    slopes = np.linalg.solve(z.T @ z, z.T @ (y - y.mean())) / spread
+    beta = np.append(slopes, y.mean() - slopes @ mid)
+    rest = y - design @ beta
+    variance = rest @ rest / (len(y) - design.shape[1])
+    np.testing.assert_allclose(got["coefficients"], beta, rtol=1e-11)
+    np.testing.assert_allclose(got["standard_errors"], np.sqrt(np.diag(np.linalg.inv(design.T @ design)) * variance), rtol=1e-10)
+    np.testing.assert_allclose(got["r_squared"], 1 - rest @ rest / ((y - y.mean()) ** 2).sum(), rtol=1e-12)
+    np.testing.assert_allclose(got["residual_sd"], np.sqrt(variance), rtol=1e-12)
+    for bad in (b"y\n1\n2\n3\n", b"a,b,y\n1,2,3\n2,3,4\n4,4,4\n",
+                b"a,b,y\n1,2,3\n2,4,4\n3,6,4\n4,8,1\n5,10,2\n"):
+        refuse("regression", bad)
+    print("regression: coefficients, standard errors, fit and refusals passed")
+
+
 def decay():
     payload = (DATA / "decay.csv").read_bytes()
     t, y = np.loadtxt(io.BytesIO(payload), skiprows=1, delimiter=",").T
@@ -97,5 +123,6 @@ def heat():
 
 if __name__ == "__main__":
     sensors()
+    regression()
     decay()
     heat()

@@ -1,0 +1,37 @@
+// Linear algebra probe. Reads two NPY files, the first preceded by its length as
+// eight little-endian bytes. Writes each result the same way.
+namespace validation.linear
+
+fn put(mut out: Vec<u8>, x: hematite.Tensor<f64>) fails { hematite.Error } {
+    let bytes = x.view().to_npy()?
+    out.push_u64_le(bytes.len())
+    out.push_bytes(bytes)
+}
+
+pub fn main() fails { std.sys.IoError, hematite.Error, hematite_linalg.Error } {
+    provide { std.sys.Host } {
+        let input = std.sys.Stdio.read_all_bytes(64 * 1024 * 1024)?
+        let bytes: [u8] = input.view_of()
+        let split = 8 + std.bytes.load_u64_le(bytes, 0)
+        let a = hematite.Tensor.from_npy<f64>(bytes[8..split])?
+        let b = hematite.Tensor.from_npy<f64>(bytes[split..])?
+        let out: Vec<u8> = []
+        let f = hematite_linalg.least_squares(a.view(), b.view())?
+        put(mut out, f.x)?
+        put(mut out, f.singular_values)?
+        let q = hematite_linalg.qr(a.view())?
+        put(mut out, q.q)?
+        put(mut out, q.r)?
+        let s = hematite_linalg.svd(a.view())?
+        put(mut out, s.u)?
+        put(mut out, s.values)?
+        put(mut out, s.vt)?
+        if a.shape()[0] == a.shape()[1] {
+            put(mut out, hematite_linalg.solve(a.view(), b.view())?)?
+            let e = hematite_linalg.eigen_symmetric(a.view())?
+            put(mut out, e.values)?
+            put(mut out, e.vectors)?
+        }
+        std.sys.Stdio.write_out(out)?
+    }
+}

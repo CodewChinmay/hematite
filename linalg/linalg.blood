@@ -1,0 +1,171 @@
+namespace hematite_linalg
+
+/// Every input is checked before any work starts.
+@derive(Copy, std.Eq, std.Show)
+pub enum Error {
+    /// A matrix argument has the wrong number of axes.
+    Rank { expected: u64, actual: u64 },
+    /// The operation needs as many rows as columns.
+    NotSquare { rows: u64, columns: u64 },
+    /// The right-hand side needs one row for each row of the matrix.
+    Rows { expected: u64, actual: u64 },
+    /// NaN or infinity in the input.
+    NotFinite,
+    /// No unique solution exists.
+    Singular,
+    NotPositiveDefinite,
+    NotConverged,
+    /// A tolerance is negative or NaN.
+    InvalidTolerance,
+}
+
+priv struct Matrix {
+    data: Vec<f64>
+    rows: u64
+    columns: u64
+}
+
+priv fn refuse(e: linalg.Error) -> Error {
+    match e {
+        .Singular => .Singular,
+        .NotPositiveDefinite => .NotPositiveDefinite,
+        .NotConverged => .NotConverged,
+    }
+}
+
+priv fn matrix(a: hematite.View<f64>) -> Matrix fails { Error } {
+    if a.rank() != 2 { fail .Rank { expected: 2, actual: a.rank() } }
+    if !a.is_finite().all() { fail .NotFinite }
+    Matrix { rows: a.shape()[0], columns: a.shape()[1], data: a.to_tensor().into_vec() }
+}
+
+priv fn square(a: hematite.View<f64>) -> Matrix fails { Error } {
+    let m = matrix(a)?
+    if m.rows != m.columns { fail .NotSquare { rows: m.rows, columns: m.columns } }
+    m
+}
+
+// One column for a vector, otherwise the columns of the matrix.
+priv fn right_side(b: hematite.View<f64>, rows: u64) -> Matrix fails { Error } {
+    if b.rank() != 1 && b.rank() != 2 { fail .Rank { expected: 2, actual: b.rank() } }
+    if b.shape()[0] != rows { fail .Rows { expected: rows, actual: b.shape()[0] } }
+    if !b.is_finite().all() { fail .NotFinite }
+    let columns: u64 = if b.rank() == 1 { 1 } else { b.shape()[1] }
+    Matrix { rows, columns, data: b.to_tensor().into_vec() }
+}
+
+// Solvers return exactly the number of elements their shape says.
+priv fn tensor(shape: [u64], move data: Vec<f64>) -> hematite.Tensor<f64> {
+    let made: Option<hematite.Tensor<f64>> = try hematite.Tensor.from_vec<f64>(shape, data)
+    let .Some(t) = made else { assert false }
+    t
+}
+
+// Solvers store vectors as rows. Return them as columns.
+priv fn columns(rows: [f64], count: u64, size: u64) -> hematite.Tensor<f64> {
+    let data = Vec.with_capacity<f64>(rows.len())
+    for i in 0..size { for j in 0..count { data.push(rows[j * size + i]) } }
+    tensor([size, count], data)
+}
+
+/// Solve a x = b for a square matrix. `b` is one vector or a matrix of columns,
+/// and the result has the shape of `b`. Fails with `Singular` on an exact zero pivot.
+/// A nearly singular matrix gives a result with large error, as in NumPy.
+pub fn solve(a: hematite.View<f64>, b: hematite.View<f64>) -> hematite.Tensor<f64> fails { Error } {
+    let m = square(a)?
+    let rhs = right_side(b, m.rows)?
+    let x = linalg.solve(m.data, rhs.data, m.rows, rhs.columns) catch { e => fail refuse(e) }
+    tensor(b.shape(), x)
+}
+
+/// Inverse of a square matrix. Prefer `solve` when you only need a product with the inverse.
+pub fn inverse(a: hematite.View<f64>) -> hematite.Tensor<f64> fails { Error } {
+    let m = square(a)?
+    let x = linalg.inv(m.data, m.rows) catch { e => fail refuse(e) }
+    tensor(a.shape(), x)
+}
+
+/// The determinant can overflow or underflow for large matrices. The empty matrix has determinant 1.
+pub fn determinant(a: hematite.View<f64>) -> f64 fails { Error } {
+    let m = square(a)?
+    linalg.det(m.data, m.rows)
+}
+
+/// Lower triangular L with a = L Lᵀ. Reads the lower triangle of `a` only.
+pub fn cholesky(a: hematite.View<f64>) -> hematite.Tensor<f64> fails { Error } {
+    let m = square(a)?
+    let x = linalg.cholesky(m.data, m.rows) catch { e => fail refuse(e) }
+    tensor(a.shape(), x)
+}
+
+pub struct LeastSquares {
+    /// Shape of the right-hand side with its rows replaced by the columns of the matrix.
+    pub x: hematite.Tensor<f64>
+    /// Number of singular values counted as nonzero.
+    pub rank: u64
+    /// Singular values, largest first.
+    pub singular_values: hematite.Tensor<f64>
+}
+
+/// The x that minimizes |a x - b| for each column of `b`, and the shortest such x when there are many.
+/// Singular values up to `tolerance` times the largest count as zero. The default is
+/// machine precision times the longer side, as in NumPy.
+pub fn least_squares(a: hematite.View<f64>, b: hematite.View<f64>, tolerance: Option<f64> = .None) -> LeastSquares fails { Error } {
+    let m = matrix(a)?
+    let rhs = right_side(b, m.rows)?
+    let cut = tolerance ?? (std.f64.EPSILON * std.num.max(m.rows, m.columns).to_f64())
+    if !(cut >= 0.0) { fail .InvalidTolerance }
+    let f = linalg.lstsq(m.data, rhs.data, m.rows, m.columns, rhs.columns, cut) catch { e => fail refuse(e) }
+    let linalg.Lstsq { x, rank, values, .. } = f
+    let shape = b.shape().to_vec()
+    shape[0] = m.columns
+    let count = values.len()
+    LeastSquares { x: tensor(shape, x), rank, singular_values: tensor([count], values) }
+}
+
+pub struct Qr {
+    /// Orthonormal columns, shape [m, k] with k the shorter side.
+    pub q: hematite.Tensor<f64>
+    /// Upper triangular, shape [k, n].
+    pub r: hematite.Tensor<f64>
+}
+
+/// a = Q R. Signs are not normalized and can differ from other libraries.
+pub fn qr(a: hematite.View<f64>) -> Qr fails { Error } {
+    let m = matrix(a)?
+    let linalg.Qr { q, r, k } = linalg.qr(m.data, m.rows, m.columns, false)
+    Qr { q: tensor([m.rows, k], q), r: tensor([k, m.columns], r) }
+}
+
+pub struct Svd {
+    /// Left vectors as columns, shape [m, k] with k the shorter side.
+    pub u: hematite.Tensor<f64>
+    /// Largest first, never negative.
+    pub values: hematite.Tensor<f64>
+    /// Right vectors as rows, shape [k, n].
+    pub vt: hematite.Tensor<f64>
+}
+
+/// a = U diag(values) Vᵀ. Signs of paired vectors can differ from other libraries.
+pub fn svd(a: hematite.View<f64>) -> Svd fails { Error } {
+    let m = matrix(a)?
+    let f = linalg.svd(m.data, m.rows, m.columns) catch { e => fail refuse(e) }
+    let linalg.Svd { u, values, v, few } = f
+    Svd { u: columns(u, few, m.rows), values: tensor([few], values), vt: tensor([few, m.columns], v) }
+}
+
+pub struct Eigen {
+    /// Smallest first.
+    pub values: hematite.Tensor<f64>
+    /// Column i belongs to value i. Columns are orthonormal.
+    pub vectors: hematite.Tensor<f64>
+}
+
+/// Eigenvalues and vectors of a symmetric matrix. Reads the lower triangle of `a` only,
+/// so an asymmetric matrix is treated as if its lower triangle were mirrored.
+pub fn eigen_symmetric(a: hematite.View<f64>) -> Eigen fails { Error } {
+    let m = square(a)?
+    let f = linalg.eigh(m.data, m.rows) catch { e => fail refuse(e) }
+    let linalg.Eigh { values, rows } = f
+    Eigen { values: tensor([m.rows], values), vectors: columns(rows, m.rows, m.rows) }
+}

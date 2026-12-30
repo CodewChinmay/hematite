@@ -44,6 +44,7 @@ examples: | build
 	blood build --frozen examples.sensors.main -o build/sensors
 	blood build --frozen examples.decay.main -o build/decay
 	blood build --frozen examples.heat.main -o build/heat
+	blood build --frozen examples.regression.main -o build/regression
 	$(PYTHON) validation/apps.py
 
 compare: | build
@@ -53,6 +54,8 @@ compare: | build
 	$(PYTHON) validation/compare.py --science --rounds $(ROUNDS)
 	blood build --release --frozen validation.products.main -o build/products
 	$(PYTHON) validation/products.py
+	blood build --release --frozen validation.linear.main -o build/linear
+	$(PYTHON) validation/linear.py
 	blood build --frozen validation.files.main -o build/files
 	$(PYTHON) validation/files.py
 
@@ -74,6 +77,9 @@ consumer:
 	blood run --release consumer.sensors.main < "$$root/examples/data/sensors.csv"; \
 	blood run --release consumer.decay.main < "$$root/examples/data/decay.csv"; \
 	blood run --release consumer.heat.main > heat.json; \
+	blood pkg add "file://$$root" --rev "$$revision" --path linalg --name hematite_linalg; \
+	sed 's/namespace examples/namespace consumer/' "$$root/examples/regression.blood" > regression.blood; \
+	blood run --release consumer.regression.main < "$$root/examples/data/regression.csv"; \
 	cp "$$root/validation/escape.blood.txt" escape.blood; \
 	if blood check >check.log 2>&1; then echo "dangling view was accepted"; exit 1; fi; \
 	grep view_escapes check.log; \
@@ -85,5 +91,9 @@ consumer:
 benchmark: | build
 	blood build --release --frozen benchmarks.main -o build/measure
 	blood build --release --frozen benchmarks.science.main -o build/measure-science
+	blood build --release --frozen benchmarks.elements.main -o build/measure-elements
+	blood build --release --frozen benchmarks.products.main -o build/measure-products
 	$(PYTHON) benchmarks/baseline.py
-	$(PYTHON) benchmarks/run.py --baseline build/measure-v01
+	$(PYTHON) benchmarks/run.py --baseline build/measure-v02 --science-baseline build/measure-science-v02
+	./build/measure-elements
+	./build/measure-products

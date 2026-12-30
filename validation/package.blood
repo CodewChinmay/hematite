@@ -3,6 +3,7 @@ Package {
     entry: "validation.main"
     deps: [
         Dep { name: "hematite" }
+        Dep { name: "hematite_linalg" }
         Dep { name: "blas", source: .Blood }
         Dep { name: "blas.cblas", source: .Blood, allow_ffi: true }
     ]
