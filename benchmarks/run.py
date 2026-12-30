@@ -45,10 +45,39 @@ def numpy_samples(op, n, iterations, samples):
     a = ((index % 17) - 8) * 0.125
     b = ((index % 13) - 6) * 0.125
     out = np.empty_like(a)
-    if op == "sum":
+    if op in ("sum", "sum_t"):
+        x = a.T if op == "sum_t" else a
+
         def step():
-            return np.sum(a)
+            return np.sum(x)
         expected = sum(a.ravel().tolist())
+    elif op == "copy_t":
+        x = a.T
+
+        def step():
+            return x.copy(order="C")
+        expected = np.swapaxes(a, 0, 1)
+    elif op == "columns":
+        def step():
+            return a.sum(axis=0)
+        expected = np.einsum("ij->j", a)
+    elif op == "center":
+        def step():
+            return a - a.mean(axis=0, keepdims=True)
+        expected = a - np.einsum("ij->j", a) / n
+    elif op == "std":
+        def step():
+            return a.std(axis=0)
+        expected = np.sqrt(np.einsum("ij,ij->j", a, a) / n - (np.einsum("ij->j", a) / n) ** 2)
+    elif op == "cov":
+        def step():
+            return np.cov(a, rowvar=False, ddof=0)
+        means = a.mean(axis=0)
+        expected = np.einsum("ij,ik->jk", a, a) / n - np.outer(means, means)
+    elif op == "exp":
+        def step():
+            return np.exp(a)
+        expected = np.expm1(a) + 1
     elif op == "matmul":
         def step():
             return np.matmul(a, b, out=out)
@@ -65,7 +94,10 @@ def numpy_samples(op, n, iterations, samples):
             return np.add(x, y, out=out)
         expected = np.subtract(x, -y)
 
-    np.testing.assert_array_equal(step(), expected)
+    if op in SCIENCE:
+        np.testing.assert_allclose(step(), expected, rtol=1e-12, atol=1e-12, equal_nan=False)
+    else:
+        np.testing.assert_array_equal(step(), expected)
     for _ in range(3):
         step()
     times = []
@@ -86,10 +118,18 @@ def blood_samples(binary, op, n, iterations, samples):
     return list(times), list(allocations)
 
 
+SCIENCE = ("std", "cov", "exp")
+
+
 def workloads():
     for op in ("add", "allocate", "row", "reverse", "sum"):
         for n, iterations in ((128, 128), (1024, 8)):
             yield op, n, iterations
+    for op in ("columns", "center", "sum_t", "copy_t", "std", "exp"):
+        for n, iterations in ((128, 32), (1024, 3)):
+            yield op, n, iterations
+    for n, iterations in ((32, 32), (128, 1)):
+        yield "cov", n, iterations
     for n, iterations in ((128, 50), (512, 5)):
         yield "matmul", n, iterations
         yield "direct", n, iterations
@@ -99,6 +139,7 @@ def workloads():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=Path("build/measure"))
+    parser.add_argument("--science-binary", type=Path, default=Path("build/measure-science"))
     parser.add_argument("--baseline", type=Path, help="interleave a previous build")
     parser.add_argument("--samples", type=int, default=9)
     parser.add_argument("--only", nargs="+", help="restrict measurement to named workloads")
@@ -107,14 +148,17 @@ def main():
     if args.samples < 1:
         parser.error("--samples must be positive")
     result = {"environment": metadata(), "samples": args.samples, "warmup": 3, "rows": []}
+    if args.baseline == Path("build/measure-v01"):
+        from baseline import REVISION
+        result["environment"]["baseline_revision"] = REVISION
     print(json.dumps(result["environment"]), flush=True)
     for op, n, iterations in workloads():
         if args.only and op not in args.only:
             continue
-        variants = {"hematite": args.binary}
+        variants = {"hematite": args.science_binary if op in SCIENCE else args.binary}
         if op == "direct":
             variants = {"cblas": args.binary}
-        if args.baseline:
+        if args.baseline and op not in (*SCIENCE, "direct"):
             variants["baseline"] = args.baseline
         if op not in ("reference", "direct"):
             variants["numpy"] = None

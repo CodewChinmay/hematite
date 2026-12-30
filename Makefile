@@ -76,5 +76,7 @@ consumer:
 
 .PHONY: benchmark
 benchmark: | build
-	blood build --frozen benchmarks.main -o build/measure
-	$(PYTHON) benchmarks/run.py
+	blood build --release --frozen benchmarks.main -o build/measure
+	blood build --release --frozen benchmarks.science.main -o build/measure-science
+	$(PYTHON) benchmarks/baseline.py
+	$(PYTHON) benchmarks/run.py --baseline build/measure-v01

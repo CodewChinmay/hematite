@@ -1,0 +1,74 @@
+namespace benchmarks.science
+
+@derive(Copy, std.Eq)
+priv enum Job { Std, Cov, Exp }
+
+@inline(never)
+priv fn step(job: Job, x: hematite.View, mut z: hematite.Tensor) -> f64 fails { hematite.Error } {
+    z = match job {
+        .Std => x.stddev_axis(0)?,
+        .Cov => x.covariance(0)?,
+        .Exp => x.exp(),
+    }
+    z.as_slice()[0].black_box()
+}
+
+// Independent arithmetic is exact on this bounded dyadic input before
+// the final square root. Check exp against expm1 on the same small domain.
+priv fn verify(job: Job, a: [f64], z: [f64], n: u64) {
+    if job == .Exp {
+        assert z.len() == a.len()
+        for i in 0..a.len() { assert (z[i] - (1.0 + a[i].expm1())).abs() < 1e-12 }
+        return
+    }
+    if job == .Std { assert z.len() == n } else { assert z.len() == n * n }
+    for i in 0..z.len() {
+        let j = if job == .Std { i } else { i / n }
+        let k = i % n
+        let sx = 0.0
+        let sy = 0.0
+        let xy = 0.0
+        for row in 0..n {
+            let x = a[row * n + j]
+            let y = a[row * n + k]
+            sx += x
+            sy += y
+            xy += x * y
+        }
+        let m = n.to_f64()
+        let covariance = xy / m - (sx / m) * (sy / m)
+        let expected = if job == .Std { covariance.sqrt() } else { covariance }
+        assert (z[i] - expected).abs() < 1e-12
+    }
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow, hematite.Error } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        assert args.len() == 4
+        let job: Job = match args[0] {
+            "std" => .Std, "cov" => .Cov, "exp" => .Exp,
+            _ => { assert false; .Std },
+        }
+        let n = std.num.parse_u64(args[1])?
+        let iterations = std.num.parse_u64(args[2])?
+        let samples = std.num.parse_u64(args[3])?
+        assert n >= 1 && n <= 4096 && iterations > 0 && samples > 0
+        let data = Vec.with_capacity<f64>(n * n)
+        for i in 0..n * n { data.push(((i % 17).to_f64() - 8.0) * 0.125) }
+        let a = hematite.Tensor.from_vec([n, n], move data)?
+        let x = a.view()
+        let z = hematite.Tensor.scalar(0.0)
+        let _ = step(job, x, mut z)?
+        verify(job, a.as_slice(), z.as_slice(), n)
+        for i in 0..3 { let _ = step(job, x, mut z)? }
+        for sample in 0..samples {
+            let allocs = std.perf.heap_allocs()
+            let start = std.perf.now_ns()
+            for i in 0..iterations { let _ = step(job, x, mut z)? }
+            let elapsed = std.perf.now_ns() - start
+            let count = std.perf.heap_allocs() - allocs
+            std.sys.Stdio.write_out("$elapsed $count\n")?
+        }
+    }
+}

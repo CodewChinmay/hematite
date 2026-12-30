@@ -260,3 +260,20 @@ remains mandatory.
   eigenmode was 3e-15 over all 825 cells after 40 steps. Blood required
   transferring the temporary view by move into the padding helper.
   Verification includes the application programs in a downstream package.
+
+## 2026-12-30 · 19:03 · Measure the unoptimized application kernels
+
+- [Application CI](https://github.com/desboisGIT/hematite/actions/runs/52818933097)
+  passed on Linux and macOS. Extend the benchmark to build the same
+  shared driver against the untouched v0.1.0 library. Keep new statistics
+  and exponential functions in a separate executable.
+- M4, nine samples, 1024² medians before optimization. Column sums
+  957 µs versus NumPy 133, centering 1,361 versus 312, transposed sum
+  2,419 versus 125 and transposed copy 2,137 versus 794. The transpose
+  profiles attributed 84% to offset decoding for sum and 90% to flat
+  addressing for copy. Column sums spent 99% in stripe and accumulate.
+- Standard deviation took 3,694 µs against NumPy 575 at 1024². Moments
+  and sampling accounted for 95% of mapped samples. At 128², covariance
+  took 1,453 µs against 36, with 97% of mapped samples in the pair loop.
+  It repeats centering and division for every pair. Measure replacing
+  this repeated work without changing the compensated default.
