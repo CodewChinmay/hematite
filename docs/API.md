@@ -276,12 +276,13 @@ let slope = g.value(slopes[0])?
 ```
 
 `input` copies an array into the graph and returns a `Node`, a small handle. `value` borrows the array behind a node.
-`add`, `sub`, `mul` and `div` broadcast like the array methods. `neg`, `pow` with a fixed exponent, and `sum` over all elements complete
-the set so far. [Issues in the v0.4 milestone](https://github.com/desboisGIT/hematite/milestone/1) add the rest.
+`add`, `sub`, `mul`, `div`, `sum`, `reduce`, `reduce_axis` and `matmul` work like the array methods of the same name. `neg` and `pow` with a
+fixed exponent complete the set so far. `gradient` needs a `blas` provider, such as `hematite.Portable`, even when the graph has no product. [Issues in the v0.4 milestone](https://github.com/desboisGIT/hematite/milestone/1) add the rest.
 
 `gradient(loss, wanted)` needs a loss that holds one value. It returns one node per wanted node, with the same shape. The gradient is
 zero where the loss does not depend on the node. Because gradients are nodes, you can take the gradient of a gradient.
 
+- Elements tied for the smallest or largest of their group share its slope equally.
 - The slope of `x^0` is zero everywhere. Other slopes that are infinite or NaN are returned as they are, such as `x^0.5` at 0.
 - A failed operation adds nothing to the graph.
 - A node belongs to the graph that returned it. In another graph it is `UnknownNode` if that graph is smaller, and otherwise it

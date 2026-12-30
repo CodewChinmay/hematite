@@ -14,6 +14,11 @@ priv enum Step {
     Power { a: Node, exponent: f64 }
     SumTo { a: Node }
     Spread { a: Node }
+    // `axis` is the rank of `a` when every axis was reduced.
+    Fold { a: Node, op: Reduction, axis: u64 }
+    Shape { a: Node }
+    Flip { a: Node }
+    Product { a: Node, b: Node }
 }
 
 priv struct Entry<T> {
@@ -65,9 +70,31 @@ pub fn Graph.sum<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> 
     record(mut g, y, .SumTo { a })
 }
 
+/// Reduce all elements to one value. Equal smallest or largest elements share the gradient equally.
+pub fn Graph.reduce<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, op: Reduction) -> Node fails { Error } {
+    let x = g.value(a)?
+    let axis = x.rank()
+    let y = Tensor.scalar<T>(x.reduce(op)?)
+    record(mut g, y, .Fold { a, op, axis })
+}
+
+/// Reduce along one axis. Equal smallest or largest elements of a group share its gradient equally.
+pub fn Graph.reduce_axis<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, axis: i64, op: Reduction, dims: Dimensions = .Drop) -> Node fails { Error } {
+    let x = g.value(a)?
+    let at = axis_index(axis, x.rank())?
+    let y = x.reduce_axis(axis, op, dims)?
+    record(mut g, y, .Fold { a, op, axis: at })
+}
+
+/// Matrix product for the same shapes as `View.matmul`: vectors, matrices, and stacks of matrices that broadcast.
+pub fn Graph.matmul<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, b: Node) -> Node needs { blas.Blas } fails { Error, blas.Error } {
+    let y = g.value(a)?.matmul(g.value(b)?)?
+    record(mut g, y, .Product { a, b })
+}
+
 /// The gradient of `loss`, which must hold one value, for each of the `wanted` nodes. Each result has the shape
 /// of its node, and is zero where the loss does not depend on it. The results are nodes, so they can be differentiated too.
-pub fn Graph.gradient<T: Element + Copy + std.Storable>(mut g: Graph<T>, loss: Node, wanted: [Node]) -> Vec<Node> fails { Error } {
+pub fn Graph.gradient<T: Element + Copy + std.Storable>(mut g: Graph<T>, loss: Node, wanted: [Node]) -> Vec<Node> needs { blas.Blas } fails { Error, blas.Error } {
     let size = g.value(loss)?.len()
     if size != 1 { fail .NotOneValue { size } }
     for n in wanted { g.value(n)? }
@@ -118,11 +145,15 @@ priv fn needs_any(step: Step, needed: [bool]) -> bool {
         .Power { a } => needed[a.at],
         .SumTo { a } => needed[a.at],
         .Spread { a } => needed[a.at],
+        .Fold { a } => needed[a.at],
+        .Shape { a } => needed[a.at],
+        .Flip { a } => needed[a.at],
+        .Product { a, b } => needed[a.at] || needed[b.at],
     }
 }
 
 // Inputs always come before the values made from them, so one pass each way is enough.
-priv fn backward<T: Element + Copy + std.Storable>(mut g: Graph<T>, loss: Node, wanted: [Node]) -> Vec<Node> fails { Error } {
+priv fn backward<T: Element + Copy + std.Storable>(mut g: Graph<T>, loss: Node, wanted: [Node]) -> Vec<Node> needs { blas.Blas } fails { Error, blas.Error } {
     let count = loss.at + 1
     let needed = Vec.filled(count, false)
     for n in wanted { if n.at < count { needed[n.at] = true } }
@@ -147,7 +178,7 @@ priv fn backward<T: Element + Copy + std.Storable>(mut g: Graph<T>, loss: Node, 
 }
 
 // Pass the slope `s` of the value `y` on to the inputs of `y`.
-priv fn pull<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, s: Node, needed: [bool], mut slopes: Vec<Option<Node>>) fails { Error } {
+priv fn pull<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, s: Node, needed: [bool], mut slopes: Vec<Option<Node>>) needs { blas.Blas } fails { Error, blas.Error } {
     match g.entries[y.at].step {
         .Input => {},
         .Pair { op, a, b } => {
@@ -183,6 +214,89 @@ priv fn pull<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, s: Node
             give(mut g, a, widen(mut g, s, shape)?, mut slopes)?
         },
         .Spread { a } => give(mut g, a, s, mut slopes)?,
+        .Fold { a, op, axis } => give(mut g, a, unfold(mut g, y, s, a, op, axis)?, mut slopes)?,
+        .Shape { a } => {
+            let shape = g.value(a)?.shape().to_vec()
+            give(mut g, a, reshaped(mut g, s, shape)?, mut slopes)?
+        },
+        .Flip { a } => give(mut g, a, flip(mut g, s)?, mut slopes)?,
+        .Product { a, b } => pull_product(mut g, s, a, b, needed, mut slopes)?,
+    }
+}
+
+// The slope of a reduction for its input. It broadcasts to the shape of `a`.
+priv fn unfold<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, s: Node, a: Node, op: Reduction, axis: u64) -> Node fails { Error } {
+    let shape = g.value(a)?.shape().to_vec()
+    let kept = shape.clone()
+    for i in 0..kept.len() { if axis == kept.len() || axis == i { kept[i] = 1 } }
+    let t = reshaped(mut g, s, kept)?
+    match op {
+        .Sum => widen(mut g, t, shape)?,
+        .Mean => {
+            // The input holds as many elements per result as the reduced axes are long.
+            let count: u64 = 1
+            for i in 0..kept.len() { if axis == kept.len() || axis == i { count *= shape[i] } }
+            widen(mut g, g.div(t, number(mut g, count.to_f64()))?, shape)?
+        },
+        .Min | .Max => {
+            let best = g.value(y)?.to_tensor()
+            best.reshape(kept)?
+            let part = shares(g.value(a)?, best.view(), axis)?
+            g.mul(t, record(mut g, part, .Input))?
+        },
+    }
+}
+
+// One divided by the number of tied elements where x equals the best of its group, and zero elsewhere.
+// A group whose best is NaN has no equal element, so its shares are 0 / 0.
+priv fn shares<T: Element + Copy + std.Storable>(x: View<T>, best: View<T>, axis: u64) -> Tensor<T> fails { Error } {
+    let one = Tensor.scalar<T>(Element.narrow<T>(1.0))
+    let zero = Tensor.scalar<T>(Element.narrow<T>(0.0))
+    let hits = x.compare(.Eq, best)?.where(one.view(), zero.view())?
+    let ties = if axis == x.rank() { Tensor.scalar<T>(hits.view().sum()) } else { hits.view().reduce_axis(axis.to_i64(), .Sum, .Keep)? }
+    hits.view().div(ties.view())?
+}
+
+priv fn reshaped<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, shape: [u64]) -> Node fails { Error } {
+    if std.slice.eq(g.value(a)?.shape(), shape) { return a }
+    let y = g.value(a)?.to_tensor()
+    y.reshape(shape)?
+    record(mut g, y, .Shape { a })
+}
+
+// Swap the last two axes.
+priv fn flip<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } {
+    let x = g.value(a)?
+    let order: Vec<u64> = []
+    for i in 0..x.rank() { order.push(i) }
+    order.swap(x.rank() - 1, x.rank() - 2)
+    let y = x.permute(order)?.to_tensor()
+    record(mut g, y, .Flip { a })
+}
+
+// For y = a b the slopes are s b^T and a^T s. A vector is first written as the row or
+// column that the product used. `give` adds up the broadcast stacks.
+priv fn pull_product<T: Element + Copy + std.Storable>(mut g: Graph<T>, s: Node, a: Node, b: Node, needed: [bool], mut slopes: Vec<Option<Node>>) needs { blas.Blas } fails { Error, blas.Error } {
+    let left = g.value(a)?.shape().to_vec()
+    let right = g.value(b)?.shape().to_vec()
+    let row = left.len() == 1
+    let column = right.len() == 1
+    let x = if row { reshaped(mut g, a, [1, left[0]])? } else { a }
+    let z = if column { reshaped(mut g, b, [right[0], 1])? } else { b }
+    let given = g.value(s)?.shape()
+    let own: u64 = if row && column { 0 } else if row || column { 1 } else { 2 }
+    let shape = given[0..given.len() - own].to_vec()
+    shape.push(if row { 1 } else { left[left.len() - 2] })
+    shape.push(if column { 1 } else { right[right.len() - 1] })
+    let t = reshaped(mut g, s, shape)?
+    if needed[a.at] { give(mut g, a, g.matmul(t, flip(mut g, z)?)?, mut slopes)? }
+    if needed[b.at] {
+        let part = g.matmul(flip(mut g, x)?, t)?
+        if column {
+            let dims = g.value(part)?.shape().to_vec()
+            part = reshaped(mut g, part, dims[0..dims.len() - 1])?
+        }
+        give(mut g, b, part, mut slopes)?
     }
 }
 
