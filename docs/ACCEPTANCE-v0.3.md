@@ -13,8 +13,9 @@ criteria and the reason in the log before applying it.
 2. **Two element types.** `Tensor<T>` and `View<T>` for f32 and f64 from one implementation. Integer and
    complex arrays, and mixing types in one operation, stay out.
 3. **Indexing.** Select positions along an axis by index and by mask, and write a view into a slice of a tensor.
-4. **Linear algebra.** Solve, least squares, QR, SVD and symmetric eigenvalues over f64 matrices, in a separate
-   package so that the core keeps its single dependency. Reuse blood-numerics' solvers.
+4. **Linear algebra.** Solve, least squares, QR, SVD and symmetric eigenvalues, as part of `hematite`. Reuse
+   blood-numerics' solvers, pinned to a release. That package has no dependencies, capabilities or FFI.
+   *Changed on 2026-12-30:* first planned as a separate package. See the [log](ENGINEERING.md).
 
 Defer automatic differentiation, neural networks, GPU, sparse arrays, threads and fancy index broadcasting.
 

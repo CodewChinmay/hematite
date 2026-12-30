@@ -375,3 +375,14 @@ remains mandatory.
   Ratios on the M4 range from 0.72 to 1.09 over 30 workloads.
 - Not done yet: the f32 network, hosted CI timings for f32, and NumPy
   comparisons of f32 statistics and math.
+
+## 2026-12-30 · 22:25 · Linear algebra moves into the core
+
+- **Criterion changed before the code.** The v0.3 contract put linear algebra in a separate package
+  to keep one core dependency. Blood 0.0.28 cannot install a subfolder package that
+  depends on its repository's root package. A second repository would make people install and
+  match two versions. The owner chose the core.
+- **Cost.** blood-numerics' `linalg` at v0.3.2 becomes the second dependency. It is pure Blood with caps [] and no
+  dependencies of its own. Its cache takes 508 KB and the first fetch took 2.3 s here.
+- **Rule from now on.** A core dependency must be pure Blood, have no capabilities or FFI, and be pinned
+  to a release.
