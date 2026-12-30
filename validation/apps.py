@@ -127,7 +127,13 @@ def network():
     table = np.loadtxt("examples/digits/data/digits.csv", delimiter=",")
     x, labels = table[:, :64], table[:, 64].astype(int)
     with tempfile.TemporaryDirectory() as tmp:
-        got = json.loads(subprocess.check_output(["build/network", "examples/digits/data/digits.csv", tmp], timeout=60))
+        command = ["build/network", "examples/digits/data/digits.csv", tmp]
+        errors = json.loads(subprocess.check_output([*command, "check"], timeout=60))
+        for dtype, limit in (("f32", 1e-5), ("f64", 1e-12)):
+            if not 0 <= errors[dtype] <= limit:
+                raise AssertionError(f"first gradient differs from manual reference: {errors}")
+        print(f"network: maximum absolute errors on the first batch {errors}")
+        got = json.loads(subprocess.check_output(command, timeout=60))
         w1, b1, w2, b2 = (np.load(Path(tmp) / f"{name}.npy") for name in ("w1", "b1", "w2", "b2"))
     if [w.dtype for w in (w1, b1, w2, b2)] != [np.float32] * 4 or w1.shape != (64, 32) or w2.shape != (32, 10):
         raise AssertionError("incorrect weights")
@@ -141,7 +147,7 @@ def network():
         # NumPy works in f64 here, so allow one digit on the border between two classes.
         if abs(got[name] * len(part) - part.sum()) > 1.001:
             raise AssertionError(f"{name}: {got[name]} but NumPy finds {part.mean()}")
-    if got["held_out_accuracy"] < 0.88:
+    if not got["held_out_accuracy"] >= 325 / 360 or right[1437:].sum() < 325:
         raise AssertionError(f"the network did not learn: {got}")
     print(f"network: f32 weights give the same loss and accuracy in NumPy, {right[1437:].sum()} of 360 held-out digits")
 

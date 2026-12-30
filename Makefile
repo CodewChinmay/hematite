@@ -61,6 +61,7 @@ examples: | build
 	blood build --frozen examples.decay.main -o build/decay
 	blood build --frozen examples.heat.main -o build/heat
 	blood build --frozen examples.regression.main -o build/regression
+	blood test --release --frozen digits.digits_tests
 	blood build --release --frozen digits.network.main -o build/network
 	$(PYTHON) validation/apps.py
 
