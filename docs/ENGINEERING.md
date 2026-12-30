@@ -401,7 +401,7 @@ remains mandatory.
   The digits package also exports one symbol for the browser build, which this program does not use.
 - **Migration.** `tools/migrate_v03.py` rewrites the v0.2.0 examples. Seven programs print the same bytes as under v0.2.0 and the
   migrated example tests pass.
-- Not done yet: older Blood toolchains and the v0.3.0 release.
+- Not tested on Blood versions before 0.0.28.
 
 ## 2026-12-30 · 22:34 · Tiny products on hosted machines
 
@@ -427,3 +427,11 @@ remains mandatory.
   Do not judge a 10% limit from one hosted macOS run.
 - Covariance through native BLAS is the exception to watch. Its smallest ratio on the M1 is 1.05 to 1.08, and the M4 gave 1.08 to 1.09.
   That is within the limit.
+
+## 2026-12-30 · 22:49 · A regression that was not noise
+
+- Native covariance on the M4 measured 1.10 against v0.2 with one call per sample. Over 200 to 2,000 calls, alternating
+  versions, it was really 1.10 at n = 32 and 1.07 at n = 128. The entry above accepted this too early.
+- **Cause.** Statistics compute in f64 and then converted to the element type, which copied the whole result even
+  for f64 arrays. The buffer is now handed over. The ratios fell to 1.03 and 1.01.
+- The benchmark now times that workload over 20 calls or more. All 30 workloads take 0.74 to 1.04 of the v0.2.0 time.

@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.3.0 · Everyday arrays (in development)
+## v0.3.0 · Everyday arrays
 
 **Added**
 

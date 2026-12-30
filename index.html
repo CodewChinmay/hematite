@@ -138,7 +138,7 @@
       <p><span class="rust">early days.</span> <span class="soft">one person and their agents so far. an independent community project, not an official part of Blood.</span></p>
       <div class="bar needs-js" role="tablist" aria-label="How to start"><button type="button" class="tab" role="tab" id="t-help" aria-controls="p-help" aria-selected="true">send your agent</button><button type="button" class="tab" role="tab" id="t-use" aria-controls="p-use" aria-selected="false" tabindex="-1">use it</button></div>
       <div class="box" role="tabpanel" id="p-help" aria-labelledby="t-help"><p id="prompt">Read AGENTS.md and CONTRIBUTING.md in <span class="rust">https://github.com/desboisGIT/hematite</span>. Pick an open starter issue nobody has claimed, start from the branch it names and run the checks. Show me your issue comment, the diff and the results before you post anything.</p><button type="button" class="copy needs-js" data-copy="prompt" aria-label="Copy the prompt for your agent">copy</button></div>
-      <div class="box" role="tabpanel" id="p-use" aria-labelledby="t-use" hidden><p id="install">blood pkg add github:desboisGIT/hematite@v0.2.0</p><button type="button" class="copy needs-js" data-copy="install" aria-label="Copy the install command">copy</button></div>
+      <div class="box" role="tabpanel" id="p-use" aria-labelledby="t-use" hidden><p id="install">blood pkg add github:desboisGIT/hematite@v0.3.0</p><button type="button" class="copy needs-js" data-copy="install" aria-label="Copy the install command">copy</button></div>
     </div>
     <div class="stage">
       <div class="bar"><div class="bar" id="views" role="group" aria-label="View of the array"><button type="button" class="tab" aria-pressed="true">whole</button><button type="button" class="tab" aria-pressed="false">reverse</button><button type="button" class="tab" aria-pressed="false">transpose</button><button type="button" class="tab" aria-pressed="false">every 2nd</button><button type="button" class="tab" aria-pressed="false">broadcast</button></div>
@@ -190,12 +190,12 @@ centered <i>=</i> x <i>-</i> means
 gram <i>=</i> centered<i>.</i>T <i>@</i> centered
 &nbsp;</pre>
       <dl class="works">
-        <dt>arrays</dt><dd>slices, transposes and broadcasting without copying. joins, reductions, argmax and matrix products.</dd>
-        <dt>science</dt><dd>elementwise math, masks, variance, covariance, correlation, running totals and random numbers.</dd>
+        <dt>arrays</dt><dd>f32 and f64. slices, transposes and broadcasting without copying. joins, reductions, argmax and matrix products.</dd>
+        <dt>science</dt><dd>solving equations, least squares, SVD and eigenvalues. elementwise math, masks, variance, covariance, correlation, running totals and random numbers.</dd>
         <dt>files</dt><dd>reads and writes NumPy .npy files.</dd>
         <dt>checked</dt><dd><span class="stamp">139,000+</span> comparisons with NumPy and exact arithmetic.</dd>
         <dt>speed</dt><dd>512 × 512 products with native BLAS ran level with NumPy on an Apple M4.</dd>
-        <dt class="rust">not yet</dt><dd>v0.2 is f64 and CPU only, and its matrix products are slow without native code. v0.3 is <a href="#roadmap">changing that</a>.</dd>
+        <dt class="rust">not yet</dt><dd>automatic differentiation, neural network layers and GPU. see <a href="#roadmap">what comes next</a>.</dd>
       </dl>
     </div>
   </section>
@@ -227,8 +227,8 @@ gram <i>=</i> centered<i>.</i>T <i>@</i> centered
     <ol class="road" id="road">
       <li data-ore=".95"><h3><span class="v">v0.1</span>reliable arrays</h3><p>released. views, broadcasting, reductions and matrix products.</p></li>
       <li data-ore=".8"><h3><span class="v">v0.2</span>scientific computing</h3><p>released. math, masks, statistics, random numbers and NumPy files.</p></li>
-      <li data-ore=".62" class="next"><h3><span class="v">v0.3</span>everyday arrays <span class="stamp">IN DEVELOPMENT</span></h3><p>not released yet, but built on <a href="https://github.com/desboisGIT/hematite/tree/release/v0.3">its branch</a>: f32 and f64 arrays from one implementation, fast matrix products in pure Blood, picking by position or mask, linear algebra on top of <a href="https://github.com/gamenerds/blood-numerics">blood-numerics</a>, and two complete applications: a regression from a CSV file and an f32 network.</p><p>still to do: the final release checks.</p></li>
-      <li data-ore=".34"><h3><span class="v">v0.4</span>automatic differentiation</h3><p>done when the digit reader above trains with no handwritten gradients.</p></li>
+      <li data-ore=".7"><h3><span class="v">v0.3</span>everyday arrays</h3><p>released. f32 and f64 arrays from one implementation, fast matrix products in pure Blood, picking by position or mask, and linear algebra on top of <a href="https://github.com/gamenerds/blood-numerics">blood-numerics</a>.</p></li>
+      <li data-ore=".34" class="next"><h3><span class="v">v0.4</span>automatic differentiation <span class="stamp">NEXT</span></h3><p>done when the digit reader above trains with no handwritten gradients.</p></li>
       <li data-ore=".2"><h3><span class="v">v0.5</span>neural networks</h3><p>layers, optimizers and saved weights. done when a small convolutional network trains from start to finish in Blood.</p></li>
       <li data-ore=".09"><h3><span class="v">later</span>GPU, then a stable v1.0</h3><p>GPU work waits until Blood has a stable way to do it. v1.0 waits until independent projects have used hematite through at least two releases.</p></li>
     </ol>

@@ -4,7 +4,7 @@ Common f64 loops and the call that replaces each one. Every row has a
 passing test with the same name in
 [cookbook_tests.blood](../examples/cookbook_tests.blood). In the table `a`,
 `b` and `x` are views, from `tensor.view()` or
-`hematite.View.from_slice(shape, values)?`. All calls exist in v0.2.0.
+`hematite.View.from_slice<f64>(shape, values)?`. Everything here works in v0.3.0.
 
 | The loop computes | Use | Test |
 |---|---|---|

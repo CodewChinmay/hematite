@@ -3,7 +3,6 @@
 Arrays now hold f32 or f64, so the element type is part of the type name. Method calls stay the same.
 
 1. Commit your work, then change the version: `blood pkg add github:desboisGIT/hematite@v0.3.0`.
-   Until v0.3.0 is released, use the `release/v0.3` branch.
 2. Name the type where you create an array and where you declare one:
 
    | v0.2 | v0.3 |

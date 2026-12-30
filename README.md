@@ -43,7 +43,7 @@ Use [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28)
 with its matching standard library and Clang 16+. In your Blood package, run
 
 ```sh
-blood pkg add github:desboisGIT/hematite@v0.2.0
+blood pkg add github:desboisGIT/hematite@v0.3.0
 ```
 
 The core requires no host capabilities or FFI. For the matrix example below,
@@ -81,9 +81,10 @@ namespace to match your application. Run `blood run --release`. It prints
 
 ## Choosing a backend
 
-The example uses `blas.Ref` and needs no system BLAS installation. For
-large matrix products, use `blood pkg add blas.cblas --allow-ffi` in the
-application and select the providers shown in
+The example uses `blas.Ref`, which suits small products. For larger ones write
+`provide { hematite.Portable }`: pure Blood, no installation, and about 20 times
+faster at 512 × 512. For the fastest products, use `blood pkg add blas.cblas --allow-ffi`
+in the application and select the providers shown in
 [batched predictions](examples/native/main.blood). This authorizes trusted
 native code. macOS uses Accelerate. Linux requires LP64 OpenBLAS, available
 as `libopenblas-dev` on Debian and Ubuntu. See
@@ -107,11 +108,12 @@ The [view example](examples/views.blood) reads two interleaved channels,
 reverses time, subtracts a baseline and handles an incompatible shape.
 All examples build and run in [CI](.github/workflows/ci.yml).
 
-Three complete programs show the library at work:
+Four complete programs show the library at work:
 
 | Program | What it does |
 |---|---|
 | [Sensors](examples/sensors.blood) | Reads a CSV, skips bad rows, standardizes channels and correlates them |
+| [Regression](examples/regression.blood) | Fits several predictors from a CSV, with standard errors and R² |
 | [Decay](examples/decay.blood) | Fits an exponential decay to noisy measurements and reports the error |
 | [Heat](examples/heat.blood) | Simulates heat spreading over a two-dimensional plate |
 

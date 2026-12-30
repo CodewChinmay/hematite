@@ -11,7 +11,7 @@ on macOS arm64 with 0.0.23, 0.0.25 and 0.0.26. Keep the project's `toolchain` pi
 ## Add it to a project
 
 ```sh
-blood pkg add github:desboisGIT/hematite@v0.2.0
+blood pkg add github:desboisGIT/hematite@v0.3.0
 blood pkg add blas   # only if you multiply matrices
 ```
 
@@ -105,10 +105,10 @@ Math methods return a `Tensor`, so chain through `.view()`:
 - A view owns metadata only. For independent values use `to_tensor()`.
   For reuse, prepare views outside the loop and pass a separate owner to
   `apply_into` or `matmul_into`. The output shape must match exactly.
-- Read [the contracts](https://github.com/desboisGIT/hematite/blob/v0.2.0/docs/API.md) for negative slices, empty groups,
+- Read [the contracts](https://github.com/desboisGIT/hematite/blob/v0.3.0/docs/API.md) for negative slices, empty groups,
   reshape failures, signed zero and nonfinite inputs. Propagate typed errors.
 - When replacing hand-written loops, use the tested translations in
   [the cookbook](https://github.com/desboisGIT/hematite/blob/main/docs/COOKBOOK.md) and check its list of cases to leave alone.
-- For large products without FFI, `provide { hematite.Portable }`. For small ones start with [blas.Ref](https://github.com/desboisGIT/hematite/blob/v0.2.0/examples/main.blood). Accelerate and OpenBLAS use
-  [a trusted application root](https://github.com/desboisGIT/hematite/blob/v0.2.0/examples/native/main.blood). Preserve the
+- For large products without FFI, `provide { hematite.Portable }`. For small ones start with [blas.Ref](https://github.com/desboisGIT/hematite/blob/v0.3.0/examples/main.blood). Accelerate and OpenBLAS use
+  [a trusted application root](https://github.com/desboisGIT/hematite/blob/v0.3.0/examples/native/main.blood). Preserve the
   consumer's FFI policy. Keep the library itself free of FFI.
