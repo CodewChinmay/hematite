@@ -204,7 +204,7 @@ priv fn pair_matrix<T: Element + Copy + std.Storable>(v: View<T>, ddof: u64, cor
         }
     }
     finish_pairs(cols, ddof, corr, mut out)
-    out.view().convert<f64, T>()
+    Tensor { dims: out.dims, data: Element.from_wide<T>(out.data) }
 }
 
 priv fn pair_matrix_blas<T: Element + Copy + std.Storable>(v: View<T>, ddof: u64, corr: bool) -> Tensor<T>
@@ -213,7 +213,7 @@ priv fn pair_matrix_blas<T: Element + Copy + std.Storable>(v: View<T>, ddof: u64
     let x = cols.packed.view()
     let out = x.matmul(x.transpose()?)?
     finish_pairs(cols, ddof, corr, mut out)
-    out.view().convert<f64, T>()
+    Tensor { dims: out.dims, data: Element.from_wide<T>(out.data) }
 }
 
 /// Variables are columns, observations are rows. Default divisor is rows - 1.

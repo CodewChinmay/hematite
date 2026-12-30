@@ -39,8 +39,8 @@ priv fn right_side<T: Element + Copy + std.Storable>(b: View<T>, rows: u64) -> D
     Dense { rows, columns, data: b.convert<T, f64>().into_vec() }
 }
 
-priv fn rounded<T: Element + Copy + std.Storable>(shape: [u64], data: [f64]) -> Tensor<T> fails { Error } {
-    View.from_slice<f64>(shape, data)?.convert<f64, T>()
+priv fn rounded<T: Element + Copy + std.Storable>(shape: [u64], move data: Vec<f64>) -> Tensor<T> fails { Error } {
+    Tensor.from_vec<T>(shape, Element.from_wide<T>(data))?
 }
 
 // Solvers store vectors as rows. Return them as columns.

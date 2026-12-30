@@ -19,6 +19,8 @@ pub trait Element {
     fn values(xs: [Self]) -> Values
     fn hold(move xs: Vec<Self>) -> Buffer
     fn release(move b: Buffer) -> Vec<Self>
+    /// Round finished f64 results. An f64 array keeps its buffer.
+    fn from_wide(move xs: Vec<f64>) -> Vec<Self>
 }
 
 @derive(Copy)
@@ -57,6 +59,7 @@ pub impl Element for f64 {
     fn values(xs: [f64]) -> Values { .Double(xs) }
     fn hold(move xs: Vec<f64>) -> Buffer { Buffer { double: xs, single: [] } }
     fn release(move b: Buffer) -> Vec<f64> { b.double }
+    fn from_wide(move xs: Vec<f64>) -> Vec<f64> { xs }
 }
 
 priv fn element_f64(x: f64, op: Binary, y: f64) -> f64 {
@@ -128,6 +131,11 @@ pub impl Element for f32 {
     fn values(xs: [f32]) -> Values { .Single(xs) }
     fn hold(move xs: Vec<f32>) -> Buffer { Buffer { single: xs, double: [] } }
     fn release(move b: Buffer) -> Vec<f32> { b.single }
+    fn from_wide(move xs: Vec<f64>) -> Vec<f32> {
+        let out = Vec.with_capacity<f32>(xs.len())
+        for x in xs { out.push(x.to_f32()) }
+        out
+    }
 }
 
 priv fn element_f32(x: f32, op: Binary, y: f32) -> f32 {

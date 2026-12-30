@@ -420,7 +420,7 @@ remains mandatory.
 ## 2026-12-30 · 22:47 · Hosted timings after the small-product change
 
 - [CI on 3d9dc41](https://github.com/desboisGIT/hematite/actions/runs/52844744811) passed on both systems. On the Xeon, f64 at n = 3 went
-  from 66 to 28 ns and f32 at n = 6 from 240 to 106. Every size from 2 up is now at least as fast as `blas.Ref` there. 1 × 1 f32
+  from 66 to 28 ns and f32 at n = 6 from 240 to 106. Every size from 2 up is now faster than `blas.Ref` there or within 1 ns of it. 1 × 1 f32
   is still slower on every machine, at 11 to 13 ns against 5 to 7. On the virtual M1, 2 × 2 f32 takes 16 ns against 14.
 - **The M1 slowdowns were noise.** Over three CI runs, no workload is more than 10% slower than v0.2 every time, on either
   system. `add` at 1024 gave 0.92, 1.25 and 0.97. The `reference` workload, which runs only `blas.Ref`, reached 1.43.
