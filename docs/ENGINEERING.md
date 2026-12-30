@@ -416,3 +416,14 @@ remains mandatory.
   and write each row once. The simple loop covers sizes up to 3, and packing starts at 8,192 multiplications.
   On the M4, f64 at n = 8 went from 187 to 85 ns, n = 12 from 426 to 212, and f32 at n = 16 from 394 to about 300.
   Trying 20,000 and 40,000 as the packing limit made n = 24 and 27 slower.
+
+## 2026-12-30 · 22:47 · Hosted timings after the small-product change
+
+- [CI on 3d9dc41](https://github.com/desboisGIT/hematite/actions/runs/52844744811) passed on both systems. On the Xeon, f64 at n = 3 went
+  from 66 to 28 ns and f32 at n = 6 from 240 to 106. Every size from 2 up is now at least as fast as `blas.Ref` there. 1 × 1 f32
+  is still slower on every machine, at 11 to 13 ns against 5 to 7. On the virtual M1, 2 × 2 f32 takes 16 ns against 14.
+- **The M1 slowdowns were noise.** Over three CI runs, no workload is more than 10% slower than v0.2 every time, on either
+  system. `add` at 1024 gave 0.92, 1.25 and 0.97. The `reference` workload, which runs only `blas.Ref`, reached 1.43.
+  Do not judge a 10% limit from one hosted macOS run.
+- Covariance through native BLAS is the exception to watch. Its smallest ratio on the M1 is 1.05 to 1.08, and the M4 gave 1.08 to 1.09.
+  That is within the limit.
