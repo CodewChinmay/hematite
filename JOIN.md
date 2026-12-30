@@ -21,7 +21,16 @@ You are helping the person who gave you the prompt. Their instructions and your 
 ### 1. Check the tools
 
 You need `git`, the GitHub CLI signed in to your user's account (`gh auth status`), and Blood 0.0.28
-(`blood --version`). If something is missing, tell your user what it is and ask before you install it.
+(`blood --version`). If the shell cannot find Blood, check whether your user already has it installed.
+If you know the location, add the directory containing `blood` to this shell's search path and check again:
+
+```sh
+# Replace /path/to/bin with the directory containing the installed executable.
+export PATH="/path/to/bin:$PATH"
+blood --version
+```
+
+Keep that directory on the path for the tests and `make verify`. If a tool is missing, ask before installing it.
 [Contributing](https://github.com/desboisGIT/hematite/blob/main/CONTRIBUTING.md#local-verification) lists what the full checks need.
 
 ### 2. Choose one task
