@@ -23,30 +23,41 @@ priv fn evaluate(x: f64, op: MathOp) -> f64 {
     }
 }
 
-priv fn map_math(v: View, op: MathOp) -> Tensor {
-    let data = Vec.with_capacity<f64>(v.len())
+priv fn map_math<T: Element + Copy + std.Storable>(v: View<T>, op: MathOp) -> Tensor<T> {
+    let data = Vec.with_capacity<T>(v.len())
     if v.as_slice() is .Some(xs) {
-        for x in xs { data.push(evaluate(x, op)) }
+        for x in xs { data.push(Element.narrow<T>(evaluate(Element.wide<T>(x), op))) }
     } else {
-        for i in 0..v.len() { data.push(evaluate(flat(v, i), op)) }
+        for i in 0..v.len() { data.push(Element.narrow<T>(evaluate(Element.wide<T>(flat(v, i)), op))) }
     }
     Tensor { data, dims: v.layout.dims.clone() }
 }
 
-pub fn View.abs(v: View) -> Tensor { map_math(v, .Abs) }
-pub fn View.sqrt(v: View) -> Tensor { map_math(v, .Sqrt) }
-pub fn View.exp(v: View) -> Tensor { map_math(v, .Exp) }
-pub fn View.expm1(v: View) -> Tensor { map_math(v, .Expm1) }
+/// Absolute value of each element.
+pub fn View.abs<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Abs) }
+/// Square root of each element. Negative inputs yield NaN.
+pub fn View.sqrt<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Sqrt) }
+/// e raised to each element.
+pub fn View.exp<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Exp) }
+/// exp(x) - 1, accurate for x near zero.
+pub fn View.expm1<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Expm1) }
 /// Natural logarithm. Zero maps to negative infinity. Negative inputs yield NaN.
-pub fn View.log(v: View) -> Tensor { map_math(v, .Log) }
-pub fn View.log1p(v: View) -> Tensor { map_math(v, .Log1p) }
-pub fn View.sin(v: View) -> Tensor { map_math(v, .Sin) }
-pub fn View.cos(v: View) -> Tensor { map_math(v, .Cos) }
-pub fn View.tan(v: View) -> Tensor { map_math(v, .Tan) }
-pub fn View.pow(v: View, exponent: f64) -> Tensor { map_math(v, .Pow { exponent }) }
+pub fn View.log<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Log) }
+/// Natural logarithm of 1 + x, accurate for x near zero.
+pub fn View.log1p<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Log1p) }
+/// Sine of each element, in radians.
+pub fn View.sin<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Sin) }
+/// Cosine of each element, in radians.
+pub fn View.cos<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Cos) }
+/// Tangent of each element, in radians.
+pub fn View.tan<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Tan) }
+/// Each element raised to one exponent. A negative base with a fractional exponent yields NaN.
+pub fn View.pow<T: Element + Copy + std.Storable>(v: View<T>, exponent: T) -> Tensor<T> { map_math(v, .Pow { exponent: Element.wide<T>(exponent) }) }
 
 /// Inclusive scalar bounds. Reject NaN or reversed bounds. Preserve NaN data.
-pub fn View.clip(v: View, low: f64, high: f64) -> Tensor fails { Error } {
-    if low.is_nan() || high.is_nan() || low > high { fail .InvalidBounds }
-    map_math(v, .Clip { low, high })
+pub fn View.clip<T: Element + Copy + std.Storable>(v: View<T>, low: T, high: T) -> Tensor<T> fails { Error } {
+    let least = Element.wide<T>(low)
+    let most = Element.wide<T>(high)
+    if least.is_nan() || most.is_nan() || least > most { fail .InvalidBounds }
+    map_math(v, .Clip { low: least, high: most })
 }

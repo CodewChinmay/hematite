@@ -1,8 +1,8 @@
 namespace hematite
 
 test "mixed rank operands align and broadcast both ways" {
-    let a = Tensor.from_vec([2, 1], [1.0, 3.0])?
-    let b = Tensor.from_vec([3], [2.0, 4.0, 8.0])?
+    let a = Tensor.from_vec<f64>([2, 1], [1.0, 3.0])?
+    let b = Tensor.from_vec<f64>([3], [2.0, 4.0, 8.0])?
     let c = a.view().add(b.view())?
     assert c.shape().to_vec() == [2, 3]
     assert c.into_vec() == [3.0, 5.0, 9.0, 5.0, 7.0, 11.0]
@@ -12,15 +12,15 @@ test "mixed rank operands align and broadcast both ways" {
 }
 
 test "arithmetic covers zero-sized outputs and scalars" {
-    let a = Tensor.scalar(3.0)
-    let b = Tensor.zeros([0, 2])?
+    let a = Tensor.scalar<f64>(3.0)
+    let b = Tensor.zeros<f64>([0, 2])?
     assert a.view().add(b.view())?.is_empty()
     assert a.view().mul(a.view())?.get([])? == 9.0
 }
 
 test "IEEE values propagate through arithmetic" {
-    let a = Tensor.from_vec([5], [1.0, -1.0, 0.0, 1.0, -0.0])?
-    let b = Tensor.from_vec([5], [0.0, 0.0, 0.0, -0.0, 2.0])?
+    let a = Tensor.from_vec<f64>([5], [1.0, -1.0, 0.0, 1.0, -0.0])?
+    let b = Tensor.from_vec<f64>([5], [0.0, 0.0, 0.0, -0.0, 2.0])?
     let q = a.view().div(b.view())?
     assert q.get([0])? == std.f64.INFINITY
     assert q.get([1])? == std.f64.NEG_INFINITY
@@ -30,9 +30,9 @@ test "IEEE values propagate through arithmetic" {
 }
 
 test "invalid shapes never partially update the destination" {
-    let a = Tensor.ones([2, 1])?
-    let b = Tensor.ones([3, 1])?
-    let out = Tensor.full([1, 2], 7.0)?
+    let a = Tensor.ones<f64>([2, 1])?
+    let b = Tensor.ones<f64>([3, 1])?
+    let out = Tensor.full<f64>([1, 2], 7.0)?
     assert (try a.view().apply_into(.Add, b.view(), mut out)) is .Err(.Broadcast)
     assert (try a.view().apply_into(.Mul, a.view(), mut out)) is .Err(.OutputShape)
     assert out.into_vec() == [7.0, 7.0]
@@ -41,11 +41,11 @@ test "invalid shapes never partially update the destination" {
 test "arithmetic matches scalar indexing at row boundaries" (seed: u64, mut t: std.Tape) {
     let m = 1 + t.pick(6)
     let n = 1 + t.pick(33)
-    let a = Tensor.iota([m, n])?
-    let b = Tensor.iota([n])?
+    let a = Tensor.iota<f64>([m, n])?
+    let b = Tensor.iota<f64>([n])?
     let reverse = a.view().slice(1, Slice { step: -1 })?
     let diff = reverse.sub(b.view())?
-    let out = Tensor.zeros([m, n])?
+    let out = Tensor.zeros<f64>([m, n])?
     a.view().apply_into(.Add, b.view(), mut out)?
     let square = out.view().mul(out.view())?
     for i in 0..m {
@@ -60,24 +60,24 @@ test "arithmetic matches scalar indexing at row boundaries" (seed: u64, mut t: s
 }
 
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
-priv fn dense_add(a: View, b: View, mut out: Tensor) fails { Error } {
+priv fn dense_add(a: View<f64>, b: View<f64>, mut out: Tensor<f64>) fails { Error } {
     a.apply_into(.Add, b, mut out)?
 }
 
 test "dense reuse performs no heap allocations or buffer copies" {
-    let a = Tensor.ones([3, 5])?
-    let b = Tensor.iota([3, 5])?
-    let out = Tensor.zeros([3, 5])?
+    let a = Tensor.ones<f64>([3, 5])?
+    let b = Tensor.iota<f64>([3, 5])?
+    let out = Tensor.zeros<f64>([3, 5])?
     dense_add(a.view(), b.view(), mut out)?
     assert out.get([-1, -1])? == 15.0
 }
 
 test "SIMD lanes and tails respect offsets and independent operand directions" {
     for n in 1..=33 {
-        let a = Tensor.iota([n + 2])?
+        let a = Tensor.iota<f64>([n + 2])?
         let v = a.view().slice(0, Slice { start: .Some(1), stop: .Some(-1) })?
         let rev = v.slice(0, Slice { step: -1 })?
-        let scale = Tensor.scalar(-3.0)
+        let scale = Tensor.scalar<f64>(-3.0)
         let x = v.div(rev)?
         let y = rev.sub(v)?
         let z = rev.mul(rev)?

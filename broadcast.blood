@@ -32,7 +32,7 @@ priv fn expand_steps(shape: [u64], steps: [i64], target: [u64]) -> Vec<i64> fail
 }
 
 /// Zero strides represent repeated values. The view is always read-only.
-pub fn View.broadcast_to(v: View, target: [u64]) -> View fails { Error } {
+pub fn View.broadcast_to<T: Element + Copy + std.Storable>(v: View<T>, target: [u64]) -> View<T> fails { Error } {
     let count = volume(target)?
     let steps = expand_steps(v.layout.dims, v.layout.steps, target)?
     let base = if count == 0 { 0 } else { v.layout.base }

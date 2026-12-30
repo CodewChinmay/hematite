@@ -1,0 +1,151 @@
+namespace hematite
+
+// Equations and factorizations. The solvers are those of blood-numerics and
+// work in f64. f32 matrices are widened first and results rounded once.
+// Every input is checked before any work starts.
+
+priv struct Dense {
+    data: Vec<f64>
+    rows: u64
+    columns: u64
+}
+
+priv fn refusal(e: linalg.Error) -> Error {
+    match e {
+        .Singular => .Singular,
+        .NotPositiveDefinite => .NotPositiveDefinite,
+        .NotConverged => .NotConverged,
+    }
+}
+
+priv fn dense_matrix<T: Element + Copy + std.Storable>(a: View<T>) -> Dense fails { Error } {
+    if a.rank() != 2 { fail .Rank { expected: 2, actual: a.rank() } }
+    if !a.is_finite().all() { fail .NotFinite }
+    Dense { rows: a.shape()[0], columns: a.shape()[1], data: a.convert<T, f64>().into_vec() }
+}
+
+priv fn square_matrix<T: Element + Copy + std.Storable>(a: View<T>) -> Dense fails { Error } {
+    let m = dense_matrix(a)?
+    if m.rows != m.columns { fail .NotSquare { rows: m.rows, columns: m.columns } }
+    m
+}
+
+// One column for a vector, otherwise the columns of the matrix.
+priv fn right_side<T: Element + Copy + std.Storable>(b: View<T>, rows: u64) -> Dense fails { Error } {
+    if b.rank() != 1 && b.rank() != 2 { fail .Rank { expected: 2, actual: b.rank() } }
+    if b.shape()[0] != rows { fail .RightSide { expected: rows, actual: b.shape()[0] } }
+    if !b.is_finite().all() { fail .NotFinite }
+    let columns: u64 = if b.rank() == 1 { 1 } else { b.shape()[1] }
+    Dense { rows, columns, data: b.convert<T, f64>().into_vec() }
+}
+
+priv fn rounded<T: Element + Copy + std.Storable>(shape: [u64], move data: Vec<f64>) -> Tensor<T> fails { Error } {
+    Tensor.from_vec<T>(shape, Element.from_wide<T>(data))?
+}
+
+// Solvers store vectors as rows. Return them as columns.
+priv fn as_columns<T: Element + Copy + std.Storable>(rows: [f64], count: u64, size: u64) -> Tensor<T> fails { Error } {
+    View.from_slice<f64>([count, size], rows)?.transpose()?.convert<f64, T>()
+}
+
+/// Solve a x = b for a square matrix. `b` is one vector or a matrix of columns,
+/// and the result has the shape of `b`. Fails with `Singular` on an exact zero pivot.
+/// A nearly singular matrix gives a result with a large error, as in NumPy.
+pub fn View.solve<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } {
+    let m = square_matrix(a)?
+    let rhs = right_side(b, m.rows)?
+    let x = linalg.solve(m.data, rhs.data, m.rows, rhs.columns) catch { e => fail refusal(e) }
+    rounded(b.shape(), x)?
+}
+
+/// Inverse of a square matrix. Prefer `solve` when you only need a product with the inverse.
+pub fn View.inverse<T: Element + Copy + std.Storable>(a: View<T>) -> Tensor<T> fails { Error } {
+    let m = square_matrix(a)?
+    let x = linalg.inv(m.data, m.rows) catch { e => fail refusal(e) }
+    rounded(a.shape(), x)?
+}
+
+/// Can overflow or underflow for large matrices. The empty matrix has determinant 1.
+pub fn View.determinant<T: Element + Copy + std.Storable>(a: View<T>) -> T fails { Error } {
+    let m = square_matrix(a)?
+    Element.narrow<T>(linalg.det(m.data, m.rows))
+}
+
+/// Lower triangular L with a = L Lᵀ. Reads the lower triangle of `a` only.
+pub fn View.cholesky<T: Element + Copy + std.Storable>(a: View<T>) -> Tensor<T> fails { Error } {
+    let m = square_matrix(a)?
+    let x = linalg.cholesky(m.data, m.rows) catch { e => fail refusal(e) }
+    rounded(a.shape(), x)?
+}
+
+/// Result of `least_squares`.
+pub struct LeastSquares<T> {
+    /// Shape of the right-hand side with its rows replaced by the columns of the matrix.
+    pub x: Tensor<T>
+    /// Number of singular values counted as nonzero.
+    pub rank: u64
+    /// Singular values, largest first.
+    pub singular_values: Tensor<T>
+}
+
+/// The x that minimizes |a x - b| for each column of `b`, and the shortest such x when there are many.
+/// Singular values up to `tolerance` times the largest count as zero. The default is the
+/// precision of the element type times the longer side, as in NumPy.
+pub fn View.least_squares<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>, tolerance: Option<f64> = .None) -> LeastSquares<T> fails { Error } {
+    let m = dense_matrix(a)?
+    let rhs = right_side(b, m.rows)?
+    let cut = tolerance ?? (Element.precision<T>() * std.num.max(m.rows, m.columns).to_f64())
+    if !(cut >= 0.0) { fail .InvalidBounds }
+    let f = linalg.lstsq(m.data, rhs.data, m.rows, m.columns, rhs.columns, cut) catch { e => fail refusal(e) }
+    let shape = b.shape().to_vec()
+    shape[0] = m.columns
+    LeastSquares { x: rounded(shape, f.x)?, rank: f.rank, singular_values: rounded([f.values.len()], f.values)? }
+}
+
+/// Result of `qr`.
+pub struct Qr<T> {
+    /// Orthonormal columns, shape [m, k] with k the shorter side.
+    pub q: Tensor<T>
+    /// Upper triangular, shape [k, n].
+    pub r: Tensor<T>
+}
+
+/// a = Q R. Signs are not normalized and can differ from other libraries.
+pub fn View.qr<T: Element + Copy + std.Storable>(a: View<T>) -> Qr<T> fails { Error } {
+    let m = dense_matrix(a)?
+    let f = linalg.qr(m.data, m.rows, m.columns, false)
+    Qr { q: rounded([m.rows, f.k], f.q)?, r: rounded([f.k, m.columns], f.r)? }
+}
+
+/// Result of `svd`.
+pub struct Svd<T> {
+    /// Left vectors as columns, shape [m, k] with k the shorter side.
+    pub u: Tensor<T>
+    /// Largest first, never negative.
+    pub values: Tensor<T>
+    /// Right vectors as rows, shape [k, n].
+    pub vt: Tensor<T>
+}
+
+/// a = U diag(values) Vᵀ. Signs of paired vectors can differ from other libraries.
+pub fn View.svd<T: Element + Copy + std.Storable>(a: View<T>) -> Svd<T> fails { Error } {
+    let m = dense_matrix(a)?
+    let f = linalg.svd(m.data, m.rows, m.columns) catch { e => fail refusal(e) }
+    Svd { u: as_columns(f.u, f.few, m.rows)?, values: rounded([f.few], f.values)?, vt: rounded([f.few, m.columns], f.v)? }
+}
+
+/// Result of `eigen_symmetric`.
+pub struct Eigen<T> {
+    /// Smallest first.
+    pub values: Tensor<T>
+    /// Column i belongs to value i. Columns are orthonormal.
+    pub vectors: Tensor<T>
+}
+
+/// Eigenvalues and vectors of a symmetric matrix. Reads the lower triangle of `a` only,
+/// so an asymmetric matrix is treated as if its lower triangle were mirrored.
+pub fn View.eigen_symmetric<T: Element + Copy + std.Storable>(a: View<T>) -> Eigen<T> fails { Error } {
+    let m = square_matrix(a)?
+    let f = linalg.eigh(m.data, m.rows) catch { e => fail refusal(e) }
+    Eigen { values: rounded([m.rows], f.values)?, vectors: as_columns(f.rows, m.rows, m.rows)? }
+}

@@ -1,7 +1,7 @@
 namespace hematite
 
 /// Insert a singleton axis. Negative axes refer to positions in the result.
-pub fn View.expand_dims(v: View, axis: i64) -> View fails { Error } {
+pub fn View.expand_dims<T: Element + Copy + std.Storable>(v: View<T>, axis: i64) -> View<T> fails { Error } {
     let i = axis_index(axis, v.rank() + 1)?
     let layout = v.layout.clone()
     layout.dims.insert(i, 1) catch { _ => fail .Axis { axis, rank: v.rank() + 1 } }
@@ -10,7 +10,7 @@ pub fn View.expand_dims(v: View, axis: i64) -> View fails { Error } {
 }
 
 /// Drop all singleton axes, preserving zero extents and element strides.
-pub fn View.squeeze(v: View) -> View {
+pub fn View.squeeze<T: Element + Copy + std.Storable>(v: View<T>) -> View<T> {
     let dims: Vec<u64> = []
     let steps: Vec<i64> = []
     for i in 0..v.rank() {
@@ -22,14 +22,15 @@ pub fn View.squeeze(v: View) -> View {
     View { data: v.data, layout: Layout { dims, steps, base: v.layout.base, count: v.len() } }
 }
 
-pub fn View.squeeze_axis(v: View, axis: i64) -> View fails { Error } {
+/// Drop one axis of size 1 without copying. Any other size fails with `NotSingleton`.
+pub fn View.squeeze_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64) -> View<T> fails { Error } {
     let i = axis_index(axis, v.rank())?
     let size = v.layout.dims[i]
     if size != 1 { fail .NotSingleton { axis: i, size } }
     v.select(axis, 0)?
 }
 
-priv fn join_views(xs: [View], axis: i64, insert: bool) -> Tensor fails { Error } {
+priv fn join_views<T: Element + Copy + std.Storable>(xs: [View<T>], axis: i64, insert: bool) -> Tensor<T> fails { Error } {
     if xs.is_empty() { fail .EmptyInput }
     let rank = xs[0].rank()
     let result_rank = if insert { rank + 1 } else { rank }
@@ -55,7 +56,7 @@ priv fn join_views(xs: [View], axis: i64, insert: bool) -> Tensor fails { Error 
         dims[at] = width
     }
     let count = volume(dims)?
-    let data = Vec.with_capacity<f64>(count)
+    let data = Vec.with_capacity<T>(count)
     // Each outer coordinate contributes one logical block from each input.
     if count > 0 {
         let outer = volume(dims.view_of()[0..at])?
@@ -71,11 +72,11 @@ priv fn join_views(xs: [View], axis: i64, insert: bool) -> Tensor fails { Error 
 }
 
 /// Copy a nonempty sequence along an existing axis. All other axes must match.
-pub fn concatenate(xs: [View], axis: i64 = 0) -> Tensor fails { Error } {
+pub fn concatenate<T: Element + Copy + std.Storable>(xs: [View<T>], axis: i64 = 0) -> Tensor<T> fails { Error } {
     join_views(xs, axis, false)?
 }
 
 /// Join identical shapes along a new axis, including scalar inputs.
-pub fn stack(xs: [View], axis: i64 = 0) -> Tensor fails { Error } {
+pub fn stack<T: Element + Copy + std.Storable>(xs: [View<T>], axis: i64 = 0) -> Tensor<T> fails { Error } {
     join_views(xs, axis, true)?
 }

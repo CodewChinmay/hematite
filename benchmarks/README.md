@@ -1,5 +1,30 @@
 # CPU measurements
 
+## v0.3.0
+
+Measured on an Apple M4 on 2026-12-30 at [a152383](https://github.com/desboisGIT/hematite/commit/a152383b3d1a71827bc81bdcdfd02294fd023f79), one thread.
+
+**f64 against v0.2.0.** 30 workloads take between 0.74 and 1.04 of the v0.2.0 time ([raw samples](results/apple-m4-v0.3.json)).
+The comparisons with NumPy below therefore still hold.
+
+**f32 against f64.** Adding, multiplying and dividing arrays takes 0.38 to 0.49 of the f64 time, from 128 × 128 to 2048 × 2048.
+
+**Matrix products without native code.** Best of seven samples, in nanoseconds:
+
+| n | f64 `blas.Ref` | f64 `Portable` | f32 `blas.Ref` | f32 `Portable` |
+|---|---|---|---|---|
+| 1 | 5 | 6 | 3 | 6 |
+| 4 | 54 | 26 | 54 | 25 |
+| 16 | 2,688 | 472 | 2,783 | 310 |
+| 64 | 163,247 | 14,085 | 163,181 | 7,808 |
+| 512 | 101,963,291 | 4,853,750 | 89,929,959 | 2,418,042 |
+
+`hematite.Portable` is slower than `blas.Ref` for a single number. Apple's Accelerate is still about 8 times faster at n = 512.
+On a hosted Xeon 6973P-C, `Portable` was 47 times as fast as `blas.Ref` for f64 at n = 512 in one run
+([CI](https://github.com/desboisGIT/hematite/actions/runs/52843844604)).
+
+Run `make benchmark` to repeat all of this. Hosted macOS runs vary too much to judge a 10% change.
+
 ## v0.2.0
 
 Measured on 2026-12-30 at [e005ac1](https://github.com/desboisGIT/hematite/commit/e005ac1). Later
@@ -24,7 +49,7 @@ increase was 10% for reversed addition on the shared macOS machine, whose kernel
 - **Smaller gaps.** Allocating a new result took 2.2 times as long at n = 1024 on Linux. Copying a small
   transposed array took 2.1 times as long on the M4.
 - **`blas.Ref`.** The portable product took 118 ms at n = 512 on the M4 against 0.6 ms with Accelerate.
-  A faster portable kernel is [planned for v0.3](../docs/ROADMAP.md).
+  `hematite.Portable` in v0.3.0 is about 21 times faster.
 
 ### Apple M4, local macOS
 

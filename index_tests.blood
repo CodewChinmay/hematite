@@ -1,0 +1,83 @@
+namespace hematite
+
+test "take follows the listed order on every axis and layout" (seed: u64, mut t: std.Tape) {
+    let shape: Vec<u64> = [1 + t.pick(4), 1 + t.pick(4), 1 + t.pick(5)]
+    let a = Tensor.iota<f64>(shape)?
+    // A permuted, reversed view exercises strides in every position.
+    let v = a.view().permute([2, 0, 1])?.slice(0, Slice { step: -1 })?
+    for axis in 0..3 {
+        let size = v.shape()[axis]
+        let picks: Vec<i64> = []
+        for i in 0..t.pick(6) { picks.push(t.pick(2 * size).to_i64() - size.to_i64()) }
+        let got = v.take(axis.to_i64(), picks)?
+        assert got.shape()[axis] == picks.len()
+        for i in 0..got.shape()[0] { for j in 0..got.shape()[1] { for k in 0..got.shape()[2] {
+            let from: Vec<i64> = [i.to_i64(), j.to_i64(), k.to_i64()]
+            let to = from.clone()
+            from[axis] = picks[to[axis].to_u64()]
+            assert got.get(to)? == v.get(from)?
+        } } }
+    }
+}
+
+test "keep and select_where agree with their masks" {
+    let a = Tensor.iota<f32>([3, 4])?
+    let rows = Mask.from_vec([3], [true, false, true])?
+    let kept = a.view().keep(0, rows)?
+    assert kept.shape() == [2, 4]
+    assert kept.as_slice() == [0.0f32, 1.0, 2.0, 3.0, 8.0, 9.0, 10.0, 11.0]
+    let limit = Tensor.scalar<f32>(8.5f32)
+    let big = a.view().compare(.Gt, limit.view())?
+    let values = a.view().select_where(big)?
+    assert values.shape() == [3]
+    assert values.as_slice() == [9.0f32, 10.0, 11.0]
+    let flipped = a.view().transpose()?
+    assert (try flipped.select_where(big)) is .Err(.MaskShape)
+    assert (try a.view().keep(1, rows)) is .Err(.Length)
+    assert (try a.view().keep(0, big)) is .Err(.Rank)
+}
+
+test "empty selections keep the other extents" {
+    let a = Tensor.iota<f64>([3, 4])?
+    assert a.view().take(1, [])?.shape() == [3, 0]
+    let none = Mask.from_vec([3], [false, false, false])?
+    assert a.view().keep(0, none)?.shape() == [0, 4]
+    assert (try a.view().take(0, [0, 3])) is .Err(.Index)
+    assert (try a.view().take(0, [-4])) is .Err(.Index)
+    assert (try a.view().take(2, [0])) is .Err(.Axis)
+}
+
+test "assign writes exactly the selected elements" (seed: u64, mut t: std.Tape) {
+    let m = 1 + t.pick(6)
+    let n = 1 + t.pick(6)
+    let a = Tensor.zeros<f64>([m, n])?
+    let rows = Slice { start: .Some(t.pick(m).to_i64()), step: 1 + t.pick(2).to_i64() }
+    let columns = Slice { step: if t.pick(2) == 0 { -1 } else { 2 } }
+    // Mark positions through an independent view of the same slice.
+    let marks = Tensor.iota<f64>([m, n])?
+    let chosen = marks.view().slice(0, rows)?.slice(1, columns)?.to_tensor()
+    let source = Tensor.iota<f64>(chosen.shape())?
+    let one = Tensor.ones<f64>([])?
+    let shifted = source.view().add(one.view())?
+    a.assign([rows, columns], shifted.view())?
+    let expected: Vec<f64> = Vec.filled(m * n, 0.0)
+    for i in 0..chosen.len() { expected[chosen.as_slice()[i].to_u64()] = i.to_f64() + 1.0 }
+    assert a.as_slice() == expected.view_of()
+}
+
+test "assign broadcasts and refuses bad shapes before writing" {
+    let a = Tensor.zeros<f64>([3, 4])?
+    let row = Tensor.from_vec<f64>([4], [1.0, 2.0, 3.0, 4.0])?
+    a.assign([Slice { start: .Some(1) }], row.view())?
+    assert a.as_slice() == [0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0]
+    a.fill([Slice {}, Slice { start: .Some(-1) }], 9.0)?
+    assert a.as_slice() == [0.0, 0.0, 0.0, 9.0, 1.0, 2.0, 3.0, 9.0, 1.0, 2.0, 3.0, 9.0]
+    let before = a.as_slice().to_vec()
+    let wrong = Tensor.ones<f64>([3])?
+    assert (try a.assign([], wrong.view())) is .Err(.Broadcast)
+    assert (try a.assign([Slice {}, Slice {}, Slice {}], row.view())) is .Err(.Rank)
+    assert (try a.fill([Slice { step: 0 }], 1.0)) is .Err(.ZeroStep)
+    assert a.as_slice() == before.view_of()
+    a.fill([Slice { start: .Some(3) }], 5.0)?
+    assert a.as_slice() == before.view_of()
+}

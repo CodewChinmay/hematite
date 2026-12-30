@@ -1,7 +1,7 @@
 namespace hematite
 
 test "dense arrays preserve ownership, shape and negative indices" {
-    let a = Tensor.from_vec([2, 2], [1.0, 2.0, 3.0, 4.0])?
+    let a = Tensor.from_vec<f64>([2, 2], [1.0, 2.0, 3.0, 4.0])?
     assert a.get([-1, -2])? == 3.0
     a.set([0, -1], -7.0)?
     assert a.view().get([0, 1])? == -7.0
@@ -9,37 +9,37 @@ test "dense arrays preserve ownership, shape and negative indices" {
     assert a.rank() == 1
     assert a.shape()[0] == 4
     let data = a.into_vec()
-    let v = View.from_slice([2, 2], data)?
+    let v = View.from_slice<f64>([2, 2], data)?
     assert v.get([-2, 1])? == -7.0
 }
 
 test "scalars and empty arrays are distinct" {
-    let a = Tensor.scalar(2.5)
+    let a = Tensor.scalar<f64>(2.5)
     assert a.get([])? == 2.5
     assert a.len() == 1
     assert a.rank() == 0
-    let b = Tensor.iota([2, 0, 3])?
+    let b = Tensor.iota<f64>([2, 0, 3])?
     assert b.is_empty()
     assert b.view().is_empty()
     assert b.rank() == 3
 }
 
 test "shape errors are recoverable before allocation" {
-    let a = Tensor.eye(3)?
+    let a = Tensor.eye<f64>(3)?
     assert (try a.reshape([2, 4])) is .Err(.Length { expected: 8, actual: 9 })
     assert a.get([2, 2])? == 1.0
     assert (try a.get([0])) is .Err(.Rank)
     assert (try a.get([std.i64.MIN, 0])) is .Err(.Index)
-    assert (try Tensor.zeros([std.u64.MAX, 0])) is .Err(.ShapeOverflow)
-    assert (try Tensor.zeros([1 << 40, 1 << 30])) is .Err(.ShapeOverflow)
-    assert (try Tensor.zeros([1 << 60])) is .Err(.ShapeOverflow)
+    assert (try Tensor.zeros<f64>([std.u64.MAX, 0])) is .Err(.ShapeOverflow)
+    assert (try Tensor.zeros<f64>([1 << 40, 1 << 30])) is .Err(.ShapeOverflow)
+    assert (try Tensor.zeros<f64>([1 << 60])) is .Err(.ShapeOverflow)
 }
 
 test "invalid lengths and coordinates do not change a tensor" {
-    assert (try Tensor.from_vec([], [])) is .Err(.Length { expected: 1, actual: 0 })
+    assert (try Tensor.from_vec<f64>([], [])) is .Err(.Length { expected: 1, actual: 0 })
     let raw: Vec<f64> = [2.0, 4.0]
-    assert (try View.from_slice([3], raw)) is .Err(.Length { expected: 3, actual: 2 })
-    let a = Tensor.from_vec([1, 2], move raw)?
+    assert (try View.from_slice<f64>([3], raw)) is .Err(.Length { expected: 3, actual: 2 })
+    let a = Tensor.from_vec<f64>([1, 2], move raw)?
     assert (try a.set([-2, 0], 7.0)) is .Err(.Index { axis: 0, index: -2, size: 1 })
     assert (try a.set([0, 2], 7.0)) is .Err(.Index { axis: 1, index: 2, size: 2 })
     assert a.as_slice().to_vec() == [2.0, 4.0]

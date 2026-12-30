@@ -12,50 +12,50 @@ priv fn file_header(header: str) -> Vec<u8> {
 
 test "NPY preserves payload bits and writes noncontiguous views in C order" {
     let nan = std.f64.from_bits(0x7ff8_1234_5678_4321)
-    let a = Tensor.from_vec([2, 2], [-0.0, std.f64.INFINITY, nan, 1e-300])?
+    let a = Tensor.from_vec<f64>([2, 2], [-0.0, std.f64.INFINITY, nan, 1e-300])?
     let v = a.view().transpose()?.slice(0, Slice { step: -1 })?
     let raw = v.to_npy()?
     assert (raw.len() - 32) % 64 == 0
-    let b = Tensor.from_npy(raw)?
+    let b = Tensor.from_npy<f64>(raw)?
     assert b.shape().to_vec() == [2, 2]
     let want = v.to_tensor()
     for i in 0..4 { assert b.as_slice()[i].to_bits() == want.as_slice()[i].to_bits() }
-    let empty = Tensor.zeros([0, 1, 2])?
-    assert Tensor.from_npy(empty.view().to_npy()?)?.shape().to_vec() == [0, 1, 2]
-    let scalar = Tensor.scalar(-3.0)
-    assert Tensor.from_npy(scalar.view().to_npy()?)?.get([])? == -3.0
+    let empty = Tensor.zeros<f64>([0, 1, 2])?
+    assert Tensor.from_npy<f64>(empty.view().to_npy()?)?.shape().to_vec() == [0, 1, 2]
+    let scalar = Tensor.scalar<f64>(-3.0)
+    assert Tensor.from_npy<f64>(scalar.view().to_npy()?)?.get([])? == -3.0
 }
 
 test "NPY rejects all truncations, trailing bytes, bad magic and unknown versions" {
-    let a = Tensor.iota([3])?
+    let a = Tensor.iota<f64>([3])?
     let raw = a.view().to_npy()?
     for i in 0..raw.len() {
-        assert (try Tensor.from_npy(raw.view_of()[0..i])) is .Err(_)
+        assert (try Tensor.from_npy<f64>(raw.view_of()[0..i])) is .Err(_)
     }
     raw[0] = 0
-    assert (try Tensor.from_npy(raw)) is .Err(.InvalidNpy)
+    assert (try Tensor.from_npy<f64>(raw)) is .Err(.InvalidNpy)
     raw[0] = 147
     raw[6] = 2
-    assert (try Tensor.from_npy(raw)) is .Err(.UnsupportedNpy)
+    assert (try Tensor.from_npy<f64>(raw)) is .Err(.UnsupportedNpy)
     raw[6] = 1
     raw.push(0)
-    assert (try Tensor.from_npy(raw)) is .Err(.InvalidNpy)
+    assert (try Tensor.from_npy<f64>(raw)) is .Err(.InvalidNpy)
 }
 
 test "NPY parses fields in any order and rejects unsafe and inconsistent declarations" {
     let empty = file_header("{\"shape\":(0,),\"descr\":\"<f8\",\"fortran_order\":False}")
-    assert Tensor.from_npy(empty)?.is_empty()
+    assert Tensor.from_npy<f64>(empty)?.is_empty()
     let object = file_header("{'descr':'|O','fortran_order':False,'shape':(0,)}")
-    assert (try Tensor.from_npy(object)) is .Err(.UnsupportedNpy)
+    assert (try Tensor.from_npy<f64>(object)) is .Err(.UnsupportedNpy)
     let f = file_header("{'descr':'<f8','fortran_order':True,'shape':(0,)}")
-    assert (try Tensor.from_npy(f)) is .Err(.UnsupportedNpy)
+    assert (try Tensor.from_npy<f64>(f)) is .Err(.UnsupportedNpy)
     let dup = file_header("{'shape':(0,), 'descr':'<f8','shape':(0,)}")
-    assert (try Tensor.from_npy(dup)) is .Err(.InvalidNpy)
+    assert (try Tensor.from_npy<f64>(dup)) is .Err(.InvalidNpy)
     for shape in ["(1)", "(-1,)", "(0,,)", "(01,)", "(0,)x", "[1]", "(18446744073709551616,)", "(0,18446744073709551615,)", "(1152921504606846975,)"] {
         let bytes = file_header("{'descr':'<f8','fortran_order':False,'shape':$shape}")
-        assert (try Tensor.from_npy(bytes)) is .Err(_)
+        assert (try Tensor.from_npy<f64>(bytes)) is .Err(_)
     }
-    let s = Tensor.scalar(5.0)
+    let s = Tensor.scalar<f64>(5.0)
     let shape: Vec<u64> = Vec.filled(65, 1)
     assert (try s.view().broadcast_to(shape)?.to_npy()) is .Err(.UnsupportedNpy)
     let huge = s.view().broadcast_to([std.i64.MAX.to_u64() / 8])?
@@ -63,7 +63,7 @@ test "NPY parses fields in any order and rejects unsafe and inconsistent declara
 }
 
 test "NPY parser is total on mutated bounded files" (seed: u64, mut t: std.Tape) {
-    let a = Tensor.iota([3, 5])?
+    let a = Tensor.iota<f64>([3, 5])?
     let bytes = a.view().to_npy()?
     let mutations = 1 + t.pick(6)
     for i in 0..mutations {
@@ -71,8 +71,8 @@ test "NPY parser is total on mutated bounded files" (seed: u64, mut t: std.Tape)
         bytes[pos] = t.pick(256).to_u8()
     }
     let len = if t.pick(3) == 0 { t.pick(bytes.len()) } else { bytes.len() }
-    if (try Tensor.from_npy(bytes.view_of()[0..len])) is .Ok(x) {
-        let read = Tensor.from_npy(x.view().to_npy()?)?
+    if (try Tensor.from_npy<f64>(bytes.view_of()[0..len])) is .Ok(x) {
+        let read = Tensor.from_npy<f64>(x.view().to_npy()?)?
         assert read.shape().to_vec() == x.shape().to_vec()
         for i in 0..x.len() { assert x.as_slice()[i].to_bits() == read.as_slice()[i].to_bits() }
     }

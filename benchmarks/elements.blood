@@ -1,0 +1,33 @@
+// f32 against f64 for the same elementwise work, output storage reused.
+namespace benchmarks.elements
+
+@inline(never)
+fn step<T: hematite.Element + Copy + std.Storable>(a: hematite.View<T>, op: hematite.Binary, b: hematite.View<T>, mut out: hematite.Tensor<T>) fails { hematite.Error } {
+    a.apply_into(op, b, mut out)?
+}
+
+fn measure<T: hematite.Element + Copy + std.Storable>(n: u64, op: hematite.Binary, rounds: u64) -> u64 needs { std.sys.Host } fails { hematite.Error } {
+    let a = hematite.Tensor.iota<T>([n, n])?
+    let b = hematite.Tensor.ones<T>([n, n])?
+    let out = hematite.Tensor.zeros<T>([n, n])?
+    let best = std.u64.MAX
+    for sample in 0..9 {
+        let t0 = std.perf.now_ns()
+        for i in 0..rounds { step(a.view(), op, b.view(), mut out)? }
+        best = std.num.min(best, (std.perf.now_ns() - t0) / rounds)
+    }
+    best
+}
+
+pub fn main() fails { std.sys.IoError, hematite.Error } {
+    provide { std.sys.Host } {
+        for (name, op) in [("add", hematite.Binary.Add), ("mul", hematite.Binary.Mul), ("div", hematite.Binary.Div)] {
+            for n in [128u64, 1024, 2048] {
+                let rounds: u64 = if n == 128 { 500 } else { 8 }
+                let wide = measure<f64>(n, op, rounds)?
+                let single = measure<f32>(n, op, rounds)?
+                std.sys.Stdio.write_out("$name $n  f64 $wide ns  f32 $single ns  ${wide.to_f64() / single.to_f64()}x\n")?
+            }
+        }
+    }
+}

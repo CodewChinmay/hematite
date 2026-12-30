@@ -1,64 +1,74 @@
 namespace hematite
 
-/// Dense, read-only boolean result. No truthiness conversion from f64.
+/// Dense, read-only boolean result. No truthiness conversion from numbers.
 pub struct Mask {
     priv dims: Vec<u64>
     priv data: Vec<bool>
 }
 
+/// Operations for `compare`: equal, not equal, less, less or equal, greater, greater or equal.
 @derive(Copy)
 pub enum Comparison { Eq, Ne, Lt, Le, Gt, Ge }
 
+/// Take ownership of booleans in row-major order. Fails with `Length` if the count does not fit the shape.
 pub fn Mask.from_vec(shape: [u64], move data: Vec<bool>) -> Mask fails { Error } {
     check_length(shape, data.len())?
     Mask { dims: shape.to_vec(), data }
 }
 
+/// Size of each axis.
 pub fn Mask.shape(m: Mask) -> [u64] { m.dims.view_of() }
+/// All entries in row-major order, without copying.
 pub fn Mask.as_slice(m: Mask) -> [bool] { m.data.view_of() }
 
+/// One entry. Negative indices count from the end.
 pub fn Mask.get(m: Mask, indices: [i64]) -> bool fails { Error } {
     m.data[dense_index(m.dims, indices)?]
 }
 
+/// True if at least one entry is true. False for an empty mask.
 pub fn Mask.any(m: Mask) -> bool {
     for x in m.data { if x { return true } }
     false
 }
 
+/// True if no entry is false. True for an empty mask.
 pub fn Mask.all(m: Mask) -> bool {
     for x in m.data { if !x { return false } }
     true
 }
 
+/// Number of true entries.
 pub fn Mask.count_true(m: Mask) -> u64 {
     let count: u64 = 0
     for x in m.data { if x { count += 1 } }
     count
 }
 
-priv fn classify(v: View, finite: bool) -> Mask {
+priv fn classify<T: Element + Copy + std.Storable>(v: View<T>, finite: bool) -> Mask {
     let data = Vec.with_capacity<bool>(v.len())
     let contiguous = v.is_contiguous()
     for i in 0..v.len() {
-        let x = if contiguous { v.data[v.layout.base.to_u64() + i] } else { flat(v, i) }
+        let x = Element.wide<T>(if contiguous { v.data[v.layout.base.to_u64() + i] } else { flat(v, i) })
         data.push(if finite { x.is_finite() } else { x.is_nan() })
     }
     Mask { dims: v.layout.dims.clone(), data }
 }
 
-pub fn View.is_finite(v: View) -> Mask { classify(v, true) }
-pub fn View.is_nan(v: View) -> Mask { classify(v, false) }
+/// True where a value is neither NaN nor infinite.
+pub fn View.is_finite<T: Element + Copy + std.Storable>(v: View<T>) -> Mask { classify(v, true) }
+/// True where a value is NaN.
+pub fn View.is_nan<T: Element + Copy + std.Storable>(v: View<T>) -> Mask { classify(v, false) }
 
 /// Broadcast both inputs. NaN compares unequal, even to itself.
-pub fn View.compare(a: View, op: Comparison, b: View) -> Mask fails { Error } {
+pub fn View.compare<T: Element + Copy + std.Storable>(a: View<T>, op: Comparison, b: View<T>) -> Mask fails { Error } {
     let dims = broadcast_shape(a.shape(), b.shape())?
     let x = a.broadcast_to(dims)?
     let y = b.broadcast_to(dims)?
     let data = Vec.with_capacity<bool>(x.len())
     for i in 0..x.len() {
-        let left = flat(x, i)
-        let right = flat(y, i)
+        let left = Element.wide<T>(flat(x, i))
+        let right = Element.wide<T>(flat(y, i))
         data.push(match op {
             .Eq => left == right,
             .Ne => left != right,
@@ -72,14 +82,14 @@ pub fn View.compare(a: View, op: Comparison, b: View) -> Mask fails { Error } {
 }
 
 /// Broadcast mask and both branches, copying the selected value bit for bit.
-pub fn Mask.where(m: Mask, yes: View, no: View) -> Tensor fails { Error } {
+pub fn Mask.where<T: Element + Copy + std.Storable>(m: Mask, yes: View<T>, no: View<T>) -> Tensor<T> fails { Error } {
     let both = broadcast_shape(yes.shape(), no.shape())?
     let dims = broadcast_shape(m.dims, both)?
     let x = yes.broadcast_to(dims)?
     let y = no.broadcast_to(dims)?
     let layout = dense(m.dims, m.data.len())
     let steps = expand_steps(m.dims, layout.steps, dims)?
-    let data = Vec.with_capacity<f64>(x.len())
+    let data = Vec.with_capacity<T>(x.len())
     for i in 0..x.len() {
         let at = offset_at(0, dims, steps, i).to_u64()
         data.push(if m.data[at] { flat(x, i) } else { flat(y, i) })

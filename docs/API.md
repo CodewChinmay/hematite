@@ -1,7 +1,7 @@
 # Working with Hematite
 
 The package exports two kinds of array. `hematite.Tensor` owns dense
-row-major f64 values. `hematite.View` borrows values and owns the metadata
+row-major values. `hematite.View` borrows values and owns the metadata
 needed to address them. Numerical operations are methods on a view. For
 example, `x.view().sub(means.view())?` creates a new tensor. Both inputs
 remain available.
@@ -12,17 +12,30 @@ you installed. The [centered Gram matrix](../examples/main.blood),
 [batched predictions](../examples/native/main.blood) are executable programs.
 The [cookbook](COOKBOOK.md) has a tested recipe for most operations here.
 
+## Element types
+
+An array holds `f32` or `f64`, named in its type: `Tensor<f64>`, `View<f32>`.
+Name it once where you create an array, as in `Tensor.zeros<f32>([2, 3])?`.
+Methods infer it from there. Operands of one operation share a type.
+`v.convert<f64, f32>()` copies to the other type, rounding to nearest.
+Values beyond the f32 range become infinite.
+
+Arithmetic and matrix products run in the element type. Math functions,
+reductions, scans and statistics compute in f64 and round once at the end.
+An f32 mean over a million values therefore does not drift, and f32 math functions
+are no faster than f64 ones. Memory halves and arithmetic uses twice the SIMD lanes.
+
 ## Getting data in and out
 
 | Operation | Contract |
 |---|---|
-| `Tensor.from_vec(shape, move values)?` | Transfer a `Vec<f64>` without copying elements. The vector is consumed even on a length error. |
-| `View.from_slice(shape, values)?` | Borrow an existing f64 buffer. Keep its owner in scope. |
+| `Tensor.from_vec(shape, move values)?` | Transfer a `Vec<T>` without copying elements. The vector is consumed even on a length error. |
+| `View.from_slice(shape, values)?` | Borrow an existing buffer. Keep its owner in scope. |
 | `Tensor.scalar(x)` | One value of shape `[]`. |
 | `Tensor.zeros(shape)?`, `ones(shape)?`, `full(shape, value)?` | Allocate and fill a dense tensor. |
-| `Tensor.eye(n)?`, `Tensor.iota(shape)?` | Identity matrix or zero-based linear indices in C order. Indices above 2⁵³ may round. |
+| `Tensor.eye(n)?`, `Tensor.iota(shape)?` | Identity matrix or zero-based linear indices in C order. Indices above 2⁵³ (f64) or 2²⁴ (f32) may round. |
 | `v.zeros_like()`, `ones_like()`, `full_like(value)` | Dense tensor with the shape of a view. |
-| `Tensor.arange(start, stop, step)?` | Integer half-open range stored as f64. The step defaults to 1. A step pointing away from the stop gives shape `[0]`. |
+| `Tensor.arange(start, stop, step)?` | Integer half-open range stored as floats. The step defaults to 1. A step pointing away from the stop gives shape `[0]`. |
 | `Tensor.linspace(start, stop, n, endpoint)?` | Evenly spaced values between finite bounds. The endpoint is included by default. One sample is the start. |
 | `Tensor.uniform(shape, mut rng)?`, `normal(shape, mut rng)?` | Draw from [0, 1) or the standard normal using your own `std.rand` stream. The same seed gives the same values. |
 | `t.shape()`, `rank()`, `len()`, `is_empty()` | Borrow the extents, count axes, count elements, or test whether any extent is zero. Also available on views. |
@@ -106,7 +119,7 @@ and need at least one. Check every input before allocating the result.
 
 `abs`, `sqrt`, `exp`, `expm1`, `log`, `log1p`, `sin`, `cos`, `tan` and
 `pow(exponent)` return a new tensor of the same shape and cannot fail.
-They apply Blood's f64 function to each value. Invalid inputs follow IEEE
+They apply Blood's f64 function to each value and round to the element type. Invalid inputs follow IEEE
 rules. The square root or logarithm of a negative number is NaN, and the
 logarithm of zero is negative infinity. `pow` with an exponent of 0.5
 maps negative infinity to positive infinity, while `sqrt` gives NaN.
@@ -128,9 +141,22 @@ classify values. Build a mask from your own booleans with
 | `m.any()`, `m.all()`, `m.count_true()` | Summaries over all entries. For an empty mask `any` is false and `all` is true. |
 | `m.shape()`, `m.get(indices)?`, `m.as_slice()` | Read the shape, one entry or all entries in row-major order. |
 
+## Selecting and writing
+
+| Operation | Contract |
+|---|---|
+| `v.take(axis, positions)?` | Copy the listed positions in order. They may repeat and may be negative. |
+| `v.keep(axis, mask)?` | Copy the positions where a one-dimensional mask is true. |
+| `v.select_where(mask)?` | Every element whose mask value is true, in logical order, as one dimension. The mask has exactly the shape of the view. |
+| `t.assign(slices, source)?` | Overwrite part of a tensor. Give one `Slice` per axis from the first. Later axes are taken whole. The source broadcasts to that shape. |
+| `t.fill(slices, value)?` | Set the same kind of part to one value. |
+
+All positions and shapes are checked before the first write, so a
+refused call changes nothing.
+
 ## Reductions
 
-`v.sum()` returns an f64. `v.reduce(op)?` reduces all axes.
+`v.sum()` returns one element. `v.reduce(op)?` reduces all axes.
 `v.reduce_axis(axis, op)?` drops one axis and returns a tensor. Pass
 `.Keep` as the third argument to retain it as a singleton. For example,
 the column means of a matrix `v` are `v.reduce_axis(0, .Mean, .Keep)?`.
@@ -186,13 +212,13 @@ compensated running totals of the same shape. Both default to the last axis.
 
 `Tensor.from_npy(bytes)?` reads one array and `v.to_npy()?` writes one. The
 library works on bytes, so your application decides about file access.
-Only NPY version 1.0 with little-endian f64 values in C order is
+Only NPY version 1.0 with little-endian f32 or f64 values in C order, matching the type you ask for, is
 supported. Anything else returns `.UnsupportedNpy`, and damaged input returns
 `.InvalidNpy` before memory is allocated for values. Every bit is preserved,
 including NaN payloads. No Python objects are ever decoded. From NumPy,
 save with `np.save(path, np.ascontiguousarray(x, dtype="<f8"))`.
 
-## Linear algebra
+## Matrix products
 
 `x.matmul(y)?` allocates the result. `x.matmul_into(y, mut out)?`
 overwrites an independent owner with the exact result shape. Both require
@@ -215,8 +241,8 @@ operations or differ on exceptional values. Use tolerances for finite
 results. A provider failure may leave earlier batches written.
 
 **Portable** — Add `blas` directly to an application that names the service.
-Use `provide { blas.Ref }` as in the [portable example](../examples/main.blood).
-This provider is useful as a reference and for small jobs.
+Use `provide { hematite.Portable }`, or `provide { blas.Ref }` for small jobs as in
+the [portable example](../examples/main.blood).
 
 **Native** — Add `blas.cblas` with `--allow-ffi` only in a trusted root
 application. Use `provide { blas.cblas.Sys, blas.cblas.Live }` at the
@@ -226,6 +252,40 @@ on macOS and LP64 OpenBLAS on Linux. Debian and Ubuntu provide the latter
 in `libopenblas-dev`. Dimensions and leading dimensions passed to CBLAS
 must fit signed 32-bit integers. Native code executes with the process's
 privileges. There is no implicit provider switch or automatic fallback.
+
+### Choosing a provider
+
+| Provider | Use it for |
+|---|---|
+| `blas.Ref` | Small products, and a simple reference to compare with. |
+| `hematite.Portable` | Larger products without FFI. Pure Blood with SIMD, one thread. It implements all of Blood's `blas.Blas`, so programs without Hematite arrays can use it too. |
+| `blas.cblas.Live` | The fastest products, through Accelerate or OpenBLAS in a trusted application. |
+
+Providers add in different orders, so results can differ in the last digits.
+
+## Equations and factorizations
+
+These need no BLAS provider and fail only with `hematite.Error`.
+
+| Operation | Result |
+|---|---|
+| `a.solve(b)?` | x with a x = b, for a square matrix. `b` is a vector or a matrix of columns, and the result has its shape. |
+| `a.least_squares(b, tolerance)?` | `x` minimizing the error of a x = b, with the `rank` and `singular_values` of `a`. When many answers fit, `x` is the shortest. |
+| `a.inverse()?`, `a.determinant()?` | For square matrices. Prefer `solve` to multiplying by an inverse. |
+| `a.qr()?` | `q` with orthonormal columns and upper triangular `r`. |
+| `a.svd()?` | `u`, `values` from largest to smallest, and `vt`, so that a = u · diag(values) · vt. |
+| `a.eigen_symmetric()?` | `values` from smallest to largest and `vectors` as columns. Reads the lower triangle only. |
+| `a.cholesky()?` | Lower triangular L with a = L Lᵀ. Reads the lower triangle only. |
+
+Factorizations return the short form: for shape `[m, n]`, k is the smaller of the two.
+Signs of vectors are not normalized and can differ from NumPy. Work happens in f64,
+and f32 results are rounded once. Input with NaN or infinity is refused.
+`Singular` means an exact zero pivot. A nearly singular matrix returns a result with a
+large error, so look at the singular values when that matters.
+Empty matrices are valid.
+
+The solvers come from [blood-numerics](https://github.com/gamenerds/blood-numerics) v0.3.2, which Hematite installs for you.
+A project that also uses its `linalg` package directly must pick the same version.
 
 ## Recoverable errors
 
@@ -241,9 +301,13 @@ privileges. There is no implicit provider switch or automatic fallback.
 | `.OutputShape` | Incorrect reused destination, even when element counts match |
 | `.EmptyReduction` | At least one empty group lacks an identity |
 | `.Contraction` | Unequal inner matrix dimensions |
+| `.MaskShape` | A mask whose shape differs from the view it selects from |
+| `.NotSquare`, `.RightSide` | A matrix that must be square, or a right-hand side with the wrong number of rows |
+| `.NotFinite` | NaN or infinity given to a solver |
+| `.Singular`, `.NotPositiveDefinite`, `.NotConverged` | No unique solution, an unsuitable Cholesky input, or an iteration that did not settle |
 | `.EmptyInput`, `.JoinShape` | Joining no arrays, or arrays whose other axes differ |
 | `.NotSingleton` | Squeezing an axis whose size is not one |
-| `.InvalidBounds` | NaN or reversed bounds in `clip`, or a nonfinite end in `linspace` |
+| `.InvalidBounds` | NaN or reversed bounds in `clip`, a nonfinite end in `linspace`, or a negative or NaN tolerance |
 | `.DegreesOfFreedom` | Too few samples for the requested `ddof` |
 | `.InvalidNpy`, `.UnsupportedNpy` | Damaged NumPy data, or a valid format this version does not read |
 

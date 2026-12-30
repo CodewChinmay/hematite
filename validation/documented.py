@@ -1,0 +1,50 @@
+"""Check that every public function and type of the hematite package is documented.
+
+Each one needs a `///` description, which `blood show` prints. Each public function
+must also be named in docs/API.md, inside backticks or a code block. The list of
+public items comes from the compiler, and is checked against the source text so
+that a change in the compiler's output cannot make this pass by finding nothing.
+"""
+
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ITEM = re.compile(r"  pub (\w+) hematite\.([\w.]+)(.*)")
+
+
+def sources():
+    return sorted(p for p in Path(".").glob("*.blood")
+                  if p.name not in ("package.blood", "workspace.blood") and not p.stem.endswith("_tests"))
+
+
+def main():
+    files = sources()
+    text = subprocess.run(["blood", "map", "--docs", "--sig", "--limit", "100000", *map(str, files)],
+                          check=True, capture_output=True, text=True).stdout
+    items = [ITEM.fullmatch(line).groups() for line in text.splitlines()
+             if line.startswith("  pub ") and not line.startswith("  pub impl ")]
+    declared = sum(len(re.findall(r"^pub (?!impl\b)\w+ ", p.read_text(encoding="utf-8"), re.M)) for p in files)
+    if len(items) != declared or not items:
+        sys.exit(f"the compiler lists {len(items)} public items, but the source declares {declared}")
+
+    api = Path("docs/API.md").read_text(encoding="utf-8")
+    blocks = re.findall(r"^```.*?^```", api, re.S | re.M)
+    spans = re.findall(r"`([^`\n]+)`", re.sub(r"^```.*?^```", "", api, flags=re.S | re.M))
+    listed = set(re.findall(r"\w+", " ".join(blocks + spans)))
+
+    problems = []
+    for kind, name, rest in items:
+        if not re.search(r"  // \S", rest):
+            problems.append(f"{name}: add a /// description above this {kind}")
+        if kind == "fn" and name.split(".")[-1] not in listed:
+            problems.append(f"{name}: add it to docs/API.md")
+    if problems:
+        sys.exit("\n".join(problems) + f"\n{len(problems)} documentation problems")
+    functions = sum(kind == "fn" for kind, _, _ in items)
+    print(f"documentation: {functions} public functions and {len(items) - functions} types are documented")
+
+
+if __name__ == "__main__":
+    main()

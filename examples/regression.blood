@@ -1,0 +1,58 @@
+// Multiple linear regression from CSV. The last column is the outcome.
+// Every matrix step is a library call: no FFI and no hand-written loops over elements.
+namespace examples.regression
+
+@derive(std.Show, Copy)
+priv enum Refusal { NoPredictor, TooFewRows, Collinear }
+
+@derive(std.Json)
+priv struct Report {
+    outcome: str
+    terms: Vec<str>
+    coefficients: Vec<f64>
+    standard_errors: Vec<f64>
+    r_squared: f64
+    residual_sd: f64
+    rows: u64
+    skipped: u64
+}
+
+pub fn main() fails {
+    std.sys.IoError, std.Malformed, csv.Error, hematite.Error, blas.Error, examples.table.Problem, Refusal,
+} {
+    provide { std.sys.Host, hematite.Portable } {
+        let table = examples.table.read()?
+        let all = table.values.view()
+        let rows = all.shape()[0]
+        let terms = all.shape()[1]
+        if terms < 2 { fail Refusal.NoPredictor }
+        if rows <= terms { fail Refusal.TooFewRows }
+
+        // The outcome column becomes a column of ones for the intercept.
+        let y = all.select(1, -1)?.to_tensor()
+        let design = all.to_tensor()
+        design.fill([hematite.Slice {}, hematite.Slice { start: .Some(-1) }], 1.0)?
+
+        let fit = design.view().least_squares(y.view())?
+        if fit.rank < terms { fail Refusal.Collinear }
+        let left = y.view().sub(design.view().matmul(fit.x.view())?.view())?
+        let unexplained = left.view().mul(left.view())?.view().sum()
+        let variance = unexplained / (rows - terms).to_f64()
+
+        // (XᵀX)⁻¹ = R⁻¹ R⁻ᵀ, so its diagonal holds the squared row lengths of R⁻¹.
+        let r = design.view().qr()?.r
+        let w = r.view().inverse()?
+        let scale = w.view().mul(w.view())?.view().reduce_axis(1, .Sum)?
+        let errors = scale.view().mul(hematite.Tensor.scalar<f64>(variance).view())?.view().sqrt()
+
+        let total = y.view().variance()? * rows.to_f64()
+        let names = table.names
+        let outcome = names.pop() ?? ""
+        names.push("intercept")
+        let report = Report {
+            outcome, terms: names, coefficients: fit.x.into_vec(), standard_errors: errors.into_vec(),
+            r_squared: 1.0 - unexplained / total, residual_sd: variance.sqrt(), rows, skipped: table.skipped,
+        }
+        std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
+    }
+}

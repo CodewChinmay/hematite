@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 
 import numpy as np
 
@@ -48,6 +49,32 @@ def sensors():
     for bad in (b"", b"x,y\n1\n2,3\n", b"x\n1\n", b"x\n1\n1\n", b"x\nnan\ninf\n"):
         refuse("sensors", bad)
     print("sensors: means, sample SD, peak scores, correlations and CSV handling passed")
+
+
+def regression():
+    payload = (DATA / "regression.csv").read_bytes()
+    got = run("regression", payload)
+    x = np.genfromtxt(io.BytesIO(payload), skip_header=1, delimiter=",")
+    x = x[np.isfinite(x).all(axis=1)]
+    if got["rows"] != 59 or got["skipped"] != 1 or got["terms"][-1] != "intercept" or got["outcome"] != "heating":
+        raise AssertionError("incorrect regression input")
+    y = x[:, -1].copy()
+    design = np.column_stack([x[:, :-1], np.ones(len(x))])
+    # Independent route: normal equations on centered, scaled predictors.
+    mid, spread = design[:, :-1].mean(axis=0), design[:, :-1].std(axis=0)
+    z = (design[:, :-1] - mid) / spread
+    slopes = np.linalg.solve(z.T @ z, z.T @ (y - y.mean())) / spread
+    beta = np.append(slopes, y.mean() - slopes @ mid)
+    rest = y - design @ beta
+    variance = rest @ rest / (len(y) - design.shape[1])
+    np.testing.assert_allclose(got["coefficients"], beta, rtol=1e-11)
+    np.testing.assert_allclose(got["standard_errors"], np.sqrt(np.diag(np.linalg.inv(design.T @ design)) * variance), rtol=1e-10)
+    np.testing.assert_allclose(got["r_squared"], 1 - rest @ rest / ((y - y.mean()) ** 2).sum(), rtol=1e-12)
+    np.testing.assert_allclose(got["residual_sd"], np.sqrt(variance), rtol=1e-12)
+    for bad in (b"y\n1\n2\n3\n", b"a,b,y\n1,2,3\n2,3,4\n4,4,4\n",
+                b"a,b,y\n1,2,3\n2,4,4\n3,6,4\n4,8,1\n5,10,2\n"):
+        refuse("regression", bad)
+    print("regression: coefficients, standard errors, fit and refusals passed")
 
 
 def decay():
@@ -95,7 +122,33 @@ def heat():
     print(f"heat: {x.size} cells at step {steps}, max absolute error {np.max(np.abs(x - analytic)):.3g}")
 
 
+def network():
+    """Reload the saved f32 weights and repeat the predictions in NumPy."""
+    table = np.loadtxt("examples/digits/data/digits.csv", delimiter=",")
+    x, labels = table[:, :64], table[:, 64].astype(int)
+    with tempfile.TemporaryDirectory() as tmp:
+        got = json.loads(subprocess.check_output(["build/network", "examples/digits/data/digits.csv", tmp], timeout=60))
+        w1, b1, w2, b2 = (np.load(Path(tmp) / f"{name}.npy") for name in ("w1", "b1", "w2", "b2"))
+    if [w.dtype for w in (w1, b1, w2, b2)] != [np.float32] * 4 or w1.shape != (64, 32) or w2.shape != (32, 10):
+        raise AssertionError("incorrect weights")
+    scores = np.maximum(x @ w1 + b1, 0) @ w2 + b2
+    right = scores.argmax(axis=1) == labels
+    likelihood = np.exp(scores - scores.max(axis=1, keepdims=True))
+    likelihood /= likelihood.sum(axis=1, keepdims=True)
+    loss = -np.log(likelihood[np.arange(1437), labels[:1437]]).mean()
+    np.testing.assert_allclose(got["train_loss"], loss, rtol=1e-4)
+    for name, part in (("train_accuracy", right[:1437]), ("held_out_accuracy", right[1437:])):
+        # NumPy works in f64 here, so allow one digit on the border between two classes.
+        if abs(got[name] * len(part) - part.sum()) > 1.001:
+            raise AssertionError(f"{name}: {got[name]} but NumPy finds {part.mean()}")
+    if got["held_out_accuracy"] < 0.88:
+        raise AssertionError(f"the network did not learn: {got}")
+    print(f"network: f32 weights give the same loss and accuracy in NumPy, {right[1437:].sum()} of 360 held-out digits")
+
+
 if __name__ == "__main__":
     sensors()
+    regression()
     decay()
     heat()
+    network()

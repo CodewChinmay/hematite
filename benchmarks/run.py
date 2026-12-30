@@ -130,7 +130,8 @@ def workloads():
             yield op, n, iterations
     for n, iterations in ((32, 32), (128, 1)):
         yield "cov", n, iterations
-        yield "native_cov", n, iterations
+        # One call is too short to time: v0.3 hid a 7% regression in the noise.
+        yield "native_cov", n, 20 * iterations
     for n, iterations in ((128, 50), (512, 5)):
         yield "matmul", n, iterations
         yield "direct", n, iterations
@@ -142,6 +143,7 @@ def main():
     parser.add_argument("--binary", type=Path, default=Path("build/measure"))
     parser.add_argument("--science-binary", type=Path, default=Path("build/measure-science"))
     parser.add_argument("--baseline", type=Path, help="interleave a previous build")
+    parser.add_argument("--science-baseline", type=Path, help="previous build of the science programs")
     parser.add_argument("--samples", type=int, default=9)
     parser.add_argument("--only", nargs="+", help="restrict measurement to named workloads")
     parser.add_argument("--out", type=Path, default=Path("build/results.json"))
@@ -149,7 +151,7 @@ def main():
     if args.samples < 1:
         parser.error("--samples must be positive")
     result = {"environment": metadata(), "samples": args.samples, "warmup": 3, "rows": []}
-    if args.baseline == Path("build/measure-v01"):
+    if args.baseline == Path("build/measure-v02"):
         from baseline import REVISION
         result["environment"]["baseline_revision"] = REVISION
     print(json.dumps(result["environment"]), flush=True)
@@ -159,8 +161,9 @@ def main():
         variants = {"hematite": args.science_binary if op in SCIENCE else args.binary}
         if op == "direct":
             variants = {"cblas": args.binary}
-        if args.baseline and op not in (*SCIENCE, "direct"):
-            variants["baseline"] = args.baseline
+        previous = args.science_baseline if op in SCIENCE else args.baseline
+        if previous and op != "direct":
+            variants["baseline"] = previous
         if op not in ("reference", "direct"):
             variants["numpy"] = None
         # Reverse execution order on alternate blocks. Setup and verification

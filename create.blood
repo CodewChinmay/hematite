@@ -1,21 +1,23 @@
 namespace hematite
 
 /// Dense copy of the input shape filled with a single constant.
-pub fn View.full_like(v: View, value: f64) -> Tensor {
+pub fn View.full_like<T: Element + Copy + std.Storable>(v: View<T>, value: T) -> Tensor<T> {
     Tensor { dims: v.layout.dims.clone(), data: Vec.filled(v.len(), value) }
 }
 
-pub fn View.zeros_like(v: View) -> Tensor { v.full_like(0.0) }
-pub fn View.ones_like(v: View) -> Tensor { v.full_like(1.0) }
+/// New tensor of zeros with the shape of this view.
+pub fn View.zeros_like<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { v.full_like(Element.narrow<T>(0.0)) }
+/// New tensor of ones with the shape of this view.
+pub fn View.ones_like<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { v.full_like(Element.narrow<T>(1.0)) }
 
 // Difference between ordered i64 endpoints, including the full u64 span.
 priv fn distance(lo: i64, hi: i64) -> u64 {
     if lo < 0 && hi >= 0 { lo.unsigned_abs() + hi.to_u64() } else { (hi - lo).to_u64() }
 }
 
-/// Integer half-open range, converted to f64 only after stepping. Integers
-/// outside [-2^53, 2^53] may round. A step away from stop gives shape [0].
-pub fn Tensor.arange(start: i64, stop: i64, step: i64 = 1) -> Tensor fails { Error } {
+/// Integer half-open range, converted to the element type only after stepping.
+/// Integers above 2^53 (f64) or 2^24 (f32) may round. A step away from stop gives shape [0].
+pub fn Tensor.arange<T: Element + Copy + std.Storable>(start: i64, stop: i64, step: i64 = 1) -> Tensor<T> fails { Error } {
     if step == 0 { fail .ZeroStep }
     let span: u64 = if step > 0 && stop > start {
         distance(start, stop)
@@ -24,30 +26,32 @@ pub fn Tensor.arange(start: i64, stop: i64, step: i64 = 1) -> Tensor fails { Err
     } else { 0 }
     let n: u64 = if span == 0 { 0 } else { 1 + (span - 1) / step.unsigned_abs() }
     let _ = volume([n])?
-    let data = Vec.with_capacity<f64>(n)
+    let data = Vec.with_capacity<T>(n)
     let value = start
     for i in 0..n {
-        data.push(value.to_f64())
+        data.push(Element.narrow<T>(value.to_f64()))
         if i + 1 < n { value += step }
     }
     Tensor { dims: [n], data }
 }
 
 /// Evenly spaced samples between finite endpoints. A single sample is start.
-pub fn Tensor.linspace(start: f64, stop: f64, n: u64, endpoint: bool = true) -> Tensor fails { Error } {
-    if !start.is_finite() || !stop.is_finite() { fail .InvalidBounds }
+pub fn Tensor.linspace<T: Element + Copy + std.Storable>(start: T, stop: T, n: u64, endpoint: bool = true) -> Tensor<T> fails { Error } {
+    let first = Element.wide<T>(start)
+    let last = Element.wide<T>(stop)
+    if !first.is_finite() || !last.is_finite() { fail .InvalidBounds }
     let _ = volume([n])?
-    let data = Vec.with_capacity<f64>(n)
+    let data = Vec.with_capacity<T>(n)
     if n > 0 { data.push(start) }
     if n > 1 {
         let d = if endpoint { n - 1 } else { n }
         for i in 1..d {
             let t = i.to_f64() / d.to_f64()
             // Avoid overflowing stop - start when signs differ.
-            if (start < 0.0) != (stop < 0.0) {
-                data.push(start * (1.0 - t) + stop * t)
+            if (first < 0.0) != (last < 0.0) {
+                data.push(Element.narrow<T>(first * (1.0 - t) + last * t))
             } else {
-                data.push(start + (stop - start) * t)
+                data.push(Element.narrow<T>(first + (last - first) * t))
             }
         }
         if endpoint { data.push(stop) }
@@ -56,17 +60,17 @@ pub fn Tensor.linspace(start: f64, stop: f64, n: u64, endpoint: bool = true) -> 
 }
 
 /// Fill in C order from a caller-owned standard Blood random stream, uniform on [0, 1).
-pub fn Tensor.uniform(shape: [u64], mut rng: std.rand.Rng) -> Tensor fails { Error } {
+pub fn Tensor.uniform<T: Element + Copy + std.Storable>(shape: [u64], mut rng: std.rand.Rng) -> Tensor<T> fails { Error } {
     let n = volume(shape)?
-    let data = Vec.with_capacity<f64>(n)
-    for i in 0..n { data.push(rng.unit()) }
+    let data = Vec.with_capacity<T>(n)
+    for i in 0..n { data.push(Element.unit<T>(mut rng)) }
     Tensor { dims: shape.to_vec(), data }
 }
 
 /// Standard normal draws in C order. No global or system randomness.
-pub fn Tensor.normal(shape: [u64], mut rng: std.rand.Rng) -> Tensor fails { Error } {
+pub fn Tensor.normal<T: Element + Copy + std.Storable>(shape: [u64], mut rng: std.rand.Rng) -> Tensor<T> fails { Error } {
     let n = volume(shape)?
-    let data = Vec.with_capacity<f64>(n)
-    for i in 0..n { data.push(rng.normal()) }
+    let data = Vec.with_capacity<T>(n)
+    for i in 0..n { data.push(Element.narrow<T>(rng.normal())) }
     Tensor { dims: shape.to_vec(), data }
 }

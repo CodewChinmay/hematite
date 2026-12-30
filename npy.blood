@@ -1,6 +1,6 @@
 namespace hematite
 
-// NumPy format 1.0, single C-order little-endian f64 array. A small literal
+// NumPy format 1.0, single C-order little-endian f32 or f64 array. A small literal
 // grammar is sufficient. No expressions, object arrays or pickle are decoded.
 @derive(Copy)
 priv struct NpyHeader {
@@ -59,7 +59,7 @@ priv fn NpyHeader.shape(mut h: NpyHeader) -> Vec<u64> fails { Error } {
     dims
 }
 
-priv fn parse_npy_header(bytes: [u8]) -> Vec<u64> fails { Error } {
+priv fn parse_npy_header(bytes: [u8], kind: str) -> Vec<u64> fails { Error } {
     let h = NpyHeader { bytes, at: 0 }
     let dims: Vec<u64> = []
     let descriptor = false
@@ -72,7 +72,9 @@ priv fn parse_npy_header(bytes: [u8]) -> Vec<u64> fails { Error } {
             if descriptor { fail .InvalidNpy }
             descriptor = true
             h.expect(":")?
-            if !h.eat("'<f8'") && !h.eat("\"<f8\"") { fail .UnsupportedNpy }
+            let quoted = "'$kind'"
+            let double = "\"$kind\""
+            if !h.eat(quoted) && !h.eat(double) { fail .UnsupportedNpy }
         } else if h.eat("'fortran_order'") || h.eat("\"fortran_order\"") {
             if order { fail .InvalidNpy }
             order = true
@@ -95,24 +97,25 @@ priv fn parse_npy_header(bytes: [u8]) -> Vec<u64> fails { Error } {
 }
 
 /// Read one NPY 1.0 array from bytes. Check the exact payload before allocation.
-pub fn Tensor.from_npy(bytes: [u8]) -> Tensor fails { Error } {
+pub fn Tensor.from_npy<T: Element + Copy + std.Storable>(bytes: [u8]) -> Tensor<T> fails { Error } {
     if bytes.len() < 10 || bytes[0] != 147 || !std.slice.eq(bytes[1..6], "NUMPY") { fail .InvalidNpy }
     if bytes[6] != 1 || bytes[7] != 0 { fail .UnsupportedNpy }
     let end = 10 + std.bytes.load_u16_le(bytes, 8).to_u64()
     if end > bytes.len() || end % 16 != 0 || bytes[end - 1] != 10 { fail .InvalidNpy }
-    let dims = parse_npy_header(bytes[10..end - 1])?
+    let size = Element.size<T>()
+    let dims = parse_npy_header(bytes[10..end - 1], Element.descriptor<T>())?
     let n = volume(dims)?
-    if bytes.len() - end != n * 8 { fail .InvalidNpy }
-    let data = Vec.with_capacity<f64>(n)
-    for i in 0..n { data.push(std.f64.from_bits(std.bytes.load_u64_le(bytes, end + i * 8))) }
+    if bytes.len() - end != n * size { fail .InvalidNpy }
+    let data = Vec.with_capacity<T>(n)
+    for i in 0..n { data.push(Element.load<T>(bytes, end + i * size)) }
     Tensor { dims, data }
 }
 
-/// Materialize a view in logical row-major order, preserving all f64 bits.
-pub fn View.to_npy(v: View) -> Vec<u8> fails { Error } {
+/// Materialize a view in logical row-major order, preserving all bits.
+pub fn View.to_npy<T: Element + Copy + std.Storable>(v: View<T>) -> Vec<u8> fails { Error } {
     if v.rank() > 64 { fail .UnsupportedNpy }
     let out: Vec<u8> = [147, 78, 85, 77, 80, 89, 1, 0, 0, 0]
-    out.push_str("{'descr': '<f8', 'fortran_order': False, 'shape': (")
+    out.push_str("{'descr': '${Element.descriptor<T>()}', 'fortran_order': False, 'shape': (")
     for d in v.shape() {
         out.push_u64(d)
         out.push_str(", ")
@@ -122,12 +125,12 @@ pub fn View.to_npy(v: View) -> Vec<u8> fails { Error } {
     out.push(10)
     let header_len = out.len() - 10
     out.put_u16_le(8, header_len.to_u16())
-    if v.len() > (std.i64.MAX.to_u64() - out.len()) / 8 { fail .ShapeOverflow }
-    out.reserve(v.len() * 8)
+    if v.len() > (std.i64.MAX.to_u64() - out.len()) / Element.size<T>() { fail .ShapeOverflow }
+    out.reserve(v.len() * Element.size<T>())
     if v.as_slice() is .Some(xs) {
-        for x in xs { out.push_u64_le(x.to_bits()) }
+        for x in xs { Element.store<T>(x, mut out) }
     } else {
-        for i in 0..v.len() { out.push_u64_le(flat(v, i).to_bits()) }
+        for i in 0..v.len() { Element.store<T>(flat(v, i), mut out) }
     }
     out
 }

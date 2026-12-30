@@ -4,7 +4,7 @@ namespace benchmarks.science
 priv enum Job { Std, Cov, NativeCov, Exp }
 
 @inline(never)
-priv fn step(job: Job, x: hematite.View, mut z: hematite.Tensor) -> f64 needs { blas.Blas } fails { hematite.Error, blas.Error } {
+priv fn step(job: Job, x: hematite.View<f64>, mut z: hematite.Tensor<f64>) -> f64 needs { blas.Blas } fails { hematite.Error, blas.Error } {
     z = match job {
         .Std => x.stddev_axis(0)?,
         .Cov => x.covariance(0)?,
@@ -57,9 +57,9 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow, hematite.Err
         assert n >= 1 && n <= 4096 && iterations > 0 && samples > 0
         let data = Vec.with_capacity<f64>(n * n)
         for i in 0..n * n { data.push(((i % 17).to_f64() - 8.0) * 0.125) }
-        let a = hematite.Tensor.from_vec([n, n], move data)?
+        let a = hematite.Tensor.from_vec<f64>([n, n], move data)?
         let x = a.view()
-        let z = hematite.Tensor.scalar(0.0)
+        let z = hematite.Tensor.scalar<f64>(0.0)
         let _ = step(job, x, mut z)?
         verify(job, a.as_slice(), z.as_slice(), n)
         for i in 0..3 { let _ = step(job, x, mut z)? }

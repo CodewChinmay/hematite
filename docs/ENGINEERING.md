@@ -341,3 +341,105 @@ remains mandatory.
   SIMD loops cost nothing measurable for f64 at 2²⁰ elements, 310 µs
   against 365 µs for the direct call including allocation. Blood has no
   default type parameters or type aliases, so public type names must change.
+
+## 2026-12-30 · 21:01–22:20 · v0.2.0 published, v0.3 started
+
+- Released v0.2.0 at 876def5 after
+  [CI](https://github.com/desboisGIT/hematite/actions/runs/52840762957) passed on both systems. An empty
+  cache installed the tag and matched NumPy. Before tagging, five commits were
+  rewritten to correct author metadata. Their files did not change.
+- Wrote the [v0.3 contract](ACCEPTANCE-v0.3.md) before any v0.3 code.
+- **Portable products.** A 6-row packed tile in Blood SIMD. On the M4 at n = 512,
+  f64 takes 4.8 to 5.0 ms against 102 to 103 ms for `blas.Ref`, and f32 2.4 to 2.6 ms against 89 to 90.
+  No f64 size from 1 to 64 is slower than `blas.Ref`. A 1 × 1 f32 product is,
+  at 6 ns against 3 ns. Accelerate remains about 8 times faster at n = 512.
+  The worst error against NumPy, scaled by the product of absolute values,
+  is 7.9e-16 for f64 and 5.3e-7 for f32 over eight shapes.
+- **Two element types.** Blood traits cannot call services, so a product moves
+  its output through a typed buffer without copying. Reductions, statistics and
+  math functions compute in f64 and round once. All v0.2 tests pass after
+  naming element types. Medians against v0.2 for 26 f64 workloads have ratios from
+  0.75 to 1.03, 18 samples each. f32 arithmetic takes 0.38 to 0.48 of the f64 time.
+- **Selection and writing.** `take`, `keep`, `select_where`, `assign` and `fill`.
+  Four deliberate faults in copies of the code were each caught by a test.
+- **Linear algebra.** `hematite_linalg` wraps the solvers of blood-numerics v0.3.2 with typed
+  errors and refuses nonfinite input. Over 40 matrices with condition numbers up to 10¹²,
+  the worst error is 1.0 unit of machine precision, scaled by size and conditioning.
+- **It cannot be installed yet.** Blood 0.0.28 refuses a package in a subfolder that
+  depends on the package at the root of the same repository. The consumer test
+  caught this. Until its home is decided, use it only inside this workspace.
+- **CSV regression.** `examples/regression.blood` has no FFI and no loops over
+  elements. Coefficients, standard errors and R² match an independent NumPy route
+  to at least 10 digits. The data is synthetic.
+- The benchmark baseline is now v0.2.0, built from that release's own programs.
+  Ratios on the M4 range from 0.72 to 1.09 over 30 workloads.
+- Not done yet: the f32 network, hosted CI timings for f32, and NumPy
+  comparisons of f32 statistics and math.
+
+## 2026-12-30 · 22:23 · Linear algebra moves into the core
+
+- **Criterion changed before the code.** The v0.3 contract put linear algebra in a separate package
+  to keep one core dependency. Blood 0.0.28 cannot install a subfolder package that
+  depends on its repository's root package. A second repository would make people install and
+  match two versions. The owner chose the core.
+- **Cost.** blood-numerics' `linalg` at v0.3.2 becomes the second dependency. It is pure Blood with caps [] and no
+  dependencies of its own. Its cache takes 508 KB and the first fetch took 2.3 s here.
+- **Rule from now on.** A core dependency must be pure Blood, have no capabilities or FFI, and be pinned
+  to a release.
+
+## 2026-12-30 · 22:28 · v0.3 scope complete, release checks open
+
+- **Linear algebra in the core.** Works on f32 and f64 views with `hematite.Error`. An outside project installed it from an empty
+  cache and solved an f32 system. The size of a small program did not change (202,115 bytes).
+  A project that uses blood-numerics' `linalg` itself must pin v0.3.2, because Blood allows one version.
+- **f32 against references.** Over six matrices up to 200 rows, arithmetic matches NumPy f32 bit for bit. Math functions
+  equal NumPy's f64 result rounded once. Variance, standard deviation and covariance show no error against exact
+  fractions rounded once, and sums, means and running sums are within 1 unit in the last place.
+- **f32 network.** `examples/digits/network.blood` trains 64-32-10 with library calls only. Gradients match finite
+  differences for every parameter in f64. It reads 328 of 360 held-out digits after 134 ms of training on the
+  M4. The settings were chosen before the first run and not tuned. NumPy repeats the accuracy from the saved weights.
+  The digits package also exports one symbol for the browser build, which this program does not use.
+- **Migration.** `tools/migrate_v03.py` rewrites the v0.2.0 examples. Seven programs print the same bytes as under v0.2.0 and the
+  migrated example tests pass.
+- Not tested on Blood versions before 0.0.28.
+
+## 2026-12-30 · 22:34 · Tiny products on hosted machines
+
+- [CI on 73874c8](https://github.com/desboisGIT/hematite/actions/runs/52843844604) passed on both systems. f32
+  arithmetic took 0.32 to 0.51 of the f64 time on a Xeon 6973P-C and 0.33 to 0.58 on a virtual M1. Portable f64 products at
+  n = 512 were 47 and 28 times as fast as `blas.Ref`.
+- **Miss.** The speed limit for sizes 1 to 64 is written for the M4, where only 1 × 1 f32 misses it. On the Xeon
+  more sizes did: f64 at n = 1 and 3 (66 ns against 38), and f32 at 1 to 4 and 6. On the M1, 1 × 1 f32 did.
+- On the M1, two of 30 f64 workloads were over the 10% limit against v0.2: `add` at 1024 (1.25) and `copy_t` at 1024 (1.16).
+  The M4 and the Xeon stayed within 1.09 and 1.05. Not explained yet.
+- **Cause.** Small products loaded and stored the output row at every step. They now keep sums in registers
+  and write each row once. The simple loop covers sizes up to 3, and packing starts at 8,192 multiplications.
+  On the M4, f64 at n = 8 went from 187 to 85 ns, n = 12 from 426 to 212, and f32 at n = 16 from 394 to about 300.
+  Trying 20,000 and 40,000 as the packing limit made n = 24 and 27 slower.
+
+## 2026-12-30 · 22:47 · Hosted timings after the small-product change
+
+- [CI on 3d9dc41](https://github.com/desboisGIT/hematite/actions/runs/52844744811) passed on both systems. On the Xeon, f64 at n = 3 went
+  from 66 to 28 ns and f32 at n = 6 from 240 to 106. Every size from 2 up is now faster than `blas.Ref` there or within 1 ns of it. 1 × 1 f32
+  is still slower on every machine, at 11 to 13 ns against 5 to 7. On the virtual M1, 2 × 2 f32 takes 16 ns against 14.
+- **The M1 slowdowns were noise.** Over three CI runs, no workload is more than 10% slower than v0.2 every time, on either
+  system. `add` at 1024 gave 0.92, 1.25 and 0.97. The `reference` workload, which runs only `blas.Ref`, reached 1.43.
+  Do not judge a 10% limit from one hosted macOS run.
+- Covariance through native BLAS is the exception to watch. Its smallest ratio on the M1 is 1.05 to 1.08, and the M4 gave 1.08 to 1.09.
+  That is within the limit.
+
+## 2026-12-30 · 22:49 · A regression that was not noise
+
+- Native covariance on the M4 measured 1.10 against v0.2 with one call per sample. Over 200 to 2,000 calls, alternating
+  versions, it was really 1.10 at n = 32 and 1.07 at n = 128. The entry above accepted this too early.
+- **Cause.** Statistics compute in f64 and then converted to the element type, which copied the whole result even
+  for f64 arrays. The buffer is now handed over. The ratios fell to 1.03 and 1.01.
+- The benchmark now times that workload over 20 calls or more. All 30 workloads take 0.74 to 1.04 of the v0.2.0 time.
+
+## 2026-12-30 · 22:55 · Documentation is checked
+
+- 58 of 128 public functions and types had no `///` description, although every function was named in the API page.
+  All have one now, and `make check-docs` fails without it. Blood has no lint for this. The list comes from
+  `blood map`, and its count must match the source, so empty output cannot pass.
+- Four deliberate omissions were each caught: no description, `//` instead of `///`, a function missing from the
+  API page, and a new undocumented function.

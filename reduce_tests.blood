@@ -1,7 +1,7 @@
 namespace hematite
 
 test "compensated sums recover small terms with either sign" {
-    let a = Tensor.from_vec([2, 3], [1e30, 1.0, -1e30, -1e30, -2.0, 1e30])?
+    let a = Tensor.from_vec<f64>([2, 3], [1e30, 1.0, -1e30, -1e30, -2.0, 1e30])?
     let v = a.view()
     assert v.sum() == -1.0
     assert v.reduce_axis(1, .Sum)?.into_vec() == [1.0, -2.0]
@@ -10,24 +10,24 @@ test "compensated sums recover small terms with either sign" {
 }
 
 test "extrema respect signed zero and NaN" {
-    let a = Tensor.from_vec([2], [-0.0, 0.0])?
+    let a = Tensor.from_vec<f64>([2], [-0.0, 0.0])?
     assert a.view().reduce(.Min)?.to_bits() == std.f64.SIGN
     assert a.view().reduce(.Max)?.to_bits() == 0
-    let b = Tensor.from_vec([2], [3.0, std.f64.NAN])?
+    let b = Tensor.from_vec<f64>([2], [3.0, std.f64.NAN])?
     assert b.view().reduce(.Max)?.is_nan()
     assert b.view().reduce(.Min)?.is_nan()
     assert b.view().sum().is_nan()
 }
 
 test "compensation preserves infinities and opposite infinities yield NaN" {
-    let a = Tensor.from_vec([3], [std.f64.INFINITY, 1.0, std.f64.NEG_INFINITY])?
+    let a = Tensor.from_vec<f64>([3], [std.f64.INFINITY, 1.0, std.f64.NEG_INFINITY])?
     assert a.view().sum().is_nan()
     assert a.view().slice(0, Slice { stop: .Some(2) })?.sum() == std.f64.INFINITY
     assert a.view().slice(0, Slice { start: .Some(1) })?.sum() == std.f64.NEG_INFINITY
 }
 
 test "empty reductions distinguish empty groups and zero groups" {
-    let a = Tensor.zeros([2, 0, 3])?
+    let a = Tensor.zeros<f64>([2, 0, 3])?
     let v = a.view()
     assert v.sum().to_bits() == 0
     assert (try v.reduce(.Mean)) is .Err(.EmptyReduction)
@@ -38,19 +38,19 @@ test "empty reductions distinguish empty groups and zero groups" {
 }
 
 test "keeping a reduced axis supports centering" {
-    let a = Tensor.iota([2, 3])?
+    let a = Tensor.iota<f64>([2, 3])?
     let means = a.view().reduce_axis(-1, .Mean, .Keep)?
     assert means.shape().to_vec() == [2, 1]
     let z = a.view().sub(means.view())?
     assert z.into_vec() == [-1.0, 0.0, 1.0, -1.0, 0.0, 1.0]
-    let b = Tensor.iota([4])?
+    let b = Tensor.iota<f64>([4])?
     assert b.view().reduce_axis(0, .Max)?.get([])? == 3.0
 }
 
 test "signed stride reductions agree with independent integer totals" (seed: u64, mut t: std.Tape) {
     let m = 1 + t.pick(7)
     let n = 1 + t.pick(19)
-    let a = Tensor.iota([m, n])?
+    let a = Tensor.iota<f64>([m, n])?
     let v = a.view().slice(0, Slice { step: -1 })?
     let columns = v.reduce_axis(0, .Sum)?
     let min = v.reduce_axis(1, .Min)?
@@ -69,7 +69,7 @@ test "signed stride reductions agree with independent integer totals" (seed: u64
 test "SIMD column sums match scalar prefixes with infinities, overflow and cancellation" {
     let m = std.f64.MAX
     let inf = std.f64.INFINITY
-    let x = Tensor.from_vec([3, 9], [
+    let x = Tensor.from_vec<f64>([3, 9], [
         1e30, -1e30, inf, -inf, inf, m, -0.0, std.f64.NAN, 1.0,
         1.0, 3.0, -2.0, 2.0, -inf, m, 0.0, 3.0, 2.0,
         -1e30, 1e30, 5.0, 9.0, -4.0, -m, -0.0, 7.0, 3.0,
@@ -88,7 +88,7 @@ test "column kernels preserve scalar order for offsets, padding, reverse rows an
     let rows = 1 + t.pick(13)
     let cols = 1 + t.pick(27)
     let rng = std.rand.seeded(seed)
-    let x = Tensor.normal([rows, cols + 3], mut rng)?
+    let x = Tensor.normal<f64>([rows, cols + 3], mut rng)?
     let v = x.view().slice(1, Slice { start: .Some(1), stop: .Some(-2) })?.slice(0, Slice { step: -1 })?
     let s = v.reduce_axis(-2, .Sum, .Keep)?
     let m = v.reduce_axis(0, .Mean)?

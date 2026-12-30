@@ -9,6 +9,7 @@ blood pkg fetch
 blood run --release examples.sensors.main < examples/data/sensors.csv
 blood run --release examples.decay.main < examples/data/decay.csv
 blood run --release examples.heat.main
+blood run --release examples.regression.main < examples/data/regression.csv
 ```
 
 ## Sensor measurements
@@ -27,6 +28,16 @@ mean, sample standard deviation and largest absolute standardized value.
 A constant channel fails explicitly. The final field is the flattened
 row-major Pearson correlation matrix, in header order. For the supplied
 measurements temperature and humidity have correlation about −0.9900.
+
+## Linear regression
+
+[Fit several predictors](regression.blood) · [Input](data/regression.csv)
+
+The last column is the outcome, the others are predictors. The program adds an
+intercept, solves by singular values and reports each coefficient with its standard
+error, R² and the residual standard deviation. It refuses collinear predictors
+and too few rows. The data is synthetic: heating demand from floor area, age
+and distance, with noise. Every matrix step is one library call.
 
 ## Exponential decay
 

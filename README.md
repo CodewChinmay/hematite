@@ -8,10 +8,9 @@
 **Hematite aims to be the numerical foundation of [Blood](https://github.com/anomalyco/blood):
 what NumPy is to Python today, and in time what PyTorch is.**
 
-Today it gives you reliable double-precision arrays: math, statistics, masks, random numbers,
-NumPy files and matrix products, with invalid shapes returned as typed errors. `f32`, faster
-portable products and linear algebra come next, then automatic differentiation and neural
-networks. See [the roadmap](docs/ROADMAP.md).
+Today it gives you reliable `f32` and `f64` arrays: math, statistics, masks, random numbers,
+NumPy files, matrix products and linear algebra, with invalid shapes returned as typed errors.
+Automatic differentiation comes next, then neural networks. See [the roadmap](docs/ROADMAP.md).
 
 <a href="docs/ROADMAP.md"><img src="site/roadmap.png" width="838" alt="Roadmap as a drill core: v0.1 arrays, v0.2 science, v0.3 f32 and linear algebra, v0.4 automatic differentiation, v0.5 neural networks, later GPU."></a>
 
@@ -20,7 +19,7 @@ networks. See [the roadmap](docs/ROADMAP.md).
 **[Try the demo](https://desboisgit.github.io/hematite/examples/digits/):** draw a digit and a small neural
 network reads it in your browser. It was [trained and runs in Blood](examples/digits) with Hematite.
 
-- Borrow a buffer or transfer ownership of a `Vec<f64>`. Slice, reverse,
+- Borrow a buffer or transfer ownership of a `Vec`. Slice, reverse,
   permute and broadcast without copying values.
 - Apply elementwise math, compare and select with masks, and find positions
   of extremes. Join arrays, take differences and running totals.
@@ -29,13 +28,14 @@ network reads it in your browser. It was [trained and runs in Blood](examples/di
 - Draw repeatable random arrays and exchange `.npy` files with NumPy.
 - Use SIMD arithmetic, reuse dense outputs and reduce over signed axes.
   Sums use Neumaier compensation.
+- Pick rows by position or mask, and write into slices.
+- Solve equations, fit least squares and factor matrices.
 - Multiply vectors, matrices and broadcast batches through Blood's BLAS
-  service. Choose portable Blood or native Accelerate / OpenBLAS in the app.
+  service. Choose fast portable Blood or native Accelerate / OpenBLAS in the app.
 
-**Scope of v0.2** · Blood 0.0.28 is pre-alpha. Arrays are f64 and live on the CPU.
-`f32`, GPU and automatic differentiation are not here yet. For broader scientific
-routines see [blood-numerics](https://github.com/gamenerds/blood-numerics). For FP32
-tensors see [blood-tensor](https://github.com/0xZKnw/blood-tensor).
+**Scope of v0.3** · Blood 0.0.28 is pre-alpha. Arrays live on the CPU. GPU and automatic
+differentiation are not here yet. The solvers come from
+[blood-numerics](https://github.com/gamenerds/blood-numerics), which also has broader scientific routines.
 
 ## Install
 
@@ -43,7 +43,7 @@ Use [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28)
 with its matching standard library and Clang 16+. In your Blood package, run
 
 ```sh
-blood pkg add github:desboisGIT/hematite@v0.2.0
+blood pkg add github:desboisGIT/hematite@v0.3.0
 ```
 
 The core requires no host capabilities or FFI. For the matrix example below,
@@ -65,7 +65,7 @@ namespace examples
 
 pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError } {
     provide { std.sys.Host, blas.Ref } {
-        let x = hematite.Tensor.iota([3, 2])?
+        let x = hematite.Tensor.iota<f64>([3, 2])?
         let means = x.view().reduce_axis(0, .Mean, .Keep)?
         let centered = x.view().sub(means.view())?
         let gram = centered.view().transpose()?.matmul(centered.view())?
@@ -81,13 +81,14 @@ namespace to match your application. Run `blood run --release`. It prints
 
 ## Choosing a backend
 
-The example uses `blas.Ref` and needs no system BLAS installation. For
-large matrix products, use `blood pkg add blas.cblas --allow-ffi` in the
-application and select the providers shown in
+The example uses `blas.Ref`, which suits small products. For larger ones write
+`provide { hematite.Portable }`: pure Blood, no installation, and about 20 times
+faster at 512 × 512. For the fastest products, use `blood pkg add blas.cblas --allow-ffi`
+in the application and select the providers shown in
 [batched predictions](examples/native/main.blood). This authorizes trusted
 native code. macOS uses Accelerate. Linux requires LP64 OpenBLAS, available
 as `libopenblas-dev` on Debian and Ubuntu. See
-[the BLAS contract](docs/API.md#linear-algebra) for limits and error handling.
+[the BLAS contract](docs/API.md#matrix-products) for limits and error handling.
 
 ## Try the checkout
 
@@ -107,11 +108,12 @@ The [view example](examples/views.blood) reads two interleaved channels,
 reverses time, subtracts a baseline and handles an incompatible shape.
 All examples build and run in [CI](.github/workflows/ci.yml).
 
-Three complete programs show the library at work:
+Four complete programs show the library at work:
 
 | Program | What it does |
 |---|---|
 | [Sensors](examples/sensors.blood) | Reads a CSV, skips bad rows, standardizes channels and correlates them |
+| [Regression](examples/regression.blood) | Fits several predictors from a CSV, with standard errors and R² |
 | [Decay](examples/decay.blood) | Fits an exponential decay to noisy measurements and reports the error |
 | [Heat](examples/heat.blood) | Simulates heat spreading over a two-dimensional plate |
 
@@ -142,5 +144,5 @@ independent references, so a good pull request is easy to recognize. Pick
 [an open issue](https://github.com/desboisGIT/hematite/issues), comment on it, then point your agent at it with
 [AGENTS.md](AGENTS.md).
 
-[Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Release criteria](docs/ACCEPTANCE-v0.2.md) ·
+[Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Release criteria](docs/ACCEPTANCE-v0.3.md) ·
 [MIT license](LICENSE)

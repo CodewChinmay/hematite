@@ -1,17 +1,17 @@
 ---
 name: hematite
-description: Add or use f64 arrays in Blood (.blood) code with the Hematite package, the closest thing to NumPy for Blood. Use when a Blood program needs arrays, matrix multiplication, broadcasting, elementwise math, masks, argmax, row or column sums and means, variance, covariance or correlation, random arrays, .npy files, strided slices or a replacement for hand-written f64 loops. Not for f32 or quantized model weights, GPU work, or 2D/3D geometry.
+description: Add or use f32 and f64 arrays in Blood (.blood) code with the Hematite package, the closest thing to NumPy for Blood. Use when a Blood program needs arrays, matrix multiplication, linear systems, least squares, SVD or eigenvalues, broadcasting, elementwise math, masks, argmax, row selection, row or column sums and means, variance, covariance or correlation, random arrays, .npy files, strided slices or a replacement for hand-written loops over floats. Not for quantized model weights, GPU work, or 2D/3D geometry.
 ---
 
 # Hematite
 
-CPU f64 arrays for Blood. CI covers Blood 0.0.28. v0.2.0 also passed its tests
+CPU arrays of f32 or f64 for Blood. CI covers Blood 0.0.28. v0.2.0 also passed its tests
 on macOS arm64 with 0.0.23, 0.0.25 and 0.0.26. Keep the project's `toolchain` pin.
 
 ## Add it to a project
 
 ```sh
-blood pkg add github:desboisGIT/hematite@v0.2.0
+blood pkg add github:desboisGIT/hematite@v0.3.0
 blood pkg add blas   # only if you multiply matrices
 ```
 
@@ -25,15 +25,15 @@ A complete program. Replace `demo` with your package name:
 namespace demo
 
 /// Predictions x * w + bias, for x of shape [rows, features] and w of shape [features].
-fn predict(x: hematite.View, w: hematite.View, bias: f64) -> hematite.Tensor needs { blas.Blas } fails { hematite.Error, blas.Error } {
-    x.matmul(w)?.view().add(hematite.Tensor.scalar(bias).view())?
+fn predict(x: hematite.View<f64>, w: hematite.View<f64>, bias: f64) -> hematite.Tensor<f64> needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    x.matmul(w)?.view().add(hematite.Tensor.scalar<f64>(bias).view())?
 }
 
 pub fn main() fails { hematite.Error, blas.Error } {
     provide { blas.Ref } {
-        let x = hematite.Tensor.from_vec([2, 3], [1.0, 2.0, 3.0, 4.0, 5.0, 6.0])?
+        let x = hematite.Tensor.from_vec<f64>([2, 3], [1.0, 2.0, 3.0, 4.0, 5.0, 6.0])?
         let w: Vec<f64> = [0.5, -1.0, 2.0]
-        let y = predict(x.view(), hematite.View.from_slice([3], w)?, 10.0)?
+        let y = predict(x.view(), hematite.View.from_slice<f64>([3], w)?, 10.0)?
         assert y.shape() == [2]
         assert y.as_slice() == [14.5, 19.0]
     }
@@ -49,18 +49,18 @@ pub fn main() fails { hematite.Error, blas.Error } {
 | `invalid_operator` on `a + b` | There are no operators | Use `add`, `sub`, `mul`, `div` or `matmul` |
 | `service_wiring` needs `blas.Blas` | No BLAS provider in scope | Add `needs { blas.Blas }` to helpers and `provide { blas.Ref }` in `main` |
 | `unhandled_failure` on `blas.Error` | `matmul` has two error types | `fails { hematite.Error, blas.Error }` |
-| `untyped_literal` in `from_vec` | Nested list | Pass one flat row-major list and a shape |
+| `untyped_literal` in `from_vec` | No element type, or a nested list | `Tensor.from_vec<f64>(shape, [1.0, 2.0])` with one flat row-major list |
+| `type_argument` on a method | An earlier array has no element type | Name it where the array is created: `Tensor.zeros<f32>([2, 3])` |
 | `use_after_move` on a view | A list literal such as `[x, y]` takes the views | Write `[a.view(), b.view()]` from the owners |
 | `view_escapes` | Returning a view of a local | Return the `Tensor`, or `to_tensor()` |
 
-Use another package for f32 tensors
-([blood-tensor](https://github.com/0xZKnw/blood-tensor)), broader SciPy-style
-routines ([blood-numerics](https://github.com/gamenerds/blood-numerics)) or
+Use another package for broader SciPy-style routines
+([blood-numerics](https://github.com/gamenerds/blood-numerics)) or
 2D/3D geometry (`blood pkg add math`).
 
 ## Find the call
 
-`x`, `y` and `limit` are views. Results are new tensors unless noted.
+`x`, `y`, `a`, `b` and `limit` are views. Results are new tensors unless noted.
 
 | Need | Call |
 |---|---|
@@ -71,27 +71,32 @@ routines ([blood-numerics](https://github.com/gamenerds/blood-numerics)) or
 | Position of the largest value | `x.argmax()?` gives u64, `x.argmax_axis(1)?` gives `Indices` |
 | Condition, then choose | `x.compare(.Gt, limit)?.where(x, y)?` |
 | Find or replace bad values | `x.is_finite().all()`, `x.is_finite().where(x, y)?` |
+| Rows by position or by mask | `x.take(0, [2, 0])?`, `x.keep(0, mask)?` |
+| Matching values as one list | `x.select_where(mask)?` |
+| Write into part of tensor `t` | `t.assign([rows, columns], x)?`, `t.fill([rows], 0.0)?` with `Slice` values |
+| Change element type | `x.convert<f64, f32>()` |
+| Solve a x = b, or fit it | `a.solve(b)?`, `a.least_squares(b)?.x` |
+| Factor a matrix | `a.qr()?`, `a.svd()?`, `a.cholesky()?`, `a.eigen_symmetric()?` |
 | Join or stack tensors `a`, `b` | `hematite.concatenate([a.view(), b.view()], 0)?`, `hematite.stack([a.view(), b.view()], 0)?` |
-| Ranges and random values | `Tensor.arange(0, 10)?`, `Tensor.linspace(0.0, 1.0, 5)?`, `Tensor.normal([2, 3], mut rng)?` |
-| NumPy file bytes | `Tensor.from_npy(bytes)?`, `x.to_npy()?` |
+| Ranges and random values | `Tensor.arange<f64>(0, 10)?`, `Tensor.linspace<f64>(0.0, 1.0, 5)?`, `Tensor.normal<f32>([2, 3], mut rng)?` |
+| NumPy file bytes | `Tensor.from_npy<f64>(bytes)?`, `x.to_npy()?` |
 
 Math methods return a `Tensor`, so chain through `.view()`:
 `x.abs().view().reduce(.Max)?`. Variance divides by n unless you pass
 `1`. Covariance divides by n - 1.
 
-## Not in v0.2.0
+## Not in v0.3
 
-- No f32, sort, solvers, row selection by index or matrix printing. Loop
-  over `tensor.as_slice()`, which is row-major.
-- `Tensor.as_slice()` returns `[f64]`. `View.as_slice()` returns
-  `Option<[f64]>`, because a view may not be contiguous.
+- No sort, matrix printing or automatic differentiation. Loop over `tensor.as_slice()`, which is row-major.
+- `Tensor.as_slice()` returns `[T]`. `View.as_slice()` returns
+  `Option<[T]>`, because a view may not be contiguous.
 - `covariance()` is accurate but slow for many columns. Use
   `covariance_blas()` with a native provider when that matters.
 
 ## Choose a representation
 
-- Transfer a dense Vec with `hematite.Tensor.from_vec(shape, move values)?`
-  or borrow the buffer with `hematite.View.from_slice(shape, values)?`.
+- Transfer a dense Vec with `hematite.Tensor.from_vec<f64>(shape, move values)?`
+  or borrow the buffer with `hematite.View.from_slice<f64>(shape, values)?`.
   Save the owner before creating a view. Shapes are u64. Signed axes
   and coordinates are i64. A scalar has shape `[]`.
 - Arithmetic and transforms are View methods. Use `a.view().mul(b.view())?`
@@ -100,10 +105,10 @@ Math methods return a `Tensor`, so chain through `.view()`:
 - A view owns metadata only. For independent values use `to_tensor()`.
   For reuse, prepare views outside the loop and pass a separate owner to
   `apply_into` or `matmul_into`. The output shape must match exactly.
-- Read [the contracts](https://github.com/desboisGIT/hematite/blob/v0.2.0/docs/API.md) for negative slices, empty groups,
+- Read [the contracts](https://github.com/desboisGIT/hematite/blob/v0.3.0/docs/API.md) for negative slices, empty groups,
   reshape failures, signed zero and nonfinite inputs. Propagate typed errors.
 - When replacing hand-written loops, use the tested translations in
   [the cookbook](https://github.com/desboisGIT/hematite/blob/main/docs/COOKBOOK.md) and check its list of cases to leave alone.
-- Start with [blas.Ref](https://github.com/desboisGIT/hematite/blob/v0.2.0/examples/main.blood). Accelerate and OpenBLAS use
-  [a trusted application root](https://github.com/desboisGIT/hematite/blob/v0.2.0/examples/native/main.blood). Preserve the
+- For large products without FFI, `provide { hematite.Portable }`. For small ones start with [blas.Ref](https://github.com/desboisGIT/hematite/blob/v0.3.0/examples/main.blood). Accelerate and OpenBLAS use
+  [a trusted application root](https://github.com/desboisGIT/hematite/blob/v0.3.0/examples/native/main.blood). Preserve the
   consumer's FFI policy. Keep the library itself free of FFI.

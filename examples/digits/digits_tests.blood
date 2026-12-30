@@ -13,7 +13,7 @@ fn sample(n: u64, scale: f64) -> Vec<f64> {
 fn loss(p: [f64], x: [f64], labels: [u64]) -> f64 fails { hematite.Error, blas.Error } {
     provide { blas.Ref } {
         let m = digits.model.from_parameters(p)?
-        let y = digits.model.predict(m, hematite.View.from_slice([labels.len(), 64], x)?)?
+        let y = digits.model.predict(m, hematite.View.from_slice<f64>([labels.len(), 64], x)?)?
         let total: f64 = 0.0
         for i in 0..labels.len() { total -= y.as_slice()[i * 10 + labels[i]].ln() }
         total / labels.len().to_f64()
@@ -56,4 +56,51 @@ test "probabilities sum to one and match the returned digit" {
 test "wrong image size is refused" {
     let out: Vec<f64> = Vec.filled(10, 0.0)
     assert digits.web.digits_predict(sample(digits.model.PARAMETERS, 0.6), sample(63, 1.0), mut out) == -1
+}
+
+// Change one parameter at a time and compare the slope of the loss.
+fn check_slopes(n: digits.network.Network<f64>, p: hematite.Tensor<f64>, g: hematite.Tensor<f64>, which: u64, x: hematite.View<f64>, target: hematite.View<f64>)
+    needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    for i in 0..p.len() {
+        let ends: Vec<f64> = []
+        for d in [-1.0e-5f64, 1.0e-5] {
+            let q = p.view().to_tensor()
+            let values = q.as_slice_mut()
+            values[i] += d
+            let m = digits.network.Network {
+                w1: if which == 0 { q.view().to_tensor() } else { n.w1.view().to_tensor() }
+                b1: if which == 1 { q.view().to_tensor() } else { n.b1.view().to_tensor() }
+                w2: if which == 2 { q.view().to_tensor() } else { n.w2.view().to_tensor() }
+                b2: if which == 3 { q.view().to_tensor() } else { n.b2.view().to_tensor() }
+            }
+            ends.push(digits.network.loss(m, x, target)?)
+        }
+        assert ((ends[1] - ends[0]) / 2.0e-5 - g.as_slice()[i]).abs() < 1.0e-8
+    }
+}
+
+test "network gradients match finite differences for every parameter" {
+    provide { hematite.Portable } {
+        let rng = std.rand.seeded(3)
+        let n = digits.network.create<f64>(5, 7, 3, mut rng)?
+        let x = hematite.Tensor.normal<f64>([11, 5], mut rng)?
+        let target = hematite.Tensor.eye<f64>(3)?.view().take(0, [0, 1, 2, 2, 1, 0, 0, 2, 1, 1, 0])?
+        let g = digits.network.gradient(n, x.view(), target.view())?
+        check_slopes(n, n.w1, g.w1, 0, x.view(), target.view())?
+        check_slopes(n, n.b1, g.b1, 1, x.view(), target.view())?
+        check_slopes(n, n.w2, g.w2, 2, x.view(), target.view())?
+        check_slopes(n, n.b2, g.b2, 3, x.view(), target.view())?
+    }
+}
+
+test "an f32 network learns a small problem" {
+    provide { hematite.Portable } {
+        let rng = std.rand.seeded(5)
+        // Label each point by the quadrant pair it falls in. No straight line separates the classes.
+        let x = hematite.Tensor.normal<f32>([200, 2], mut rng)?
+        let labels: Vec<i64> = []
+        for i in 0..200 { labels.push(if (x.as_slice()[2 * i] > 0.0f32) == (x.as_slice()[2 * i + 1] > 0.0f32) { 1 } else { 0 }) }
+        let n = digits.network.train(x.view(), labels, 16, 2, 2000, 32, 0.5, mut rng)?
+        assert digits.network.accuracy(n, x.view(), labels)? > 0.95
+    }
 }

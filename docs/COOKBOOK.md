@@ -4,7 +4,7 @@ Common f64 loops and the call that replaces each one. Every row has a
 passing test with the same name in
 [cookbook_tests.blood](../examples/cookbook_tests.blood). In the table `a`,
 `b` and `x` are views, from `tensor.view()` or
-`hematite.View.from_slice(shape, values)?`. All calls exist in v0.2.0.
+`hematite.View.from_slice<f64>(shape, values)?`. Everything here works in v0.3.0.
 
 | The loop computes | Use | Test |
 |---|---|---|
@@ -40,11 +40,11 @@ For distances between two sets of points, see the complete
   strides, so a 3 x 3 product in an inner loop is better as a fixed array.
   The first-party `math` package covers small geometry types.
 - **`blas.Ref` is a reference, not a fast path.** It suits small products
-  and tests. Large ones need a native provider, which means the application
-  has to allow FFI. See [Choosing a backend](../README.md#choosing-a-backend).
+  and tests. For large ones use `hematite.Portable`, or a native provider if
+  the application allows FFI. See [Choosing a backend](../README.md#choosing-a-backend).
 - **Broadcasting stores the intermediate.** Pairwise distances between n
   and k points in d dimensions allocate n * k * d values, twice. For
   large inputs, process the points in batches.
-- **Only f64 is supported.** Converting f32 or quantized model weights to
-  f64 costs memory and gains nothing. Look at a library built for them.
+- **Only f32 and f64 are supported.** Look at another library for integers or
+  quantized model weights.
 - **Check the compiler.** CI covers Blood 0.0.28.

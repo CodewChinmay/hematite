@@ -16,7 +16,7 @@ priv fn bound(x: Option<i64>, n: i64, reverse: bool, fallback: i64) -> i64 {
 }
 
 /// Clips bounds, supports negative steps and never copies element data.
-pub fn View.slice(v: View, axis: i64, s: Slice) -> View fails { Error } {
+pub fn View.slice<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, s: Slice) -> View<T> fails { Error } {
     let i = axis_index(axis, v.rank())?
     if s.step == 0 { fail .ZeroStep }
     let n = v.layout.dims[i].to_i64()
@@ -36,7 +36,7 @@ pub fn View.slice(v: View, axis: i64, s: Slice) -> View fails { Error } {
 }
 
 /// Fix one coordinate and drop its axis, e.g. select(0, -1) takes the last row.
-pub fn View.select(v: View, axis: i64, index: i64) -> View fails { Error } {
+pub fn View.select<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, index: i64) -> View<T> fails { Error } {
     let i = axis_index(axis, v.rank())?
     let size = v.layout.dims[i]
     let j = coordinate(index, i, size)?
@@ -49,7 +49,7 @@ pub fn View.select(v: View, axis: i64, index: i64) -> View fails { Error } {
 }
 
 /// Swap the final two axes, leaving any batch axes intact.
-pub fn View.transpose(v: View) -> View fails { Error } {
+pub fn View.transpose<T: Element + Copy + std.Storable>(v: View<T>) -> View<T> fails { Error } {
     let rank = v.rank()
     if rank < 2 { fail .Rank { expected: 2, actual: rank } }
     let layout = v.layout.clone()
@@ -59,7 +59,7 @@ pub fn View.transpose(v: View) -> View fails { Error } {
 }
 
 /// Output axis i is input axis order[i]. Every input axis must occur exactly once.
-pub fn View.permute(v: View, order: [u64]) -> View fails { Error } {
+pub fn View.permute<T: Element + Copy + std.Storable>(v: View<T>, order: [u64]) -> View<T> fails { Error } {
     if order.len() != v.rank() { fail .Permutation }
     let seen = Vec.filled(v.rank(), false)
     let layout = v.layout.clone()
@@ -74,7 +74,7 @@ pub fn View.permute(v: View, order: [u64]) -> View fails { Error } {
 }
 
 /// C order. Singleton axes do not constrain their stride. Empty views are contiguous.
-pub fn View.is_contiguous(v: View) -> bool {
+pub fn View.is_contiguous<T: Element + Copy + std.Storable>(v: View<T>) -> bool {
     if v.is_empty() { return true }
     let stride: i64 = 1
     let i = v.rank()
@@ -88,14 +88,14 @@ pub fn View.is_contiguous(v: View) -> bool {
 }
 
 /// Exposes exactly the logical contents, only if they form one dense interval.
-pub fn View.as_slice(v: View) -> Option<[f64]> {
+pub fn View.as_slice<T: Element + Copy + std.Storable>(v: View<T>) -> Option<[T]> {
     if !v.is_contiguous() { return .None }
     let start = v.layout.base.to_u64()
     .Some(v.data[start..start + v.len()])
 }
 
 /// Reshape without allocating element storage. Materialize a strided view with to_tensor first.
-pub fn View.reshape(v: View, shape: [u64]) -> View fails { Error } {
+pub fn View.reshape<T: Element + Copy + std.Storable>(v: View<T>, shape: [u64]) -> View<T> fails { Error } {
     check_length(shape, v.len())?
     if !v.is_contiguous() { fail .NonContiguous }
     let layout = dense(shape, v.len())
@@ -117,36 +117,36 @@ priv fn offset_at(base: i64, shape: [u64], steps: [i64], ordinal: u64) -> i64 {
     at
 }
 
-priv fn flat(v: View, ordinal: u64) -> f64 {
+priv fn flat<T: Element + Copy + std.Storable>(v: View<T>, ordinal: u64) -> T {
     let at = offset_at(v.layout.base, v.layout.dims, v.layout.steps, ordinal)
     v.data[at.to_u64()]
 }
 
 // A row starts at its first logical element, which may be at the high end of data.
 @derive(Copy)
-priv struct Row {
-    data: [f64]
+priv struct Row<T> {
+    data: [T]
     base: i64
     step: i64
 }
 
-priv fn scalar(r: Row, i: u64) -> f64 {
+priv fn scalar<T: Element + Copy + std.Storable>(r: Row<T>, i: u64) -> T {
     r.data[(r.base + r.step * i.to_i64()).to_u64()]
 }
 
 // Nonempty, non-scalar view. Decode outer coordinates just once per row.
-priv fn logical_row(v: View, i: u64) -> Row {
+priv fn logical_row<T: Element + Copy + std.Storable>(v: View<T>, i: u64) -> Row<T> {
     let last = v.rank() - 1
     let base = offset_at(v.layout.base, v.shape()[0..last], v.strides(), i)
     Row { data: v.data, base, step: v.layout.steps[last] }
 }
 
 /// Copy to independent row-major storage, visiting the view in logical order.
-pub fn View.to_tensor(v: View) -> Tensor {
+pub fn View.to_tensor<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> {
     if v.as_slice() is .Some(xs) {
         return Tensor { data: xs.to_vec(), dims: v.layout.dims.clone() }
     }
-    let data = Vec.with_capacity<f64>(v.len())
+    let data = Vec.with_capacity<T>(v.len())
     let width = v.layout.dims[v.rank() - 1]
     for i in 0..v.len() / width {
         let r = logical_row(v, i)

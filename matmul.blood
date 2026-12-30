@@ -24,7 +24,7 @@ priv struct Product {
     right: Matrix
 }
 
-priv fn matrix(v: View, side: Side) -> Matrix {
+priv fn matrix<T: Element + Copy + std.Storable>(v: View<T>, side: Side) -> Matrix {
     let last = v.rank() - 1
     let vector = last == 0
     let horizontal = vector && side is .Left
@@ -46,7 +46,7 @@ priv fn matrix(v: View, side: Side) -> Matrix {
     m
 }
 
-priv fn product(a: View, b: View) -> Product fails { Error } {
+priv fn product<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Product fails { Error } {
     if a.rank() == 0 || b.rank() == 0 { fail .Rank { expected: 1, actual: 0 } }
     let left = matrix(a, .Left)
     let right = matrix(b, .Right)
@@ -65,7 +65,7 @@ priv fn product(a: View, b: View) -> Product fails { Error } {
 
 // Ordinary dense matrices, padded rows and transposes go directly to BLAS.
 // Other layouts reuse one packed matrix per operand across all batches.
-priv fn matrix_data(v: View, m: Matrix, base: i64, mut scratch: Vec<f64>) -> [f64] {
+priv fn matrix_data<T: Element + Copy + std.Storable>(v: View<T>, m: Matrix, base: i64, mut scratch: Vec<T>) -> [T] {
     if !m.pack { return v.data[base.to_u64()..] }
     scratch.clear()
     scratch.reserve(m.rows * m.cols)
@@ -78,40 +78,67 @@ priv fn matrix_data(v: View, m: Matrix, base: i64, mut scratch: Vec<f64>) -> [f6
     scratch.view_of()
 }
 
-priv fn multiply(p: Product, a: View, b: View, mut out: Vec<f64>) needs { blas.Blas } fails { blas.Error } {
+priv fn multiply<T: Element + Copy + std.Storable>(p: Product, a: View<T>, b: View<T>, mut out: Vec<T>) needs { blas.Blas } fails { blas.Error } {
     if out.len() == 0 { return }
     let m = p.left.rows
     let k = p.left.cols
     let n = p.right.cols
     if k == 0 {
-        std.slice.fill(mut out.view_of_mut(), 0.0)
+        std.slice.fill(mut out.view_of_mut(), Element.narrow<T>(0.0))
         return
     }
-    let xbuf: Vec<f64> = []
-    let ybuf: Vec<f64> = []
+    let xbuf: Vec<T> = []
+    let ybuf: Vec<T> = []
     let size = m * n
-    for i in 0..out.len() / size {
+    // Traits cannot call services, so move the output into a typed buffer.
+    // Nothing is copied. Give it back even when the provider fails.
+    let count = out.len() / size
+    let held: Vec<T> = []
+    std.mem.swap(mut held, mut out)
+    let buffer = Element.hold<T>(held)
+    let failure: Option<blas.Error> = .None
+    for i in 0..count {
         let ax = offset_at(a.layout.base, p.batch, p.left_steps, i)
         let by = offset_at(b.layout.base, p.batch, p.right_steps, i)
-        let x = matrix_data(a, p.left, ax, mut xbuf)
-        let y = matrix_data(b, p.right, by, mut ybuf)
-        let dst = out.slice_mut(i * size, (i + 1) * size)
-        blas.Blas.dgemm(p.left.trans, p.right.trans, m, n, k, 1.0, x, p.left.ld, y, p.right.ld, 0.0, mut dst, n)?
+        let x = Element.values<T>(matrix_data(a, p.left, ax, mut xbuf))
+        let y = Element.values<T>(matrix_data(b, p.right, by, mut ybuf))
+        if (try multiply_one(p, x, y, mut buffer, i * size)) is .Err(e) {
+            failure = .Some(e)
+            break
+        }
+    }
+    out = Element.release<T>(buffer)
+    if failure is .Some(e) { fail e }
+}
+
+priv fn multiply_one(p: Product, a: Values, b: Values, mut c: Buffer, at: u64) needs { blas.Blas } fails { blas.Error } {
+    let m = p.left.rows
+    let k = p.left.cols
+    let n = p.right.cols
+    match (a, b) {
+        (.Double(x), .Double(y)) => {
+            blas.Blas.dgemm(p.left.trans, p.right.trans, m, n, k, 1.0, x, p.left.ld, y, p.right.ld, 0.0, mut c.double[at..at + m * n], n)?
+        },
+        (.Single(x), .Single(y)) => {
+            blas.Blas.sgemm(p.left.trans, p.right.trans, m, n, k, 1.0f32, x, p.left.ld, y, p.right.ld, 0.0f32, mut c.single[at..at + m * n], n)?
+        },
+        // Both operands of a product share one element type.
+        _ => { assert false },
     }
 }
 
 /// Matrix product. Broadcast leading axes. A left vector is one row, a right
 /// vector one column. Drop promoted axes in the result. Two vectors yield a scalar.
-pub fn View.matmul(a: View, b: View) -> Tensor needs { blas.Blas } fails { Error, blas.Error } {
+pub fn View.matmul<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> needs { blas.Blas } fails { Error, blas.Error } {
     let p = product(a, b)?
-    let out = Tensor.zeros(p.shape)?
+    let out = Tensor.zeros<T>(p.shape)?
     multiply(p, a, b, mut out.data)?
     out
 }
 
 /// Overwrite a dense tensor of the exact result shape. Shape validation is
 /// atomic. A provider failure may leave earlier batches written.
-pub fn View.matmul_into(a: View, b: View, mut out: Tensor) needs { blas.Blas } fails { Error, blas.Error } {
+pub fn View.matmul_into<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>, mut out: Tensor<T>) needs { blas.Blas } fails { Error, blas.Error } {
     let p = product(a, b)?
     if !std.slice.eq(out.dims, p.shape) { fail Error.OutputShape }
     multiply(p, a, b, mut out.data)?

@@ -1,66 +1,15 @@
 namespace hematite
 
-/// Elementwise arithmetic with IEEE f64 semantics, including division by zero.
+/// Elementwise arithmetic with the IEEE semantics of the element type, including division by zero.
 @derive(Copy)
 pub enum Binary { Add, Sub, Mul, Div }
 
-priv fn element(x: f64, op: Binary, y: f64) -> f64 {
-    match op {
-        .Add => x + y,
-        .Sub => x - y,
-        .Mul => x * y,
-        .Div => x / y,
-    }
-}
-
-@inline(always)
-priv fn lanes(r: Row, i: u64) -> simd<f64, 4> {
-    let base = r.base.to_u64()
-    if r.step == 1 { return std.simd.f64x4.load_slice(r.data, base + i) }
-    if r.step == 0 { return std.simd.f64x4.splat(r.data[base]) }
-    let a = std.simd.f64x4.load_slice(r.data, base - i - 3).to_array()
-    std.simd.f64x4.from_array([a[3], a[2], a[1], a[0]])
-}
-
-priv fn apply_lanes(a: simd<f64, 4>, op: Binary, b: simd<f64, 4>) -> simd<f64, 4> {
-    match op {
-        .Add => a + b,
-        .Sub => a - b,
-        .Mul => a * b,
-        .Div => a / b,
-    }
-}
-
-priv fn row(x: Row, op: Binary, y: Row, mut dst: [f64]) {
-    let i: u64 = 0
-    // Hoist direction checks out of the hot loop for ordinary dense rows.
-    if x.step == 1 && y.step == 1 {
-        let a = x.data[x.base.to_u64()..]
-        let b = y.data[y.base.to_u64()..]
-        while dst.len() - i >= 4 {
-            let z = apply_lanes(std.simd.f64x4.load_slice(a, i), op, std.simd.f64x4.load_slice(b, i))
-            std.simd.f64x4.store_slice(z, mut dst, i)
-            i += 4
-        }
-    } else if x.step.unsigned_abs() <= 1 && y.step.unsigned_abs() <= 1 {
-        while dst.len() - i >= 4 {
-            let z = apply_lanes(lanes(x, i), op, lanes(y, i))
-            std.simd.f64x4.store_slice(z, mut dst, i)
-            i += 4
-        }
-    }
-    while i < dst.len() {
-        dst[i] = element(scalar(x, i), op, scalar(y, i))
-        i += 1
-    }
-}
-
-priv fn binary(a: View, op: Binary, b: View, mut out: Tensor) fails { Error } {
+priv fn binary<T: Element + Copy + std.Storable>(a: View<T>, op: Binary, b: View<T>, mut out: Tensor<T>) fails { Error } {
     if out.is_empty() { return }
     if a.len() == out.len() && b.len() == out.len() && a.is_contiguous() && b.is_contiguous() {
         let x = Row { data: a.data, base: a.layout.base, step: 1 }
         let y = Row { data: b.data, base: b.layout.base, step: 1 }
-        row(x, op, y, mut out.data.view_of_mut())
+        Element.row<T>(x, op, y, mut out.data.view_of_mut())
         return
     }
     let xs = expand_steps(a.shape(), a.strides(), out.dims)?
@@ -75,13 +24,13 @@ priv fn binary(a: View, op: Binary, b: View, mut out: Tensor) fails { Error } {
         let x = Row { data: a.data, base: ax, step: xs[last] }
         let y = Row { data: b.data, base: by, step: ys[last] }
         let start = r * width
-        row(x, op, y, mut out.data.slice_mut(start, start + width))
+        Element.row<T>(x, op, y, mut out.data.slice_mut(start, start + width))
     }
 }
 
 /// Write to an existing dense tensor. Its shape must be exactly the broadcast result.
 /// All shape checks happen before the first write.
-pub fn View.apply_into(a: View, op: Binary, b: View, mut out: Tensor) fails { Error } {
+pub fn View.apply_into<T: Element + Copy + std.Storable>(a: View<T>, op: Binary, b: View<T>, mut out: Tensor<T>) fails { Error } {
     if !std.slice.eq(a.shape(), out.dims) || !std.slice.eq(b.shape(), out.dims) {
         let shape = broadcast_shape(a.shape(), b.shape())?
         if !std.slice.eq(shape, out.dims) { fail .OutputShape }
@@ -89,14 +38,18 @@ pub fn View.apply_into(a: View, op: Binary, b: View, mut out: Tensor) fails { Er
     binary(a, op, b, mut out)?
 }
 
-priv fn combine(a: View, op: Binary, b: View) -> Tensor fails { Error } {
+priv fn combine<T: Element + Copy + std.Storable>(a: View<T>, op: Binary, b: View<T>) -> Tensor<T> fails { Error } {
     let shape = broadcast_shape(a.shape(), b.shape())?
-    let out = Tensor { data: Vec.filled(volume(shape)?, 0.0), dims: shape }
+    let out = Tensor { data: Vec.filled(volume(shape)?, Element.narrow<T>(0.0)), dims: shape }
     binary(a, op, b, mut out)?
     out
 }
 
-pub fn View.add(a: View, b: View) -> Tensor fails { Error } { combine(a, .Add, b)? }
-pub fn View.sub(a: View, b: View) -> Tensor fails { Error } { combine(a, .Sub, b)? }
-pub fn View.mul(a: View, b: View) -> Tensor fails { Error } { combine(a, .Mul, b)? }
-pub fn View.div(a: View, b: View) -> Tensor fails { Error } { combine(a, .Div, b)? }
+/// Elementwise a + b in a new tensor. Shapes broadcast.
+pub fn View.add<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } { combine(a, .Add, b)? }
+/// Elementwise a - b in a new tensor. Shapes broadcast.
+pub fn View.sub<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } { combine(a, .Sub, b)? }
+/// Elementwise a * b in a new tensor. Shapes broadcast. For a matrix product use `matmul`.
+pub fn View.mul<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } { combine(a, .Mul, b)? }
+/// Elementwise a / b in a new tensor. Shapes broadcast. Dividing by zero gives an infinity or NaN.
+pub fn View.div<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } { combine(a, .Div, b)? }

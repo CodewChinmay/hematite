@@ -29,5 +29,14 @@ Lock {
       hash: "blake3:de0fc428625af89c37f78d310a53fb01b6127f76c127a743c362d455c747b00c"
       path: "pkg/csv"
     }
+    LockedDep {
+      name: "linalg"
+      url: "https://github.com/gamenerds/blood-numerics.git"
+      version: "0.3.2"
+      ref: "refs/tags/v0.3.2"
+      commit: "bb0550f98efcd21c3e5ef5ea27957b8ca7c08a3f"
+      hash: "blake3:0cf9a4e90a2a2b7face2fe19880e03f2e5eb61816daa478881df1520d81a2703"
+      path: "linalg"
+    }
   ]
 }

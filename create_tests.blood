@@ -1,33 +1,33 @@
 namespace hematite
 
 test "ranges step exactly before conversion and reject unrepresentable counts" {
-    assert Tensor.arange(-3, 5, 3)?.into_vec() == [-3.0, 0.0, 3.0]
-    assert Tensor.arange(5, -4, -3)?.into_vec() == [5.0, 2.0, -1.0]
-    assert Tensor.arange(5, 1)?.is_empty()
-    assert Tensor.arange(0, 0, -2)?.shape().to_vec() == [0]
-    assert (try Tensor.arange(0, 5, 0)) is .Err(.ZeroStep)
+    assert Tensor.arange<f64>(-3, 5, 3)?.into_vec() == [-3.0, 0.0, 3.0]
+    assert Tensor.arange<f64>(5, -4, -3)?.into_vec() == [5.0, 2.0, -1.0]
+    assert Tensor.arange<f64>(5, 1)?.is_empty()
+    assert Tensor.arange<f64>(0, 0, -2)?.shape().to_vec() == [0]
+    assert (try Tensor.arange<f64>(0, 5, 0)) is .Err(.ZeroStep)
     let hi = std.i64.MAX
     let lo = std.i64.MIN
-    assert (try Tensor.arange(lo, hi)) is .Err(.ShapeOverflow)
-    assert Tensor.arange(lo, hi, hi)?.into_vec() == [lo.to_f64(), -1.0, (hi - 1).to_f64()]
-    assert Tensor.arange(hi, lo, lo)?.into_vec() == [hi.to_f64(), -1.0]
-    assert Tensor.arange(hi - 1, hi, 4)?.len() == 1
+    assert (try Tensor.arange<f64>(lo, hi)) is .Err(.ShapeOverflow)
+    assert Tensor.arange<f64>(lo, hi, hi)?.into_vec() == [lo.to_f64(), -1.0, (hi - 1).to_f64()]
+    assert Tensor.arange<f64>(hi, lo, lo)?.into_vec() == [hi.to_f64(), -1.0]
+    assert Tensor.arange<f64>(hi - 1, hi, 4)?.len() == 1
 }
 
 test "linspace preserves endpoints and handles intervals wider than MAX" {
-    assert Tensor.linspace(0.0, 1.0, 0)?.is_empty()
-    assert Tensor.linspace(3.0, -3.0, 1)?.into_vec() == [3.0]
-    assert Tensor.linspace(3.0, -3.0, 3)?.into_vec() == [3.0, 0.0, -3.0]
-    assert Tensor.linspace(0.0, 2.0, 4, false)?.into_vec() == [0.0, 0.5, 1.0, 1.5]
+    assert Tensor.linspace<f64>(0.0, 1.0, 0)?.is_empty()
+    assert Tensor.linspace<f64>(3.0, -3.0, 1)?.into_vec() == [3.0]
+    assert Tensor.linspace<f64>(3.0, -3.0, 3)?.into_vec() == [3.0, 0.0, -3.0]
+    assert Tensor.linspace<f64>(0.0, 2.0, 4, false)?.into_vec() == [0.0, 0.5, 1.0, 1.5]
     let m = std.f64.MAX
-    assert Tensor.linspace(-m, m, 3)?.into_vec() == [-m, 0.0, m]
-    assert Tensor.linspace(1.0, -0.0, 4)?.get([-1])?.to_bits() == std.f64.SIGN
-    assert (try Tensor.linspace(1.0, std.f64.NAN, 1)) is .Err(.InvalidBounds)
-    assert (try Tensor.linspace(1.0, 3.0, std.u64.MAX)) is .Err(.ShapeOverflow)
+    assert Tensor.linspace<f64>(-m, m, 3)?.into_vec() == [-m, 0.0, m]
+    assert Tensor.linspace<f64>(1.0, -0.0, 4)?.get([-1])?.to_bits() == std.f64.SIGN
+    assert (try Tensor.linspace<f64>(1.0, std.f64.NAN, 1)) is .Err(.InvalidBounds)
+    assert (try Tensor.linspace<f64>(1.0, 3.0, std.u64.MAX)) is .Err(.ShapeOverflow)
 }
 
 test "like-shaped owners are independent and preserve logical shape" {
-    let a = Tensor.iota([2, 3])?
+    let a = Tensor.iota<f64>([2, 3])?
     let v = a.view().transpose()?
     assert v.zeros_like().shape().to_vec() == [3, 2]
     assert v.ones_like().into_vec() == Vec.filled(6, 1.0)
@@ -40,13 +40,13 @@ test "like-shaped owners are independent and preserve logical shape" {
 test "seeded arrays match standard streams and validate before drawing" {
     let a = std.rand.seeded(12345)
     let b = std.rand.seeded(12345)
-    assert (try Tensor.uniform([std.u64.MAX], mut a)) is .Err(.ShapeOverflow)
-    assert (try Tensor.normal([std.u64.MAX], mut a)) is .Err(.ShapeOverflow)
-    assert Tensor.normal([2, 0], mut a)?.is_empty()
+    assert (try Tensor.uniform<f64>([std.u64.MAX], mut a)) is .Err(.ShapeOverflow)
+    assert (try Tensor.normal<f64>([std.u64.MAX], mut a)) is .Err(.ShapeOverflow)
+    assert Tensor.normal<f64>([2, 0], mut a)?.is_empty()
     assert a == b
-    let u = Tensor.uniform([3, 9], mut a)?
+    let u = Tensor.uniform<f64>([3, 9], mut a)?
     for x in u.as_slice() { assert x == b.unit() }
-    let z = Tensor.normal([4, 17], mut a)?
+    let z = Tensor.normal<f64>([4, 17], mut a)?
     for x in z.as_slice() { assert x == b.normal() }
     assert a == b
 }
@@ -62,5 +62,5 @@ test "half-open integer ranges obey direction and cardinality" (seed: u64, mut t
         want.push(i.to_f64())
         i += step
     }
-    assert Tensor.arange(start, stop, step)?.into_vec() == want
+    assert Tensor.arange<f64>(start, stop, step)?.into_vec() == want
 }

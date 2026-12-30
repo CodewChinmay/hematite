@@ -8,10 +8,10 @@ pub const PARAMETERS: u64 = 2410
 
 /// Borrowed parameters of a network with one hidden layer.
 pub struct Model {
-    w1: hematite.View
-    b1: hematite.View
-    w2: hematite.View
-    b2: hematite.View
+    w1: hematite.View<f64>
+    b1: hematite.View<f64>
+    w2: hematite.View<f64>
+    b2: hematite.View<f64>
 }
 
 /// View one flat buffer as the four parameter matrices, without copying.
@@ -20,15 +20,15 @@ pub fn from_parameters(p: [f64]) -> Model fails { hematite.Error } {
     let b = a + HIDDEN
     let c = b + HIDDEN * CLASSES
     Model {
-        w1: hematite.View.from_slice([PIXELS, HIDDEN], p[0..a])?
-        b1: hematite.View.from_slice([1, HIDDEN], p[a..b])?
-        w2: hematite.View.from_slice([HIDDEN, CLASSES], p[b..c])?
-        b2: hematite.View.from_slice([1, CLASSES], p[c..p.len()])?
+        w1: hematite.View.from_slice<f64>([PIXELS, HIDDEN], p[0..a])?
+        b1: hematite.View.from_slice<f64>([1, HIDDEN], p[a..b])?
+        w2: hematite.View.from_slice<f64>([HIDDEN, CLASSES], p[b..c])?
+        b2: hematite.View.from_slice<f64>([1, CLASSES], p[c..p.len()])?
     }
 }
 
 /// Hidden activations for a batch of images, one image per row.
-pub fn hidden(m: Model, x: hematite.View) -> hematite.Tensor
+pub fn hidden(m: Model, x: hematite.View<f64>) -> hematite.Tensor<f64>
     needs { blas.Blas } fails { hematite.Error, blas.Error } {
     let h = x.matmul(m.w1)?.view().add(m.b1)?
     let values = h.as_slice_mut()
@@ -37,7 +37,7 @@ pub fn hidden(m: Model, x: hematite.View) -> hematite.Tensor
 }
 
 /// Class probabilities for each row of hidden activations.
-pub fn output(m: Model, h: hematite.View) -> hematite.Tensor
+pub fn output(m: Model, h: hematite.View<f64>) -> hematite.Tensor<f64>
     needs { blas.Blas } fails { hematite.Error, blas.Error } {
     let scores = h.matmul(m.w2)?.view().add(m.b2)?
     let top = scores.view().reduce_axis(1, .Max, .Keep)?
@@ -48,7 +48,7 @@ pub fn output(m: Model, h: hematite.View) -> hematite.Tensor
     odds.view().div(total.view())?
 }
 
-pub fn predict(m: Model, x: hematite.View) -> hematite.Tensor
+pub fn predict(m: Model, x: hematite.View<f64>) -> hematite.Tensor<f64>
     needs { blas.Blas } fails { hematite.Error, blas.Error } {
     let h = hidden(m, x)?
     output(m, h.view())?
