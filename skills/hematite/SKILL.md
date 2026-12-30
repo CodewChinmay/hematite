@@ -1,6 +1,6 @@
 ---
 name: hematite
-description: Add or use f64 arrays in Blood (.blood) code with the Hematite package. Use when a Blood program needs NumPy-style arrays, matrix multiplication, broadcasting, row or column sums and means, strided slices, or a replacement for hand-written f64 matrix loops, and when maintaining Hematite itself. Not for f32 or quantized model weights, GPU work, or 2D/3D geometry.
+description: Add or use f64 arrays in Blood (.blood) code with the Hematite package. Use when a Blood program needs NumPy-style arrays, matrix multiplication, broadcasting, row or column sums and means, strided slices or a replacement for hand-written f64 matrix loops. Not for f32 or quantized model weights, GPU work, or 2D/3D geometry.
 ---
 
 # Hematite
@@ -57,6 +57,15 @@ Use another package for f32 tensors
 routines ([blood-numerics](https://github.com/gamenerds/blood-numerics)) or
 2D/3D geometry (`blood pkg add math`).
 
+## Not in v0.1.0
+
+- No argmax, sort, `sqrt`, `exp`, solvers or matrix printing. Loop over
+  `tensor.as_slice()`, which is row-major.
+- `Tensor.as_slice()` returns `[f64]`. `View.as_slice()` returns
+  `Option<[f64]>`, because a view may not be contiguous.
+- For a covariance matrix, center, multiply by the transpose, then scale by
+  `1 / (n - 1)` with `mul` and `Tensor.scalar`.
+
 ## Choose a representation
 
 - Transfer a dense Vec with `hematite.Tensor.from_vec(shape, move values)?`
@@ -69,27 +78,10 @@ routines ([blood-numerics](https://github.com/gamenerds/blood-numerics)) or
 - A view owns metadata only. For independent values use `to_tensor()`.
   For reuse, prepare views outside the loop and pass a separate owner to
   `apply_into` or `matmul_into`. The output shape must match exactly.
-- Read [the contracts](https://github.com/desboisGIT/hematite/blob/main/docs/API.md) for negative slices, empty groups,
+- Read [the contracts](https://github.com/desboisGIT/hematite/blob/v0.1.0/docs/API.md) for negative slices, empty groups,
   reshape failures, signed zero and nonfinite inputs. Propagate typed errors.
 - When replacing hand-written loops, use the tested translations in
   [the cookbook](https://github.com/desboisGIT/hematite/blob/main/docs/COOKBOOK.md) and check its list of cases to leave alone.
-- Start with [blas.Ref](https://github.com/desboisGIT/hematite/blob/main/examples/main.blood). Accelerate and OpenBLAS use
-  [a trusted application root](https://github.com/desboisGIT/hematite/blob/main/examples/native/main.blood). Preserve the
+- Start with [blas.Ref](https://github.com/desboisGIT/hematite/blob/v0.1.0/examples/main.blood). Accelerate and OpenBLAS use
+  [a trusted application root](https://github.com/desboisGIT/hematite/blob/v0.1.0/examples/native/main.blood). Preserve the
   consumer's FFI policy. Keep the library itself free of FFI.
-
-## Modify and check
-
-Run `blood pkg fetch`, then `blood test` while iterating. Before shipping
-run `make verify` on a committed checkout. Its external consumer tests
-the current Git HEAD. Run `make compare ROUNDS=1024` for more cases.
-Replay oracle failures using the seed, round count and case index emitted
-by [the validator](https://github.com/desboisGIT/hematite/blob/main/validation/compare.py). Add a failing case as a Blood
-regression before fixing a kernel.
-
-Keep checked shape creation in tensor.blood, slice invariants in
-view.blood, and broadcasting in broadcast.blood. For kernel edits
-test empty shapes, offsets, singleton and negative strides, SIMD tails,
-nonfinite values and output reuse. Preserve sum compensation and call
-Blood's existing BLAS service. Follow [the release gates](https://github.com/desboisGIT/hematite/blob/main/docs/ACCEPTANCE.md)
-and [measurement protocol](https://github.com/desboisGIT/hematite/blob/main/benchmarks/README.md). Record findings,
-including unsuccessful experiments, in [the log](https://github.com/desboisGIT/hematite/blob/main/docs/ENGINEERING.md).
