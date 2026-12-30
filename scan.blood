@@ -6,8 +6,11 @@ pub struct Indices {
     priv data: Vec<u64>
 }
 
+/// Size of each axis.
 pub fn Indices.shape(p: Indices) -> [u64] { p.dims.view_of() }
+/// All positions in row-major order, without copying.
 pub fn Indices.as_slice(p: Indices) -> [u64] { p.data.view_of() }
+/// One position. Negative indices count from the end.
 pub fn Indices.get(p: Indices, indices: [i64]) -> u64 fails { Error } {
     p.data[dense_index(p.dims, indices)?]
 }
@@ -47,10 +50,12 @@ priv fn positions<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, dims:
     Indices { data, dims: g.shape }
 }
 
+/// Position along the axis of the first minimum, or of the first NaN, for each group.
 pub fn View.argmin_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, dims: Dimensions = .Drop) -> Indices fails { Error } {
     positions(v, axis, dims, false)?
 }
 
+/// Position along the axis of the first maximum, or of the first NaN, for each group.
 pub fn View.argmax_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, dims: Dimensions = .Drop) -> Indices fails { Error } {
     positions(v, axis, dims, true)?
 }

@@ -6,6 +6,8 @@ To change Hematite itself, read this file, [the roadmap](docs/ROADMAP.md) and
 Public numerical code belongs in the root Blood package. Keep executable
 hosts and native FFI in separate workspace members. Check API changes
 against [the examples](examples) and the [consumer tests](Makefile).
+A new public function needs a `///` description and a place in
+[the API](docs/API.md). `make check-docs` checks both.
 Run `blood test` during development and `make verify` before release.
 Record numerical and performance decisions in [the log](docs/ENGINEERING.md).
 

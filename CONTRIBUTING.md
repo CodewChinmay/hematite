@@ -27,7 +27,8 @@ make verify
 | `make check` | Frozen check, lint, development, release, guarded native and 256 seeds per generated property |
 | `make check SEEDS=4096` | Extended property run. The separate seed pass selects seeded tests only. |
 | `blood test --engine native --asan` | Additional native AddressSanitizer run |
-| `make examples` | Check the README code against the source, then build and execute all three programs |
+| `make check-docs` | Every public function and type has a `///` description, and every public function is named in `docs/API.md`. Part of `make check` and a separate CI step. |
+| `make examples` | Check the README code against the source, then build and execute the example programs |
 | `make consumer` | Install the local Git HEAD into an isolated consumer, run it and expect compiler rejection for a dangling view and for aliased output |
 | `make compare` | Release build and deterministic differential checks against NumPy and math.fsum |
 | `make benchmark` | Release timings with correctness checks. See [the methodology](benchmarks/README.md). |

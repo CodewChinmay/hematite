@@ -5,7 +5,9 @@ pub fn View.full_like<T: Element + Copy + std.Storable>(v: View<T>, value: T) ->
     Tensor { dims: v.layout.dims.clone(), data: Vec.filled(v.len(), value) }
 }
 
+/// New tensor of zeros with the shape of this view.
 pub fn View.zeros_like<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { v.full_like(Element.narrow<T>(0.0)) }
+/// New tensor of ones with the shape of this view.
 pub fn View.ones_like<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { v.full_like(Element.narrow<T>(1.0)) }
 
 // Difference between ordered i64 endpoints, including the full u64 span.
@@ -13,8 +15,8 @@ priv fn distance(lo: i64, hi: i64) -> u64 {
     if lo < 0 && hi >= 0 { lo.unsigned_abs() + hi.to_u64() } else { (hi - lo).to_u64() }
 }
 
-/// Integer half-open range, converted to f64 only after stepping. Integers
-/// outside [-2^53, 2^53] may round. A step away from stop gives shape [0].
+/// Integer half-open range, converted to the element type only after stepping.
+/// Integers above 2^53 (f64) or 2^24 (f32) may round. A step away from stop gives shape [0].
 pub fn Tensor.arange<T: Element + Copy + std.Storable>(start: i64, stop: i64, step: i64 = 1) -> Tensor<T> fails { Error } {
     if step == 0 { fail .ZeroStep }
     let span: u64 = if step > 0 && stop > start {

@@ -10,6 +10,7 @@
 - Linear algebra: `solve`, `least_squares`, `inverse`, `determinant`, `qr`, `svd`, `eigen_symmetric` and `cholesky`, with the
   solvers of blood-numerics v0.3.2.
 - f32 `.npy` files.
+- A description for every public function and type, shown by `blood show` and enforced in CI.
 - Two more example programs: linear regression from a CSV file, and a digit reader that trains in f32.
 
 **Upgrading from v0.2.0** ([guide](docs/MIGRATION-v0.3.md), with a script that does most of it)

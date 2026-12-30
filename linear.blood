@@ -78,6 +78,7 @@ pub fn View.cholesky<T: Element + Copy + std.Storable>(a: View<T>) -> Tensor<T> 
     rounded(a.shape(), x)?
 }
 
+/// Result of `least_squares`.
 pub struct LeastSquares<T> {
     /// Shape of the right-hand side with its rows replaced by the columns of the matrix.
     pub x: Tensor<T>
@@ -101,6 +102,7 @@ pub fn View.least_squares<T: Element + Copy + std.Storable>(a: View<T>, b: View<
     LeastSquares { x: rounded(shape, f.x)?, rank: f.rank, singular_values: rounded([f.values.len()], f.values)? }
 }
 
+/// Result of `qr`.
 pub struct Qr<T> {
     /// Orthonormal columns, shape [m, k] with k the shorter side.
     pub q: Tensor<T>
@@ -115,6 +117,7 @@ pub fn View.qr<T: Element + Copy + std.Storable>(a: View<T>) -> Qr<T> fails { Er
     Qr { q: rounded([m.rows, f.k], f.q)?, r: rounded([f.k, m.columns], f.r)? }
 }
 
+/// Result of `svd`.
 pub struct Svd<T> {
     /// Left vectors as columns, shape [m, k] with k the shorter side.
     pub u: Tensor<T>
@@ -131,6 +134,7 @@ pub fn View.svd<T: Element + Copy + std.Storable>(a: View<T>) -> Svd<T> fails { 
     Svd { u: as_columns(f.u, f.few, m.rows)?, values: rounded([f.few], f.values)?, vt: rounded([f.few, m.columns], f.v)? }
 }
 
+/// Result of `eigen_symmetric`.
 pub struct Eigen<T> {
     /// Smallest first.
     pub values: Tensor<T>

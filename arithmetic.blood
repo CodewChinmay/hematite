@@ -45,7 +45,11 @@ priv fn combine<T: Element + Copy + std.Storable>(a: View<T>, op: Binary, b: Vie
     out
 }
 
+/// Elementwise a + b in a new tensor. Shapes broadcast.
 pub fn View.add<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } { combine(a, .Add, b)? }
+/// Elementwise a - b in a new tensor. Shapes broadcast.
 pub fn View.sub<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } { combine(a, .Sub, b)? }
+/// Elementwise a * b in a new tensor. Shapes broadcast. For a matrix product use `matmul`.
 pub fn View.mul<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } { combine(a, .Mul, b)? }
+/// Elementwise a / b in a new tensor. Shapes broadcast. Dividing by zero gives an infinity or NaN.
 pub fn View.div<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } { combine(a, .Div, b)? }

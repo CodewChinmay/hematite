@@ -50,6 +50,8 @@ jobs:
           blood pkg fetch
           git diff --exit-code -- package.lock
           python3 -m pip install --only-binary=:all: numpy==2.6.0
+      - name: Check that every public function is documented
+        run: make check-docs
       - run: make verify
       - name: Record release benchmarks
         if: github.event_name == 'push'

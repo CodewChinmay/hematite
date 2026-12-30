@@ -435,3 +435,11 @@ remains mandatory.
 - **Cause.** Statistics compute in f64 and then converted to the element type, which copied the whole result even
   for f64 arrays. The buffer is now handed over. The ratios fell to 1.03 and 1.01.
 - The benchmark now times that workload over 20 calls or more. All 30 workloads take 0.74 to 1.04 of the v0.2.0 time.
+
+## 2026-12-30 · 22:55 · Documentation is checked
+
+- 58 of 128 public functions and types had no `///` description, although every function was named in the API page.
+  All have one now, and `make check-docs` fails without it. Blood has no lint for this. The list comes from
+  `blood map`, and its count must match the source, so empty output cannot pass.
+- Four deliberate omissions were each caught: no description, `//` instead of `///`, a function missing from the
+  API page, and a new undocumented function.

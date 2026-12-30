@@ -96,18 +96,22 @@ pub fn View.from_slice<T: Element + Copy + std.Storable>(shape: [u64], data: [T]
     View { data, layout: dense(shape, data.len()) }
 }
 
+/// One value with rank 0. It broadcasts with every shape.
 pub fn Tensor.scalar<T: Element + Copy + std.Storable>(x: T) -> Tensor<T> {
     Tensor { data: [x], dims: [] }
 }
 
+/// New tensor with every element set to one value.
 pub fn Tensor.full<T: Element + Copy + std.Storable>(shape: [u64], value: T) -> Tensor<T> fails { Error } {
     Tensor { data: Vec.filled(volume(shape)?, value), dims: shape.to_vec() }
 }
 
+/// New tensor of zeros.
 pub fn Tensor.zeros<T: Element + Copy + std.Storable>(shape: [u64]) -> Tensor<T> fails { Error } {
     Tensor.full(shape, Element.narrow<T>(0.0))?
 }
 
+/// New tensor of ones.
 pub fn Tensor.ones<T: Element + Copy + std.Storable>(shape: [u64]) -> Tensor<T> fails { Error } {
     Tensor.full(shape, Element.narrow<T>(1.0))?
 }
@@ -120,18 +124,26 @@ pub fn Tensor.iota<T: Element + Copy + std.Storable>(shape: [u64]) -> Tensor<T> 
     Tensor { data, dims: shape.to_vec() }
 }
 
+/// Identity matrix of shape [n, n].
 pub fn Tensor.eye<T: Element + Copy + std.Storable>(n: u64) -> Tensor<T> fails { Error } {
     let out = Tensor.zeros<T>([n, n])?
     for i in 0..n { out.data[i * n + i] = Element.narrow<T>(1.0) }
     out
 }
 
+/// Size of each axis.
 pub fn Tensor.shape<T: Element + Copy + std.Storable>(t: Tensor<T>) -> [u64] { t.dims.view_of() }
+/// Number of axes. A scalar has none.
 pub fn Tensor.rank<T: Element + Copy + std.Storable>(t: Tensor<T>) -> u64 { t.dims.len() }
+/// Number of elements.
 pub fn Tensor.len<T: Element + Copy + std.Storable>(t: Tensor<T>) -> u64 { t.data.len() }
+/// True if any axis has size zero.
 pub fn Tensor.is_empty<T: Element + Copy + std.Storable>(t: Tensor<T>) -> bool { t.data.is_empty() }
+/// All elements in row-major order, without copying.
 pub fn Tensor.as_slice<T: Element + Copy + std.Storable>(t: Tensor<T>) -> [T] { t.data.view_of() }
+/// All elements in row-major order, for writing in place.
 pub fn Tensor.as_slice_mut<T: Element + Copy + std.Storable>(mut t: Tensor<T>) -> [T] { t.data.view_of_mut() }
+/// Give up the shape and return the elements without copying.
 pub fn Tensor.into_vec<T: Element + Copy + std.Storable>(move t: Tensor<T>) -> Vec<T> { t.data }
 
 /// Changes the shape in place, preserving element order. Failure leaves t unchanged.
@@ -140,13 +152,18 @@ pub fn Tensor.reshape<T: Element + Copy + std.Storable>(mut t: Tensor<T>, shape:
     t.dims = shape.to_vec()
 }
 
+/// Borrow the whole tensor. Most operations are methods of the view.
 pub fn Tensor.view<T: Element + Copy + std.Storable>(t: Tensor<T>) -> View<T> {
     View { data: t.data.view_of(), layout: dense(t.dims, t.len()) }
 }
 
+/// Size of each axis.
 pub fn View.shape<T: Element + Copy + std.Storable>(v: View<T>) -> [u64] { v.layout.dims.view_of() }
+/// Number of axes. A scalar has none.
 pub fn View.rank<T: Element + Copy + std.Storable>(v: View<T>) -> u64 { v.layout.dims.len() }
+/// Number of elements the view shows, which can exceed the buffer after broadcasting.
 pub fn View.len<T: Element + Copy + std.Storable>(v: View<T>) -> u64 { v.layout.count }
+/// True if any axis has size zero.
 pub fn View.is_empty<T: Element + Copy + std.Storable>(v: View<T>) -> bool { v.len() == 0 }
 
 /// Signed strides in elements. Broadcasting can introduce zero strides.
@@ -173,15 +190,18 @@ priv fn dense_index(shape: [u64], indices: [i64]) -> u64 fails { Error } {
     at
 }
 
+/// One element. Needs one index for each axis. Negative indices count from the end.
 pub fn Tensor.get<T: Element + Copy + std.Storable>(t: Tensor<T>, indices: [i64]) -> T fails { Error } {
     t.data[dense_index(t.dims, indices)?]
 }
 
+/// Replace one element. Needs one index for each axis. Negative indices count from the end.
 pub fn Tensor.set<T: Element + Copy + std.Storable>(mut t: Tensor<T>, indices: [i64], value: T) fails { Error } {
     let at = dense_index(t.dims, indices)?
     t.data[at] = value
 }
 
+/// One element. Needs one index for each axis. Negative indices count from the end.
 pub fn View.get<T: Element + Copy + std.Storable>(v: View<T>, indices: [i64]) -> T fails { Error } {
     if indices.len() != v.rank() { fail .Rank { expected: v.rank(), actual: indices.len() } }
     let at = v.layout.base

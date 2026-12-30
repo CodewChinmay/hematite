@@ -106,6 +106,7 @@ pub fn View.variance<T: Element + Copy + std.Storable>(v: View<T>, ddof: u64 = 0
     Element.narrow<T>(spread(v, whole(v), ddof, false))
 }
 
+/// Population standard deviation by default. Set ddof to one for the sample version.
 pub fn View.stddev<T: Element + Copy + std.Storable>(v: View<T>, ddof: u64 = 0) -> T fails { Error } {
     require_samples(v.len(), ddof)?
     Element.narrow<T>(spread(v, whole(v), ddof, true))
@@ -125,10 +126,12 @@ priv fn spread_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, ddo
     Tensor { data, dims: g.shape }
 }
 
+/// Variance of each group along the axis. Divides by n - ddof.
 pub fn View.variance_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, ddof: u64 = 0, dims: Dimensions = .Drop) -> Tensor<T> fails { Error } {
     spread_axis(v, axis, ddof, dims, false)?
 }
 
+/// Standard deviation of each group along the axis. Divides by n - ddof.
 pub fn View.stddev_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, ddof: u64 = 0, dims: Dimensions = .Drop) -> Tensor<T> fails { Error } {
     spread_axis(v, axis, ddof, dims, true)?
 }

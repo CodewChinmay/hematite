@@ -17,8 +17,12 @@ extended: | build
 	$(PYTHON) validation/compare.py --grid
 
 # The parts are independent: `make -j4 verify` runs them side by side.
-.PHONY: check-lint check-debug check-release check-guard check-seeds
-check: check-lint check-debug check-release check-guard check-seeds
+.PHONY: check-docs check-lint check-debug check-release check-guard check-seeds
+check: check-docs check-lint check-debug check-release check-guard check-seeds
+
+# Public functions and types need a description, and functions a place in docs/API.md.
+check-docs:
+	$(PYTHON) validation/documented.py
 
 check-lint: | build
 	blood check --frozen

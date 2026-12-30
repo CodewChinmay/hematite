@@ -33,16 +33,25 @@ priv fn map_math<T: Element + Copy + std.Storable>(v: View<T>, op: MathOp) -> Te
     Tensor { data, dims: v.layout.dims.clone() }
 }
 
+/// Absolute value of each element.
 pub fn View.abs<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Abs) }
+/// Square root of each element. Negative inputs yield NaN.
 pub fn View.sqrt<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Sqrt) }
+/// e raised to each element.
 pub fn View.exp<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Exp) }
+/// exp(x) - 1, accurate for x near zero.
 pub fn View.expm1<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Expm1) }
 /// Natural logarithm. Zero maps to negative infinity. Negative inputs yield NaN.
 pub fn View.log<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Log) }
+/// Natural logarithm of 1 + x, accurate for x near zero.
 pub fn View.log1p<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Log1p) }
+/// Sine of each element, in radians.
 pub fn View.sin<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Sin) }
+/// Cosine of each element, in radians.
 pub fn View.cos<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Cos) }
+/// Tangent of each element, in radians.
 pub fn View.tan<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Tan) }
+/// Each element raised to one exponent. A negative base with a fractional exponent yields NaN.
 pub fn View.pow<T: Element + Copy + std.Storable>(v: View<T>, exponent: T) -> Tensor<T> { map_math(v, .Pow { exponent: Element.wide<T>(exponent) }) }
 
 /// Inclusive scalar bounds. Reject NaN or reversed bounds. Preserve NaN data.

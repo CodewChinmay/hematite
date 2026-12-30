@@ -22,6 +22,7 @@ pub fn View.squeeze<T: Element + Copy + std.Storable>(v: View<T>) -> View<T> {
     View { data: v.data, layout: Layout { dims, steps, base: v.layout.base, count: v.len() } }
 }
 
+/// Drop one axis of size 1 without copying. Any other size fails with `NotSingleton`.
 pub fn View.squeeze_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64) -> View<T> fails { Error } {
     let i = axis_index(axis, v.rank())?
     let size = v.layout.dims[i]

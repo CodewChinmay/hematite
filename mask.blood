@@ -6,31 +6,39 @@ pub struct Mask {
     priv data: Vec<bool>
 }
 
+/// Operations for `compare`: equal, not equal, less, less or equal, greater, greater or equal.
 @derive(Copy)
 pub enum Comparison { Eq, Ne, Lt, Le, Gt, Ge }
 
+/// Take ownership of booleans in row-major order. Fails with `Length` if the count does not fit the shape.
 pub fn Mask.from_vec(shape: [u64], move data: Vec<bool>) -> Mask fails { Error } {
     check_length(shape, data.len())?
     Mask { dims: shape.to_vec(), data }
 }
 
+/// Size of each axis.
 pub fn Mask.shape(m: Mask) -> [u64] { m.dims.view_of() }
+/// All entries in row-major order, without copying.
 pub fn Mask.as_slice(m: Mask) -> [bool] { m.data.view_of() }
 
+/// One entry. Negative indices count from the end.
 pub fn Mask.get(m: Mask, indices: [i64]) -> bool fails { Error } {
     m.data[dense_index(m.dims, indices)?]
 }
 
+/// True if at least one entry is true. False for an empty mask.
 pub fn Mask.any(m: Mask) -> bool {
     for x in m.data { if x { return true } }
     false
 }
 
+/// True if no entry is false. True for an empty mask.
 pub fn Mask.all(m: Mask) -> bool {
     for x in m.data { if !x { return false } }
     true
 }
 
+/// Number of true entries.
 pub fn Mask.count_true(m: Mask) -> u64 {
     let count: u64 = 0
     for x in m.data { if x { count += 1 } }
@@ -47,7 +55,9 @@ priv fn classify<T: Element + Copy + std.Storable>(v: View<T>, finite: bool) -> 
     Mask { dims: v.layout.dims.clone(), data }
 }
 
+/// True where a value is neither NaN nor infinite.
 pub fn View.is_finite<T: Element + Copy + std.Storable>(v: View<T>) -> Mask { classify(v, true) }
+/// True where a value is NaN.
 pub fn View.is_nan<T: Element + Copy + std.Storable>(v: View<T>) -> Mask { classify(v, false) }
 
 /// Broadcast both inputs. NaN compares unequal, even to itself.
