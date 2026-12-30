@@ -4,6 +4,10 @@ For each operation the loss is sum(weights * op(a, b)). Its slopes are added up
 here one output element at a time in exact fractions, so broadcasting and the
 derivative rules are both independent of Hematite. Errors are relative to the
 sum of the absolute terms.
+
+A product, a sum and a mean are linear in each input. Their exact slope for one
+element is therefore the loss with that element set to one and the others to
+zero, which needs no derivative rule.
 """
 
 from fractions import Fraction as Q
@@ -15,6 +19,8 @@ import numpy as np
 
 LIMIT = {np.dtype("f8"): 1e-12, np.dtype("f4"): 1e-5}
 CASES = 20
+PRODUCTS = 16
+REDUCTIONS = 72
 
 # The slopes of each operation for a and for b.
 RULES = [
@@ -39,34 +45,94 @@ def source(index, shape):
     return tuple(0 if n == 1 else i for i, n in zip(index[len(index) - len(shape):], shape))
 
 
+def exact(x):
+    return np.array([Q(float(v)) for v in x.flat] + [None], dtype=object)[:-1].reshape(x.shape)
+
+
+def units(shape):
+    """Every array of this shape that has a single one."""
+    for at in np.ndindex(shape):
+        e = np.full(shape, Q(0), dtype=object)
+        e[at] = Q(1)
+        yield at, e
+
+
+def compare(got, at, want, size, worst, where):
+    gap = abs(Q(float(got[at])) - want)
+    # Nothing to add up, as for an empty result, must give exactly zero.
+    error = float(gap / size) if size else (0.0 if gap == 0 else float("inf"))
+    worst[got.dtype] = max(worst.get(got.dtype, 0), error)
+    assert error <= LIMIT[got.dtype], (*where, got.dtype, at, error)
+
+
+def total(x):
+    return sum(np.asarray(x, dtype=object).flat, Q(0))
+
+
+def check_products(out, worst):
+    for _ in range(PRODUCTS):
+        a, b, w, da, db = (next(out) for _ in range(5))
+        qa, qb, qw = exact(a), exact(b), exact(w)
+        assert w.shape == np.matmul(np.zeros(a.shape), np.zeros(b.shape)).shape
+        assert (da.shape, db.shape) == (a.shape, b.shape) and da.dtype == db.dtype == a.dtype
+        for at, e in units(a.shape):
+            compare(da, at, total(np.matmul(e, qb) * qw), total(np.matmul(e, abs(qb)) * abs(qw)), worst, ("matmul a", a.shape, b.shape))
+        for at, e in units(b.shape):
+            compare(db, at, total(np.matmul(qa, e) * qw), total(np.matmul(abs(qa), e) * abs(qw)), worst, ("matmul b", a.shape, b.shape))
+
+
+def check_reductions(out, worst):
+    seen = 0
+    while (x := next(out, None)) is not None:
+        for k in range(4 * (x.ndim + 1)):
+            if k:
+                assert np.array_equal(next(out), x)
+            w, dx = exact(next(out)), next(out)
+            op, axis = ("sum", "mean", "min", "max")[k // (x.ndim + 1)], k % (x.ndim + 1)
+            axis = None if axis == x.ndim else axis
+            assert dx.shape == x.shape and dx.dtype == x.dtype
+            if op in ("sum", "mean"):
+                count = x.size if axis is None else x.shape[axis]
+                for at, e in units(x.shape):
+                    want = total(np.sum(e, axis=axis) * w) / (count if op == "mean" else 1)
+                    compare(dx, at, want, abs(want), worst, (op, x.shape, axis))
+            else:
+                # The documented choice: tied elements share the slope of their group.
+                best = getattr(np, op)(x, axis=axis, keepdims=True)
+                ties = np.sum(x == best, axis=axis, keepdims=True)
+                spread = np.broadcast_to(w.reshape(best.shape), x.shape)
+                for at in np.ndindex(x.shape):
+                    share = Q(int(np.broadcast_to(ties, x.shape)[at]))
+                    want = spread[at] / share if x[at] == np.broadcast_to(best, x.shape)[at] else Q(0)
+                    compare(dx, at, want, abs(want), worst, (op, x.shape, axis))
+            seen += 1
+    assert seen == REDUCTIONS, seen
+
+
 def main():
     out = arrays(subprocess.run(["build/gradients"], check=True, capture_output=True).stdout)
     worst = {}
-    cases = 0
-    for a in out:
+    for _ in range(CASES):
+        a = next(out)
         b, w = next(out), next(out)
         assert w.shape == np.broadcast_shapes(a.shape, b.shape)
         for name, rule in RULES:
             for side, x in enumerate((a, b)):
                 got = next(out)
                 assert got.dtype == x.dtype and got.shape == x.shape, (name, got.dtype, got.shape, x.shape)
-                total = np.full(x.shape, Q(0), dtype=object)
+                slope = np.full(x.shape, Q(0), dtype=object)
                 size = np.full(x.shape, Q(0), dtype=object)
                 for index in itertools.product(*map(range, w.shape)):
                     ai, bi = source(index, a.shape), source(index, b.shape)
                     term = Q(float(w[index])) * rule(Q(float(a[ai])), Q(float(b[bi])))[side]
                     at = (ai, bi)[side]
-                    total[at] += term
+                    slope[at] += term
                     size[at] += abs(term)
                 for at in np.ndindex(x.shape):
-                    gap = abs(Q(float(got[at])) - total[at])
-                    # Nothing to add up, as for an empty result, must give exactly zero.
-                    error = float(gap / size[at]) if size[at] else (0.0 if gap == 0 else float("inf"))
-                    worst[x.dtype] = max(worst.get(x.dtype, 0), error)
-                    assert error <= LIMIT[x.dtype], (name, "ab"[side], x.dtype, a.shape, b.shape, at, error)
-        cases += 1
-    assert cases == CASES, cases
-    print(f"gradients: {cases} shape pairs and {len(RULES)} formulas agree with exact fractions; "
+                    compare(got, at, slope[at], size[at], worst, (name, "ab"[side], a.shape, b.shape))
+    check_products(out, worst)
+    check_reductions(out, worst)
+    print(f"gradients: {CASES} shape pairs with {len(RULES)} formulas, {PRODUCTS} products and {REDUCTIONS} reductions agree with exact fractions; "
           + ", ".join(f"{d} error at most {e:.1e} (limit {LIMIT[d]:.0e})" for d, e in worst.items()))
 
 

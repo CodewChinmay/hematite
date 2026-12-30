@@ -1,7 +1,7 @@
 namespace hematite
 
 // The sum of f's result times fixed weights, and its gradient for every input.
-priv fn first(xs: [Tensor<f64>], f: |mut Graph<f64>, [Node]| -> Node fails E) -> (f64, Vec<Tensor<f64>>) fails { Error, E } {
+priv fn first(xs: [Tensor<f64>], f: |mut Graph<f64>, [Node]| -> Node fails E) -> (f64, Vec<Tensor<f64>>) needs { blas.Blas } fails { Error, blas.Error, E } {
     let g = Graph.new<f64>()
     let nodes: Vec<Node> = []
     for x in xs { nodes.push(g.input(x.view())) }
@@ -12,7 +12,7 @@ priv fn first(xs: [Tensor<f64>], f: |mut Graph<f64>, [Node]| -> Node fails E) ->
 }
 
 // The same for the weighted sum of f's gradient, which gives second derivatives.
-priv fn second(xs: [Tensor<f64>], f: |mut Graph<f64>, [Node]| -> Node fails E) -> (f64, Vec<Tensor<f64>>) fails { Error, E } {
+priv fn second(xs: [Tensor<f64>], f: |mut Graph<f64>, [Node]| -> Node fails E) -> (f64, Vec<Tensor<f64>>) needs { blas.Blas } fails { Error, blas.Error, E } {
     let g = Graph.new<f64>()
     let nodes: Vec<Node> = []
     for x in xs { nodes.push(g.input(x.view())) }
@@ -77,30 +77,34 @@ priv fn pattern(i: u64) -> (Vec<u64>, Vec<u64>) {
 }
 
 test "arithmetic gradients match central differences for every broadcast pattern" {
-    let rng = std.rand.seeded(41)
-    for i in 0..8 {
-        let (left, right) = pattern(i)
-        for swap in [false, true] {
-            let a = near_one(if swap { right } else { left }, mut rng)?
-            let b = near_one(if swap { left } else { right }, mut rng)?
-            for op in [Binary.Add, Binary.Sub, Binary.Mul, Binary.Div] {
-                let e = mismatch([a.view().to_tensor(), b.view().to_tensor()], |xs| first(xs, |mut g, n| pair(mut g, n[0], op, n[1])?)?)?
-                assert e < 1.0e-8
-                let e2 = mismatch([a.view().to_tensor(), b.view().to_tensor()], |xs| second(xs, |mut g, n| pair(mut g, n[0], op, n[1])?)?)?
-                assert e2 < 1.0e-7
+    provide { Portable } {
+        let rng = std.rand.seeded(41)
+        for i in 0..8 {
+            let (left, right) = pattern(i)
+            for swap in [false, true] {
+                let a = near_one(if swap { right } else { left }, mut rng)?
+                let b = near_one(if swap { left } else { right }, mut rng)?
+                for op in [Binary.Add, Binary.Sub, Binary.Mul, Binary.Div] {
+                    let e = mismatch([a.view().to_tensor(), b.view().to_tensor()], |xs| first(xs, |mut g, n| pair(mut g, n[0], op, n[1])?)?)?
+                    assert e < 1.0e-8
+                    let e2 = mismatch([a.view().to_tensor(), b.view().to_tensor()], |xs| second(xs, |mut g, n| pair(mut g, n[0], op, n[1])?)?)?
+                    assert e2 < 1.0e-7
+                }
             }
         }
     }
 }
 
 test "power and sign gradients match central differences" {
-    let rng = std.rand.seeded(42)
-    let x = near_one([2, 3], mut rng)?
-    for p in [-2.0f64, -0.5, 0.0, 0.5, 1.0, 2.0, 3.0] {
-        assert mismatch([x.view().to_tensor()], |xs| first(xs, |mut g, n| g.pow(n[0], p)?)?)? < 1.0e-7
-        assert mismatch([x.view().to_tensor()], |xs| second(xs, |mut g, n| g.pow(n[0], p)?)?)? < 1.0e-6
+    provide { Portable } {
+        let rng = std.rand.seeded(42)
+        let x = near_one([2, 3], mut rng)?
+        for p in [-2.0f64, -0.5, 0.0, 0.5, 1.0, 2.0, 3.0] {
+            assert mismatch([x.view().to_tensor()], |xs| first(xs, |mut g, n| g.pow(n[0], p)?)?)? < 1.0e-7
+            assert mismatch([x.view().to_tensor()], |xs| second(xs, |mut g, n| g.pow(n[0], p)?)?)? < 1.0e-6
+        }
+        assert mismatch([x.view().to_tensor()], |xs| first(xs, |mut g, n| g.neg(n[0])?)?)? < 1.0e-8
     }
-    assert mismatch([x.view().to_tensor()], |xs| first(xs, |mut g, n| g.neg(n[0])?)?)? < 1.0e-8
 }
 
 priv fn formula(mut g: Graph<f64>, n: [Node], plan: [u64]) -> Node fails { Error } {
@@ -121,78 +125,187 @@ priv fn formula(mut g: Graph<f64>, n: [Node], plan: [u64]) -> Node fails { Error
 }
 
 test "longer formulas match central differences" (seed: u64, mut t: std.Tape) {
-    let rng = std.rand.seeded(seed)
-    let (left, right) = pattern(t.pick(8))
-    let xs = [near_one(left, mut rng)?, near_one(right, mut rng)?]
-    let plan: Vec<u64> = []
-    for _ in 0..6 { plan.push(t.pick(1000)) }
-    assert mismatch(xs, |v| first(v, |mut g, n| formula(mut g, n, plan)?)?)? < 1.0e-6
-    assert mismatch(xs, |v| second(v, |mut g, n| formula(mut g, n, plan)?)?)? < 1.0e-5
+    provide { Portable } {
+        let rng = std.rand.seeded(seed)
+        let (left, right) = pattern(t.pick(8))
+        let xs = [near_one(left, mut rng)?, near_one(right, mut rng)?]
+        let plan: Vec<u64> = []
+        for _ in 0..6 { plan.push(t.pick(1000)) }
+        assert mismatch(xs, |v| first(v, |mut g, n| formula(mut g, n, plan)?)?)? < 1.0e-6
+        assert mismatch(xs, |v| second(v, |mut g, n| formula(mut g, n, plan)?)?)? < 1.0e-5
+    }
 }
 
 test "a gradient adds up every use and is zero for unused values" {
-    let g = Graph.new<f64>()
-    let x = g.input(Tensor.scalar<f64>(3.0).view())
-    let unused = g.input(Tensor.ones<f64>([2, 2])?.view())
-    let square = g.mul(x, x)?
-    let y = g.add(square, x)?
-    let later = g.mul(y, x)?
-    let slopes = g.gradient(y, [x, unused, square, y, later])?
-    assert g.value(slopes[0])?.get([])? == 7.0
-    assert g.value(slopes[1])?.as_slice() == .Some([0.0, 0.0, 0.0, 0.0])
-    assert g.value(slopes[2])?.get([])? == 1.0
-    assert g.value(slopes[3])?.get([])? == 1.0
-    assert g.value(slopes[4])?.get([])? == 0.0
-    assert g.gradient(y, [])?.is_empty()
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let x = g.input(Tensor.scalar<f64>(3.0).view())
+        let unused = g.input(Tensor.ones<f64>([2, 2])?.view())
+        let square = g.mul(x, x)?
+        let y = g.add(square, x)?
+        let later = g.mul(y, x)?
+        let slopes = g.gradient(y, [x, unused, square, y, later])?
+        assert g.value(slopes[0])?.get([])? == 7.0
+        assert g.value(slopes[1])?.as_slice() == .Some([0.0, 0.0, 0.0, 0.0])
+        assert g.value(slopes[2])?.get([])? == 1.0
+        assert g.value(slopes[3])?.get([])? == 1.0
+        assert g.value(slopes[4])?.get([])? == 0.0
+        assert g.gradient(y, [])?.is_empty()
+    }
 }
 
 test "a third derivative follows from the same rules" {
-    let g = Graph.new<f64>()
-    let x = g.input(Tensor.scalar<f64>(2.0).view())
-    let y = g.pow(x, 4.0)?
-    for expected in [32.0f64, 48.0, 48.0, 24.0, 0.0] {
-        y = g.gradient(y, [x])?[0]
-        assert g.value(y)?.get([])? == expected
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let x = g.input(Tensor.scalar<f64>(2.0).view())
+        let y = g.pow(x, 4.0)?
+        for expected in [32.0f64, 48.0, 48.0, 24.0, 0.0] {
+            y = g.gradient(y, [x])?[0]
+            assert g.value(y)?.get([])? == expected
+        }
     }
 }
 
 test "f32 gradients keep their type" {
-    let g = Graph.new<f32>()
-    let x = g.input(Tensor.from_vec<f32>([2, 2], [1.0, 2.0, 3.0, 4.0])?.view())
-    let bias = g.input(Tensor.from_vec<f32>([2], [0.5, 0.25])?.view())
-    let y = g.sum(g.pow(g.add(x, bias)?, 2.0)?)?
-    let slopes = g.gradient(y, [x, bias])?
-    assert g.value(slopes[0])?.as_slice() == .Some([3.0, 4.5, 7.0, 8.5])
-    assert g.value(slopes[1])?.as_slice() == .Some([10.0, 13.0])
+    provide { Portable } {
+        let g = Graph.new<f32>()
+        let x = g.input(Tensor.from_vec<f32>([2, 2], [1.0, 2.0, 3.0, 4.0])?.view())
+        let bias = g.input(Tensor.from_vec<f32>([2], [0.5, 0.25])?.view())
+        let y = g.sum(g.pow(g.add(x, bias)?, 2.0)?)?
+        let slopes = g.gradient(y, [x, bias])?
+        assert g.value(slopes[0])?.as_slice() == .Some([3.0, 4.5, 7.0, 8.5])
+        assert g.value(slopes[1])?.as_slice() == .Some([10.0, 13.0])
+    }
 }
 
 test "slopes at zero are the documented ones" {
-    for (p, expected) in [(0.0f64, 0.0f64), (1.0, 1.0), (2.0, 0.0), (0.5, std.f64.INFINITY)] {
-        let g = Graph.new<f64>()
-        let x = g.input(Tensor.scalar<f64>(0.0).view())
-        let y = g.pow(x, p)?
-        let s = g.gradient(y, [x])?[0]
-        assert g.value(s)?.get([])? == expected
+    provide { Portable } {
+        for (p, expected) in [(0.0f64, 0.0f64), (1.0, 1.0), (2.0, 0.0), (0.5, std.f64.INFINITY)] {
+            let g = Graph.new<f64>()
+            let x = g.input(Tensor.scalar<f64>(0.0).view())
+            let y = g.pow(x, p)?
+            let s = g.gradient(y, [x])?[0]
+            assert g.value(s)?.get([])? == expected
+        }
+    }
+}
+
+// 1 for a loss of two values, 2 for a node the graph does not have, 0 for no error.
+priv fn gradient_error(mut g: Graph<f64>, loss: Node, wanted: [Node]) -> u64 needs { blas.Blas } fails { Error, blas.Error } {
+    try {
+        let _ = g.gradient(loss, wanted)?
+        0
+    } catch {
+        Error.NotOneValue { size: 2 } => 1,
+        Error.UnknownNode => 2,
+        _ => ?,
     }
 }
 
 test "graph errors are typed and leave the graph as it was" {
-    let big = Graph.new<f64>()
-    for _ in 0..9 { big.input(Tensor.ones<f64>([2])?.view()) }
-    let stranger = big.input(Tensor.scalar<f64>(1.0).view())
-    let g = Graph.new<f64>()
-    let a = g.input(Tensor.ones<f64>([2])?.view())
-    let b = g.input(Tensor.ones<f64>([3])?.view())
-    let one = g.input(Tensor.ones<f64>([1, 1])?.view())
-    let size = g.entries.len()
-    assert (try g.add(a, b)) is .Err(.Broadcast)
-    assert (try g.add(a, stranger)) is .Err(.UnknownNode)
-    assert (try g.neg(stranger)) is .Err(.UnknownNode)
-    assert (try g.pow(stranger, 2.0)) is .Err(.UnknownNode)
-    assert (try g.value(stranger)) is .Err(.UnknownNode)
-    assert (try g.gradient(a, [a])) is .Err(.NotOneValue { size: 2 })
-    assert (try g.gradient(stranger, [a])) is .Err(.UnknownNode)
-    assert (try g.gradient(one, [a, stranger])) is .Err(.UnknownNode)
-    assert g.entries.len() == size
-    assert g.value(g.gradient(one, [one])?[0])?.shape().to_vec() == [1, 1]
+    provide { Portable } {
+        let big = Graph.new<f64>()
+        for _ in 0..9 { big.input(Tensor.ones<f64>([2])?.view()) }
+        let stranger = big.input(Tensor.scalar<f64>(1.0).view())
+        let g = Graph.new<f64>()
+        let a = g.input(Tensor.ones<f64>([2])?.view())
+        let b = g.input(Tensor.ones<f64>([3])?.view())
+        let one = g.input(Tensor.ones<f64>([1, 1])?.view())
+        let size = g.entries.len()
+        assert (try g.add(a, b)) is .Err(.Broadcast)
+        assert (try g.add(a, stranger)) is .Err(.UnknownNode)
+        assert (try g.neg(stranger)) is .Err(.UnknownNode)
+        assert (try g.pow(stranger, 2.0)) is .Err(.UnknownNode)
+        assert (try g.value(stranger)) is .Err(.UnknownNode)
+        assert gradient_error(mut g, a, [a])? == 1
+        assert gradient_error(mut g, stranger, [a])? == 2
+        assert gradient_error(mut g, one, [a, stranger])? == 2
+        assert g.entries.len() == size
+        assert g.value(g.gradient(one, [one])?[0])?.shape().to_vec() == [1, 1]
+    }
+}
+
+test "product gradients match central differences for every rank" {
+    provide { Portable } {
+        let rng = std.rand.seeded(43)
+        let shapes: Vec<(Vec<u64>, Vec<u64>)> = [
+            ([3], [3]), ([3], [3, 2]), ([2, 3], [3]), ([2, 3], [3, 4]), ([1, 3], [3, 1]), ([2, 2, 3], [3, 2]), ([2, 3], [2, 3, 2]),
+            ([2, 2, 3], [3]), ([3], [2, 3, 2]), ([2, 1, 2, 3], [3, 3, 1]), ([2, 0], [0, 3]), ([0, 2], [2, 3]), ([0], [0]), ([0, 2, 3], [3]),
+        ]
+        for (left, right) in shapes {
+            let xs = [near_one(left, mut rng)?, near_one(right, mut rng)?]
+            assert mismatch(xs, |v| first(v, |mut g, n| g.matmul(n[0], n[1])?)?)? < 1.0e-8
+            assert mismatch(xs, |v| second(v, |mut g, n| g.matmul(n[0], n[1])?)?)? < 1.0e-7
+        }
+        let square = [near_one([3, 3], mut rng)?]
+        assert mismatch(square, |v| first(v, |mut g, n| g.matmul(n[0], g.matmul(n[0], n[0])?)?)?)? < 1.0e-7
+        assert mismatch(square, |v| second(v, |mut g, n| g.matmul(n[0], g.matmul(n[0], n[0])?)?)?)? < 1.0e-6
+    }
+}
+
+test "both portable providers give the same product gradients" {
+    let rng = std.rand.seeded(44)
+    let a = near_one([5, 7], mut rng)?
+    let b = near_one([7, 6], mut rng)?
+    let fast = provide { Portable } { first([a.view().to_tensor(), b.view().to_tensor()], |mut g, n| g.matmul(n[0], n[1])?)? }
+    let plain = provide { blas.Ref } { first([a.view().to_tensor(), b.view().to_tensor()], |mut g, n| g.matmul(n[0], n[1])?)? }
+    for k in 0..2 {
+        for i in 0..fast.1[k].len() {
+            assert (fast.1[k].as_slice()[i] - plain.1[k].as_slice()[i]).abs() < 1.0e-12
+        }
+    }
+}
+
+test "reduction gradients match central differences" {
+    provide { Portable } {
+        let rng = std.rand.seeded(45)
+        let shapes: Vec<Vec<u64>> = [[], [1], [4], [2, 3], [3, 1], [2, 3, 2]]
+        for shape in shapes {
+            let xs = [near_one(shape, mut rng)?]
+            for op in [Reduction.Sum, Reduction.Mean, Reduction.Min, Reduction.Max] {
+                // The square makes the second derivative differ from zero.
+                assert mismatch(xs, |v| first(v, |mut g, n| g.reduce(g.mul(n[0], n[0])?, op)?)?)? < 1.0e-8
+                assert mismatch(xs, |v| second(v, |mut g, n| g.reduce(g.mul(n[0], n[0])?, op)?)?)? < 1.0e-6
+                for axis in 0..shape.len() {
+                    for dims in [Dimensions.Drop, Dimensions.Keep] {
+                        assert mismatch(xs, |v| first(v, |mut g, n| g.reduce_axis(g.mul(n[0], n[0])?, axis.to_i64(), op, dims)?)?)? < 1.0e-8
+                        assert mismatch(xs, |v| second(v, |mut g, n| g.reduce_axis(g.mul(n[0], n[0])?, axis.to_i64(), op, dims)?)?)? < 1.0e-6
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "tied elements share the gradient and empty groups are refused" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let x = g.input(Tensor.from_vec<f64>([2, 3], [4.0, 1.0, 4.0, 2.0, 2.0, 2.0])?.view())
+        let top = g.reduce_axis(x, -1, .Max)?
+        let whole = g.reduce(x, .Max)?
+        let low = g.reduce(x, .Min)?
+        let s = g.gradient(g.sum(top)?, [x])?[0]
+        assert g.value(g.mul(s, g.input(Tensor.scalar<f64>(6.0).view()))?)?.as_slice() == .Some([3.0, 0.0, 3.0, 2.0, 2.0, 2.0])
+        let t = g.gradient(whole, [x])?[0]
+        assert g.value(t)?.as_slice() == .Some([0.5, 0.0, 0.5, 0.0, 0.0, 0.0])
+        let u = g.gradient(low, [x])?[0]
+        assert g.value(u)?.as_slice() == .Some([0.0, 1.0, 0.0, 0.0, 0.0, 0.0])
+        let none = g.input(Tensor.zeros<f64>([0, 2])?.view())
+        let size = g.entries.len()
+        assert (try g.reduce(none, .Mean)) is .Err(.EmptyReduction)
+        assert (try g.reduce_axis(none, 0, .Max)) is .Err(.EmptyReduction)
+        assert (try g.reduce_axis(x, 2, .Sum)) is .Err(.Axis)
+        let refused: u64 = 0
+        let _ = g.matmul(x, x) catch {
+            Error.Contraction => {
+                refused += 1
+                x
+            },
+            _ => ?,
+        }
+        assert refused == 1
+        assert g.entries.len() == size
+        let nothing = g.sum(g.reduce_axis(none, 1, .Max)?)?
+        assert g.value(g.gradient(nothing, [none])?[0])?.shape().to_vec() == [0, 2]
+    }
 }

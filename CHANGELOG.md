@@ -4,7 +4,7 @@
 
 **Added**
 
-- `Graph` and `Node`: record add, sub, mul, div, neg, pow and sum, and get gradients of any order with `gradient`.
+- `Graph` and `Node`: record arithmetic, `pow`, reductions and matrix products, and get gradients of any order with `gradient`.
 - `hematite.Error` has two new variants: `UnknownNode` and `NotOneValue`.
 
 ## v0.3.0 · Everyday arrays

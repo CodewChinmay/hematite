@@ -12,7 +12,7 @@ let g = hematite.Graph.new<f64>()
 let x = g.input(inputs)
 let w = g.input(weights)
 let error = g.sub(g.matmul(x, w)?, g.input(targets))?
-let loss = g.mean(g.mul(error, error)?)?
+let loss = g.reduce(g.mul(error, error)?, .Mean)?
 let slopes = g.gradient(loss, [w])?
 let step = g.value(slopes[0])?
 ```

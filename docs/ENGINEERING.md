@@ -465,3 +465,11 @@ remains mandatory.
 - **Planted faults.** Six were each caught by at least two tests: a kept sign, the wrong factor, a missing factor in a quotient and in a power, a
   length-one axis that is not summed, and a second use that replaces the first.
 - `x^0` needed its own case: the general rule gives 0 * x^-1, which is NaN at zero.
+
+## 2026-12-30 · 23:22 · Gradients of products and reductions
+
+- Graph methods have the names and arguments of the array methods: `reduce(x, .Mean)`, not `mean(x)`. The contract's example changed to match.
+- `gradient` now needs a `blas` provider, because the slope of a product is two products. This holds even for a graph without one.
+- **Checks.** 14 pairs of ranks and every reduction match central differences, first and second order. `validation/gradients.py` compares 16
+  products and 72 reductions with exact fractions, using the loss of single ones instead of a derivative rule.
+- Not measured yet: the time and peak memory of a graph.
