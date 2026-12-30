@@ -41,8 +41,8 @@ priv fn values(input: Input) -> Vec<f64> {
     a
 }
 
-priv fn prepare(input: Input, data: [f64]) -> hematite.View fails { hematite.Error } {
-    let base = hematite.View.from_slice(input.shape, data)?
+priv fn prepare(input: Input, data: [f64]) -> hematite.View<f64> fails { hematite.Error } {
+    let base = hematite.View.from_slice<f64>(input.shape, data)?
     let v = base.permute(input.order)?
     if input.span is .Some(s) {
         return v.slice(s.axis, hematite.Slice { start: s.start, stop: s.stop, step: s.step })?
@@ -88,7 +88,7 @@ priv fn evaluate(c: Case) -> Output needs { blas.Blas } fails { hematite.Error, 
         "sub" => a.sub(b)?,
         "mul" => a.mul(b)?,
         "div" => a.div(b)?,
-        "total" => hematite.Tensor.scalar(a.sum()),
+        "total" => hematite.Tensor.scalar<f64>(a.sum()),
         "sum" => a.reduce_axis(c.axis, .Sum, dims)?,
         "mean" => a.reduce_axis(c.axis, .Mean, dims)?,
         "min" => a.reduce_axis(c.axis, .Min, dims)?,
@@ -115,19 +115,19 @@ priv fn evaluate(c: Case) -> Output needs { blas.Blas } fails { hematite.Error, 
         "squeeze" => a.squeeze().to_tensor(),
         "stack" => hematite.stack([a, b], c.axis)?,
         "concat" => hematite.concatenate([a, b], c.axis)?,
-        "variance" => hematite.Tensor.scalar(a.variance(c.params[0].to_u64())?),
-        "std" => hematite.Tensor.scalar(a.stddev(c.params[0].to_u64())?),
+        "variance" => hematite.Tensor.scalar<f64>(a.variance(c.params[0].to_u64())?),
+        "std" => hematite.Tensor.scalar<f64>(a.stddev(c.params[0].to_u64())?),
         "variance_axis" => a.variance_axis(c.axis, c.params[0].to_u64(), dims)?,
         "std_axis" => a.stddev_axis(c.axis, c.params[0].to_u64(), dims)?,
         "cov" => a.covariance(c.params[0].to_u64())?,
         "corr" => a.correlation()?,
         "cov_blas" => a.covariance_blas(c.params[0].to_u64())?,
         "corr_blas" => a.correlation_blas()?,
-        "arange" => hematite.Tensor.arange(c.params[0], c.params[1], c.params[2])?,
-        "linspace" => hematite.Tensor.linspace(a.get([])?, b.get([])?, c.params[0].to_u64(), c.params[1] == 1)?,
+        "arange" => hematite.Tensor.arange<f64>(c.params[0], c.params[1], c.params[2])?,
+        "linspace" => hematite.Tensor.linspace<f64>(a.get([])?, b.get([])?, c.params[0].to_u64(), c.params[1] == 1)?,
         _ => {
             assert false
-            hematite.Tensor.scalar(0.0)
+            hematite.Tensor.scalar<f64>(0.0)
         },
     }
     let bits = Vec.with_capacity<u64>(result.len())

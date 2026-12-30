@@ -7,7 +7,7 @@ pub enum Problem { MissingHeader, WrongWidth, TooFewRows, ConstantColumn, Invali
 
 pub struct Table {
     pub names: Vec<str>
-    pub values: hematite.Tensor
+    pub values: hematite.Tensor<f64>
     pub skipped: u64
 }
 
@@ -41,6 +41,6 @@ pub fn read() -> Table needs { std.sys.Stdio }
     }
     let rows = values.len() / width
     if rows < 2 { fail Problem.TooFewRows }
-    let tensor = hematite.Tensor.from_vec([rows, width], move values)?
+    let tensor = hematite.Tensor.from_vec<f64>([rows, width], move values)?
     Table { names, values: tensor, skipped }
 }

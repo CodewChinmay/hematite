@@ -1,7 +1,7 @@
 namespace native_example
 
 // The application chooses the provider. Prediction code only sees blas.Blas.
-priv fn predict(features: hematite.View, weights: hematite.View, bias: hematite.View) -> hematite.Tensor
+priv fn predict(features: hematite.View<f64>, weights: hematite.View<f64>, bias: hematite.View<f64>) -> hematite.Tensor<f64>
     needs { blas.Blas } fails { hematite.Error, blas.Error } {
     let scores = features.matmul(weights)?
     scores.view().add(bias)?
@@ -10,9 +10,9 @@ priv fn predict(features: hematite.View, weights: hematite.View, bias: hematite.
 pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError } {
     provide { std.sys.Host, blas.cblas.Sys, blas.cblas.Live } {
         // Two batches of two observations. Each has three features.
-        let x = hematite.Tensor.iota([2, 2, 3])?
-        let w = hematite.Tensor.from_vec([3, 2], [1.0, 0.0, 0.0, 1.0, -1.0, 0.0])?
-        let bias = hematite.Tensor.from_vec([2], [0.5, -1.0])?
+        let x = hematite.Tensor.iota<f64>([2, 2, 3])?
+        let w = hematite.Tensor.from_vec<f64>([3, 2], [1.0, 0.0, 0.0, 1.0, -1.0, 0.0])?
+        let bias = hematite.Tensor.from_vec<f64>([2], [0.5, -1.0])?
         let result = predict(x.view(), w.view(), bias.view())?
         assert result.shape().to_vec() == [2, 2, 2]
         assert result.as_slice().to_vec() == [-1.5, 0.0, -1.5, 3.0, -1.5, 6.0, -1.5, 9.0]

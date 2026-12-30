@@ -2,8 +2,8 @@ namespace hematite
 
 test "matmul promotes vectors and removes only the inserted axes" {
     provide { blas.Ref } {
-        let v = Tensor.from_vec([2], [2.0, -1.0])?
-        let a = Tensor.from_vec([2, 2], [1.0, 3.0, 7.0, -2.0])?
+        let v = Tensor.from_vec<f64>([2], [2.0, -1.0])?
+        let a = Tensor.from_vec<f64>([2, 2], [1.0, 3.0, 7.0, -2.0])?
         let dot = v.view().matmul(v.view())?
         assert dot.rank() == 0
         assert dot.get([])? == 5.0
@@ -21,8 +21,8 @@ test "matmul promotes vectors and removes only the inserted axes" {
 
 test "batched products handle left and right batch expansion" {
     provide { blas.Ref } {
-        let a = Tensor.iota([2, 1, 2, 3])?
-        let b = Tensor.iota([1, 3, 3, 2])?
+        let a = Tensor.iota<f64>([2, 1, 2, 3])?
+        let b = Tensor.iota<f64>([1, 3, 3, 2])?
         let z = a.view().matmul(b.view())?
         assert z.shape().to_vec() == [2, 3, 2, 2]
         assert z.get([0, 0, 0, 0])? == 10.0
@@ -32,23 +32,23 @@ test "batched products handle left and right batch expansion" {
 
 test "empty contractions zero reused output and empty batches allocate no elements" {
     provide { blas.Ref } {
-        let a = Tensor.zeros([2, 0])?
-        let b = Tensor.zeros([0, 3])?
-        let out = Tensor.full([2, 3], std.f64.NAN)?
+        let a = Tensor.zeros<f64>([2, 0])?
+        let b = Tensor.zeros<f64>([0, 3])?
+        let out = Tensor.full<f64>([2, 3], std.f64.NAN)?
         a.view().matmul_into(b.view(), mut out)?
         assert out.into_vec() == Vec.filled(6, 0.0)
-        let v = Tensor.zeros([0])?
+        let v = Tensor.zeros<f64>([0])?
         assert v.view().matmul(v.view())?.get([])? == 0.0
-        let empty = Tensor.zeros([0, 2, 0])?
+        let empty = Tensor.zeros<f64>([0, 2, 0])?
         assert empty.view().matmul(b.view())?.shape().to_vec() == [0, 2, 3]
     }
 }
 
 test "invalid products leave existing output untouched" {
     provide { blas.Ref } {
-        let a = Tensor.ones([2, 3])?
-        let s = Tensor.scalar(7.0)
-        let out = Tensor.full([1], 42.0)?
+        let a = Tensor.ones<f64>([2, 3])?
+        let s = Tensor.scalar<f64>(7.0)
+        let out = Tensor.full<f64>([1], 42.0)?
         let errors: u64 = 0
         a.view().matmul_into(a.view(), mut out) catch {
             Error.Contraction => { errors += 1 },
@@ -68,7 +68,7 @@ test "invalid products leave existing output untouched" {
 }
 
 test "BLAS uses padded rows and transposes and packs reversed columns" {
-    let a = Tensor.iota([3, 5])?
+    let a = Tensor.iota<f64>([3, 5])?
     let padded = a.view().slice(1, Slice { start: .Some(1), stop: .Some(4) })?
     let trans = padded.transpose()?
     let reversed = padded.slice(1, Slice { step: -1 })?
@@ -88,8 +88,8 @@ test "batched reversed and transposed products match scalar loops" (seed: u64, m
     let m = 1 + t.pick(5)
     let n = 1 + t.pick(6)
     let k = 1 + t.pick(7)
-    let a = Tensor.iota([batches, m, k])?
-    let b = Tensor.iota([n, k])?
+    let a = Tensor.iota<f64>([batches, m, k])?
+    let b = Tensor.iota<f64>([n, k])?
     let x = a.view().slice(2, Slice { step: -1 })?
     let y = b.view().transpose()?
     provide { blas.Ref } {
@@ -106,8 +106,8 @@ test "batched reversed and transposed products match scalar loops" (seed: u64, m
 }
 
 test "zero-stride matrices pack repeated values correctly" {
-    let a = Tensor.from_vec([2, 1], [1.0, -2.0])?
-    let b = Tensor.from_vec([1, 2], [4.0, 3.0])?
+    let a = Tensor.from_vec<f64>([2, 1], [1.0, -2.0])?
+    let b = Tensor.from_vec<f64>([1, 2], [4.0, 3.0])?
     let x = a.view().broadcast_to([2, 3])?
     let y = b.view().broadcast_to([3, 2])?
     provide { blas.Ref } {
@@ -116,10 +116,10 @@ test "zero-stride matrices pack repeated values correctly" {
 }
 
 test "matrix dimensions are checked before writing or materializing a broadcast" {
-    let a = Tensor.scalar(1.0)
+    let a = Tensor.scalar<f64>(1.0)
     let column = a.view().broadcast_to([1 << 35, 1])?
     let row = a.view().broadcast_to([1, 1 << 35])?
-    let small = Tensor.scalar(6.0)
+    let small = Tensor.scalar<f64>(6.0)
     let overflow = false
     provide { blas.Ref } {
         column.matmul_into(row, mut small) catch {

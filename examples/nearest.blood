@@ -2,7 +2,7 @@ namespace examples.nearest
 
 /// Squared Euclidean distance from every row of points to every row of centers.
 /// Shapes [n, d] and [k, d] give [n, k]. The intermediate holds n * k * d values.
-fn squared_distances(points: hematite.View, centers: hematite.View) -> hematite.Tensor fails { hematite.Error } {
+fn squared_distances(points: hematite.View<f64>, centers: hematite.View<f64>) -> hematite.Tensor<f64> fails { hematite.Error } {
     if points.rank() != 2 { fail .Rank { expected: 2, actual: points.rank() } }
     if centers.rank() != 2 { fail .Rank { expected: 2, actual: centers.rank() } }
     let n = points.shape()[0]
@@ -13,7 +13,7 @@ fn squared_distances(points: hematite.View, centers: hematite.View) -> hematite.
 }
 
 /// Index of the smallest value in each row. The first one wins a tie.
-fn nearest(distances: hematite.Tensor) -> Vec<u64> {
+fn nearest(distances: hematite.Tensor<f64>) -> Vec<u64> {
     let k = distances.shape()[1]
     let values = distances.as_slice()
     let labels: Vec<u64> = []
@@ -30,8 +30,8 @@ fn nearest(distances: hematite.Tensor) -> Vec<u64> {
 pub fn main() fails { hematite.Error, std.sys.IoError } {
     provide { std.sys.Host } {
         // Width and height of five parts, and the nominal size of three part types.
-        let parts = hematite.Tensor.from_vec([5, 2], [1.0, 2.0, 4.0, 4.0, 9.0, 1.0, 1.5, 2.5, 8.0, 0.0])?
-        let types = hematite.Tensor.from_vec([3, 2], [1.0, 2.0, 4.0, 5.0, 8.0, 1.0])?
+        let parts = hematite.Tensor.from_vec<f64>([5, 2], [1.0, 2.0, 4.0, 4.0, 9.0, 1.0, 1.5, 2.5, 8.0, 0.0])?
+        let types = hematite.Tensor.from_vec<f64>([3, 2], [1.0, 2.0, 4.0, 5.0, 8.0, 1.0])?
         let distances = squared_distances(parts.view(), types.view())?
         assert distances.shape() == [5, 3]
         assert distances.get([1, 1])? == 1.0

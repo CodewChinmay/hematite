@@ -1,0 +1,179 @@
+namespace hematite
+
+/// The element types of an array: f32 and f64. Not meant to be implemented elsewhere.
+///
+/// Arithmetic runs in the element type. Reductions, statistics and math functions
+/// compute in f64 and round once to the element type, so f64 results are unchanged
+/// and f32 results do not drift on long inputs.
+pub trait Element {
+    fn narrow(x: f64) -> Self
+    fn wide(x: Self) -> f64
+    fn four(xs: [Self], at: u64) -> simd<f64, 4>
+    fn unit(mut rng: std.rand.Rng) -> Self
+    fn row(x: Row<Self>, op: Binary, y: Row<Self>, mut dst: [Self])
+    fn size() -> u64
+    fn descriptor() -> str
+    fn load(bytes: [u8], at: u64) -> Self
+    fn store(x: Self, mut out: Vec<u8>)
+    fn values(xs: [Self]) -> Values
+    fn hold(move xs: Vec<Self>) -> Buffer
+    fn release(move b: Buffer) -> Vec<Self>
+}
+
+@derive(Copy)
+priv enum Values { Double([f64]), Single([f32]) }
+
+// Exactly one of the two holds the values. An empty Vec does not allocate.
+priv struct Buffer {
+    double: Vec<f64>
+    single: Vec<f32>
+}
+
+/// Copy to another element type. f64 to f32 rounds to nearest, and values beyond
+/// the f32 range become infinite.
+pub fn View.convert<T: Element + Copy + std.Storable, U: Element + Copy + std.Storable>(v: View<T>) -> Tensor<U> {
+    let data = Vec.with_capacity<U>(v.len())
+    if v.as_slice() is .Some(xs) {
+        for x in xs { data.push(Element.narrow<U>(Element.wide<T>(x))) }
+    } else {
+        for i in 0..v.len() { data.push(Element.narrow<U>(Element.wide<T>(flat(v, i)))) }
+    }
+    Tensor { data, dims: v.layout.dims.clone() }
+}
+
+pub impl Element for f64 {
+    fn narrow(x: f64) -> f64 { x }
+    fn wide(x: f64) -> f64 { x }
+    @inline(always)
+    fn four(xs: [f64], at: u64) -> simd<f64, 4> { std.simd.f64x4.load_slice(xs, at) }
+    fn unit(mut rng: std.rand.Rng) -> f64 { rng.unit() }
+    fn row(x: Row<f64>, op: Binary, y: Row<f64>, mut dst: [f64]) { row_f64(x, op, y, mut dst) }
+    fn size() -> u64 { 8 }
+    fn descriptor() -> str { "<f8" }
+    fn load(bytes: [u8], at: u64) -> f64 { std.f64.from_bits(std.bytes.load_u64_le(bytes, at)) }
+    fn store(x: f64, mut out: Vec<u8>) { out.push_u64_le(x.to_bits()) }
+    fn values(xs: [f64]) -> Values { .Double(xs) }
+    fn hold(move xs: Vec<f64>) -> Buffer { Buffer { double: xs, single: [] } }
+    fn release(move b: Buffer) -> Vec<f64> { b.double }
+}
+
+priv fn element_f64(x: f64, op: Binary, y: f64) -> f64 {
+    match op {
+        .Add => x + y,
+        .Sub => x - y,
+        .Mul => x * y,
+        .Div => x / y,
+    }
+}
+
+@inline(always)
+priv fn lanes_f64(r: Row<f64>, i: u64) -> simd<f64, 4> {
+    let base = r.base.to_u64()
+    if r.step == 1 { return std.simd.f64x4.load_slice(r.data, base + i) }
+    if r.step == 0 { return std.simd.f64x4.splat(r.data[base]) }
+    let a = std.simd.f64x4.load_slice(r.data, base - i - 3).to_array()
+    std.simd.f64x4.from_array([a[3], a[2], a[1], a[0]])
+}
+
+priv fn apply_f64(a: simd<f64, 4>, op: Binary, b: simd<f64, 4>) -> simd<f64, 4> {
+    match op {
+        .Add => a + b,
+        .Sub => a - b,
+        .Mul => a * b,
+        .Div => a / b,
+    }
+}
+
+priv fn row_f64(x: Row<f64>, op: Binary, y: Row<f64>, mut dst: [f64]) {
+    let i: u64 = 0
+    // Hoist direction checks out of the hot loop for ordinary dense rows.
+    if x.step == 1 && y.step == 1 {
+        let a = x.data[x.base.to_u64()..]
+        let b = y.data[y.base.to_u64()..]
+        while dst.len() - i >= 4 {
+            let z = apply_f64(std.simd.f64x4.load_slice(a, i), op, std.simd.f64x4.load_slice(b, i))
+            std.simd.f64x4.store_slice(z, mut dst, i)
+            i += 4
+        }
+    } else if x.step.unsigned_abs() <= 1 && y.step.unsigned_abs() <= 1 {
+        while dst.len() - i >= 4 {
+            let z = apply_f64(lanes_f64(x, i), op, lanes_f64(y, i))
+            std.simd.f64x4.store_slice(z, mut dst, i)
+            i += 4
+        }
+    }
+    while i < dst.len() {
+        dst[i] = element_f64(scalar(x, i), op, scalar(y, i))
+        i += 1
+    }
+}
+
+pub impl Element for f32 {
+    fn narrow(x: f64) -> f32 { x.to_f32() }
+    fn wide(x: f32) -> f64 { x.to_f64() }
+    @inline(always)
+    fn four(xs: [f32], at: u64) -> simd<f64, 4> {
+        let s = xs[at..at + 4]
+        std.simd.f64x4.from_array([s[0].to_f64(), s[1].to_f64(), s[2].to_f64(), s[3].to_f64()])
+    }
+    fn unit(mut rng: std.rand.Rng) -> f32 { (rng.next() >> 40).to_f32() / 16777216.0f32 }
+    fn row(x: Row<f32>, op: Binary, y: Row<f32>, mut dst: [f32]) { row_f32(x, op, y, mut dst) }
+    fn size() -> u64 { 4 }
+    fn descriptor() -> str { "<f4" }
+    fn load(bytes: [u8], at: u64) -> f32 { std.f32.from_bits(std.bytes.load_u32_le(bytes, at)) }
+    fn store(x: f32, mut out: Vec<u8>) { out.push_u32_le(x.to_bits()) }
+    fn values(xs: [f32]) -> Values { .Single(xs) }
+    fn hold(move xs: Vec<f32>) -> Buffer { Buffer { single: xs, double: [] } }
+    fn release(move b: Buffer) -> Vec<f32> { b.single }
+}
+
+priv fn element_f32(x: f32, op: Binary, y: f32) -> f32 {
+    match op {
+        .Add => x + y,
+        .Sub => x - y,
+        .Mul => x * y,
+        .Div => x / y,
+    }
+}
+
+@inline(always)
+priv fn lanes_f32(r: Row<f32>, i: u64) -> simd<f32, 8> {
+    let base = r.base.to_u64()
+    if r.step == 1 { return std.simd.f32x8.load_slice(r.data, base + i) }
+    if r.step == 0 { return std.simd.f32x8.splat(r.data[base]) }
+    let a = std.simd.f32x8.load_slice(r.data, base - i - 7).to_array()
+    std.simd.f32x8.from_array([a[7], a[6], a[5], a[4], a[3], a[2], a[1], a[0]])
+}
+
+priv fn apply_f32(a: simd<f32, 8>, op: Binary, b: simd<f32, 8>) -> simd<f32, 8> {
+    match op {
+        .Add => a + b,
+        .Sub => a - b,
+        .Mul => a * b,
+        .Div => a / b,
+    }
+}
+
+priv fn row_f32(x: Row<f32>, op: Binary, y: Row<f32>, mut dst: [f32]) {
+    let i: u64 = 0
+    // Hoist direction checks out of the hot loop for ordinary dense rows.
+    if x.step == 1 && y.step == 1 {
+        let a = x.data[x.base.to_u64()..]
+        let b = y.data[y.base.to_u64()..]
+        while dst.len() - i >= 8 {
+            let z = apply_f32(std.simd.f32x8.load_slice(a, i), op, std.simd.f32x8.load_slice(b, i))
+            std.simd.f32x8.store_slice(z, mut dst, i)
+            i += 8
+        }
+    } else if x.step.unsigned_abs() <= 1 && y.step.unsigned_abs() <= 1 {
+        while dst.len() - i >= 8 {
+            let z = apply_f32(lanes_f32(x, i), op, lanes_f32(y, i))
+            std.simd.f32x8.store_slice(z, mut dst, i)
+            i += 8
+        }
+    }
+    while i < dst.len() {
+        dst[i] = element_f32(scalar(x, i), op, scalar(y, i))
+        i += 1
+    }
+}

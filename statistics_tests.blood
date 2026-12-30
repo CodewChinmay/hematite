@@ -1,7 +1,7 @@
 namespace hematite
 
 test "variance keeps residuals when a large mean is not representable" {
-    let a = Tensor.from_vec([2], [1e16, 1e16 + 2.0])?
+    let a = Tensor.from_vec<f64>([2], [1e16, 1e16 + 2.0])?
     let v = a.view()
     assert v.variance()? == 1.0
     assert v.stddev()? == 1.0
@@ -9,24 +9,24 @@ test "variance keeps residuals when a large mean is not representable" {
     assert (try v.stddev(2)) is .Err(.DegreesOfFreedom { count: 2, ddof: 2 })
     assert (try v.variance_axis(-1, std.u64.MAX)) is .Err(.DegreesOfFreedom)
     let m = std.f64.MAX
-    let extreme = Tensor.from_vec([2], [m, -m])?
+    let extreme = Tensor.from_vec<f64>([2], [m, -m])?
     assert extreme.view().stddev()? == m
     assert extreme.view().variance()? == std.f64.INFINITY
-    let tiny = Tensor.from_vec([2], [1e-200, -1e-200])?
+    let tiny = Tensor.from_vec<f64>([2], [1e-200, -1e-200])?
     assert tiny.view().stddev()? == 1e-200
     assert tiny.view().variance()? == 0.0
-    let same = Tensor.full([4], m)?
+    let same = Tensor.full<f64>([4], m)?
     assert same.view().variance()? == 0.0
 }
 
 test "variance handles zero groups and nonfinite columns independently" {
-    let e = Tensor.zeros([0, 3])?
+    let e = Tensor.zeros<f64>([0, 3])?
     assert (try e.view().variance()) is .Err(.EmptyReduction)
     assert (try e.view().stddev_axis(0)) is .Err(.EmptyReduction)
     assert (try e.view().covariance()) is .Err(.EmptyReduction)
     assert e.view().variance_axis(1, 100)?.shape().to_vec() == [0]
     assert e.view().transpose()?.covariance()?.shape().to_vec() == [0, 0]
-    let a = Tensor.from_vec([2, 3], [1.0, std.f64.INFINITY, 0.0, 3.0, 0.0, std.f64.NAN])?
+    let a = Tensor.from_vec<f64>([2, 3], [1.0, std.f64.INFINITY, 0.0, 3.0, 0.0, std.f64.NAN])?
     let v = a.view()
     assert v.stddev()?.is_nan()
     assert v.stddev_axis(0)?.get([0])? == 1.0
@@ -40,7 +40,7 @@ test "variance handles zero groups and nonfinite columns independently" {
 }
 
 test "column statistics retain dimensions and handle constant channels" {
-    let x = Tensor.from_vec([3, 3], [1.0, 3.0, 4.0, 2.0, 1.0, 4.0, 3.0, -1.0, 4.0])?
+    let x = Tensor.from_vec<f64>([3, 3], [1.0, 3.0, 4.0, 2.0, 1.0, 4.0, 3.0, -1.0, 4.0])?
     let v = x.view().slice(0, Slice { step: -1 })?
     let means = v.reduce_axis(0, .Mean, .Keep)?
     let sd = v.stddev_axis(-2, 1, .Keep)?
@@ -56,7 +56,7 @@ test "column statistics retain dimensions and handle constant channels" {
 }
 
 test "covariance and correlation survive unequal scales" {
-    let x = Tensor.from_vec([2, 2], [1e200, -1e-200, -1e200, 1e-200])?
+    let x = Tensor.from_vec<f64>([2, 2], [1e200, -1e-200, -1e200, 1e-200])?
     assert x.view().correlation()?.get([0, 1])? == -1.0
     assert (x.view().covariance(0)?.get([0, 1])? + 1.0).abs() < 1e-14
 }
@@ -64,8 +64,8 @@ test "covariance and correlation survive unequal scales" {
 test "column variance matches the closed form and is translation invariant" (seed: u64, mut t: std.Tape) {
     let m = 2 + t.pick(24)
     let n = 1 + t.pick(11)
-    let x = Tensor.iota([m, n])?
-    let shift = Tensor.scalar(1e14)
+    let x = Tensor.iota<f64>([m, n])?
+    let shift = Tensor.scalar<f64>(1e14)
     let y = x.view().add(shift.view())?
     let pop = y.view().slice(0, Slice { step: -1 })?.variance_axis(0)?
     let expected = ((m * m - 1) * n * n).to_f64() / 12.0
@@ -73,7 +73,7 @@ test "column variance matches the closed form and is translation invariant" (see
 }
 
 test "BLAS cross products preserve symmetry and use the exact same diagonal" {
-    let a = Tensor.from_vec([3, 3], [1e16, -2.0, 0.0, 1e16 + 2.0, 1.0, 0.0, 1e16 + 4.0, 4.0, 0.0])?
+    let a = Tensor.from_vec<f64>([3, 3], [1e16, -2.0, 0.0, 1e16 + 2.0, 1.0, 0.0, 1e16 + 4.0, 4.0, 0.0])?
     let x = a.view().slice(1, Slice { step: -1 })?
     provide { blas.Ref } {
         let c = x.covariance_blas()?
@@ -85,7 +85,7 @@ test "BLAS cross products preserve symmetry and use the exact same diagonal" {
         let r = x.correlation_blas()?
         assert r.get([0, 0])?.is_nan()
         assert r.get([2, 1])? == 1.0 && r.get([1, 2])? == 1.0
-        let e = Tensor.zeros([0, 0])?
+        let e = Tensor.zeros<f64>([0, 0])?
         assert e.view().covariance_blas()?.shape().to_vec() == [0, 0]
     }
 }
@@ -103,7 +103,7 @@ test "four-column moments keep the bits of each scalar column" (seed: u64, mut t
         if wild && t.pick(6) == 0 { x = special[t.pick(special.len())] }
         data.push(x)
     }
-    let a = Tensor.from_vec([m, n + 2], move data)?
+    let a = Tensor.from_vec<f64>([m, n + 2], move data)?
     let padded = a.view().slice(1, Slice { start: .Some(1), stop: .Some(-1) })?
     let v = if t.pick(2) == 1 { padded.slice(0, Slice { step: -1 })? } else { padded }
     let variances = v.variance_axis(0)?

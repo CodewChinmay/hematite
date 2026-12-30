@@ -13,14 +13,14 @@ priv struct Solution {
 
 priv fn interior() -> hematite.Slice { hematite.Slice { start: .Some(1), stop: .Some(-1) } }
 
-priv fn pad(move x: hematite.View) -> hematite.Tensor fails { hematite.Error } {
-    let side = hematite.Tensor.zeros([x.shape()[0], 1])?
-    let row = hematite.Tensor.zeros([1, x.shape()[1] + 2])?
+priv fn pad(move x: hematite.View<f64>) -> hematite.Tensor<f64> fails { hematite.Error } {
+    let side = hematite.Tensor.zeros<f64>([x.shape()[0], 1])?
+    let row = hematite.Tensor.zeros<f64>([1, x.shape()[1] + 2])?
     let middle = hematite.concatenate([side.view(), x, side.view()], 1)?
     hematite.concatenate([row.view(), middle.view(), row.view()])?
 }
 
-priv fn step(x: hematite.View, r: f64) -> hematite.Tensor fails { hematite.Error } {
+priv fn step(x: hematite.View<f64>, r: f64) -> hematite.Tensor<f64> fails { hematite.Error } {
     // All five views borrow the old field until the new interior is complete.
     let before = hematite.Slice { stop: .Some(-2) }
     let after = hematite.Slice { start: .Some(2) }
@@ -30,8 +30,8 @@ priv fn step(x: hematite.View, r: f64) -> hematite.Tensor fails { hematite.Error
     let vertical = cols.slice(0, before)?.add(cols.slice(0, after)?)?
     let horizontal = rows.slice(1, before)?.add(rows.slice(1, after)?)?
     let neighbors = vertical.view().add(horizontal.view())?
-    let w = hematite.Tensor.scalar(r)
-    let c = hematite.Tensor.scalar(1.0 - 4.0 * r)
+    let w = hematite.Tensor.scalar<f64>(r)
+    let c = hematite.Tensor.scalar<f64>(1.0 - 4.0 * r)
     let next = center.mul(c.view())?.view().add(neighbors.view().mul(w.view())?.view())?
     pad(next.view())?
 }
@@ -43,8 +43,8 @@ pub fn main() fails { std.sys.IoError, hematite.Error } {
         let steps: u64 = 40
         let r: f64 = 0.2
         assert r > 0.0 && r <= 0.25
-        let a = hematite.Tensor.linspace(0.0, std.f64.PI, rows)?.view().sin()
-        let b = hematite.Tensor.linspace(0.0, std.f64.PI, cols)?.view().sin()
+        let a = hematite.Tensor.linspace<f64>(0.0, std.f64.PI, rows)?.view().sin()
+        let b = hematite.Tensor.linspace<f64>(0.0, std.f64.PI, cols)?.view().sin()
         let y = a.view().slice(0, interior())?.expand_dims(1)?
         let x = b.view().slice(0, interior())?
         let field = pad(y.mul(x)?.view())?

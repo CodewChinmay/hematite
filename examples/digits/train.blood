@@ -13,7 +13,7 @@ fn next(mut state: u64) -> u64 {
 fn uniform(mut state: u64) -> f64 { (next(mut state) >> 11).to_f64() / 9007199254740992.0 }
 
 /// Subtract `rate * gradient` from the parameters starting at `at`.
-fn step(mut p: [f64], at: u64, gradient: hematite.Tensor, rate: f64) {
+fn step(mut p: [f64], at: u64, gradient: hematite.Tensor<f64>, rate: f64) {
     let g = gradient.as_slice()
     for i in 0..g.len() { p[at + i] -= rate * g[i] }
 }
@@ -22,7 +22,7 @@ fn step(mut p: [f64], at: u64, gradient: hematite.Tensor, rate: f64) {
 pub fn accuracy(p: [f64], images: [f64], labels: [u64]) -> f64 fails { hematite.Error, blas.Error } {
     provide { blas.Ref } {
         let m = digits.model.from_parameters(p)?
-        let x = hematite.View.from_slice([labels.len(), digits.model.PIXELS], images)?
+        let x = hematite.View.from_slice<f64>([labels.len(), digits.model.PIXELS], images)?
         let y = digits.model.predict(m, x)?
         let hits: u64 = 0
         for i in 0..labels.len() {
@@ -91,15 +91,15 @@ pub fn train(images: [f64], labels: [u64], epochs: u64, amount: f64) -> Vec<f64>
 }
 
 /// Mean gradients for the two weight matrices and two bias rows.
-pub fn gradients(p: [f64], batch: [f64], labels: [u64]) -> (hematite.Tensor, hematite.Tensor, hematite.Tensor, hematite.Tensor)
+pub fn gradients(p: [f64], batch: [f64], labels: [u64]) -> (hematite.Tensor<f64>, hematite.Tensor<f64>, hematite.Tensor<f64>, hematite.Tensor<f64>)
     needs { blas.Blas } fails { hematite.Error, blas.Error } {
     let m = digits.model.from_parameters(p)?
-    let x = hematite.View.from_slice([labels.len(), digits.model.PIXELS], batch)?
+    let x = hematite.View.from_slice<f64>([labels.len(), digits.model.PIXELS], batch)?
     let h = digits.model.hidden(m, x)?
     let error = digits.model.output(m, h.view())?
     let values = error.as_slice_mut()
     for i in 0..labels.len() { values[i * 10 + labels[i]] -= 1.0 }
-    let scale = hematite.Tensor.scalar(1.0 / labels.len().to_f64())
+    let scale = hematite.Tensor.scalar<f64>(1.0 / labels.len().to_f64())
     let e = error.view().mul(scale.view())?
     let back = e.view().matmul(m.w2.transpose()?)?
     let slopes = back.as_slice_mut()

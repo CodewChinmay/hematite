@@ -13,7 +13,7 @@ fn sample(n: u64, scale: f64) -> Vec<f64> {
 fn loss(p: [f64], x: [f64], labels: [u64]) -> f64 fails { hematite.Error, blas.Error } {
     provide { blas.Ref } {
         let m = digits.model.from_parameters(p)?
-        let y = digits.model.predict(m, hematite.View.from_slice([labels.len(), 64], x)?)?
+        let y = digits.model.predict(m, hematite.View.from_slice<f64>([labels.len(), 64], x)?)?
         let total: f64 = 0.0
         for i in 0..labels.len() { total -= y.as_slice()[i * 10 + labels[i]].ln() }
         total / labels.len().to_f64()

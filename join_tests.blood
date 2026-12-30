@@ -1,7 +1,7 @@
 namespace hematite
 
 test "singleton transforms preserve irregular layouts and zero extents" {
-    let x = Tensor.iota([2, 1, 3])?
+    let x = Tensor.iota<f64>([2, 1, 3])?
     let v = x.view().slice(2, Slice { step: -1 })?.expand_dims(-1)?
     assert v.shape().to_vec() == [2, 1, 3, 1]
     assert v.squeeze_axis(-1)?.shape().to_vec() == [2, 1, 3]
@@ -9,24 +9,24 @@ test "singleton transforms preserve irregular layouts and zero extents" {
     assert v.squeeze().to_tensor().into_vec() == [2.0, 1.0, 0.0, 5.0, 4.0, 3.0]
     assert (try v.squeeze_axis(0)) is .Err(.NotSingleton)
     assert (try v.expand_dims(-6)) is .Err(.Axis)
-    let empty = Tensor.zeros([1, 0, 1])?
+    let empty = Tensor.zeros<f64>([1, 0, 1])?
     assert empty.view().squeeze().shape().to_vec() == [0]
-    let scalar = Tensor.scalar(7.0)
+    let scalar = Tensor.scalar<f64>(7.0)
     assert scalar.view().expand_dims(-1)?.squeeze().get([])? == 7.0
 }
 
 test "joining views validates every input and copies in logical order" {
-    let a = Tensor.iota([2, 3])?
+    let a = Tensor.iota<f64>([2, 3])?
     let x = a.view().slice(1, Slice { step: -1 })?
-    let b = Tensor.full([2, 1], 9.0)?
-    let c = Tensor.zeros([2, 0])?
+    let b = Tensor.full<f64>([2, 1], 9.0)?
+    let c = Tensor.zeros<f64>([2, 0])?
     let joined = concatenate([x, c.view(), b.view()], -1)?
     assert joined.shape().to_vec() == [2, 4]
     assert joined.into_vec() == [2.0, 1.0, 0.0, 9.0, 5.0, 4.0, 3.0, 9.0]
-    let s = Tensor.scalar(7.0)
+    let s = Tensor.scalar<f64>(7.0)
     assert stack([s.view(), s.view()])?.into_vec() == [7.0, 7.0]
     assert (try concatenate([s.view()])) is .Err(.Axis)
-    assert (try stack([])) is .Err(.EmptyInput)
+    assert (try stack<f64>([])) is .Err(.EmptyInput)
     assert (try concatenate([a.view(), b.view()])) is .Err(.JoinShape)
     assert (try stack([a.view(), b.view()])) is .Err(.JoinShape)
     assert (try stack([a.view(), s.view()])) is .Err(.Rank)
@@ -39,11 +39,11 @@ test "joining views validates every input and copies in logical order" {
 test "stacking inner axes round trips through select" (seed: u64, mut t: std.Tape) {
     let m = t.pick(7)
     let n = t.pick(11)
-    let a = Tensor.iota([m, n])?
+    let a = Tensor.iota<f64>([m, n])?
     let b = a.view().slice(1, Slice { step: -1 })?
     let axis = t.pick(3).to_i64()
     let c = stack([a.view(), b], axis)?
     assert c.view().select(axis, 0)?.to_tensor().into_vec() == a.into_vec()
     let rev = c.view().select(axis, 1)?.slice(1, Slice { step: -1 })?
-    assert rev.to_tensor().into_vec() == Tensor.iota([m, n])?.into_vec()
+    assert rev.to_tensor().into_vec() == Tensor.iota<f64>([m, n])?.into_vec()
 }

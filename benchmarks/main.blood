@@ -24,8 +24,8 @@ priv fn work(name: str) -> Work {
 }
 
 // Dyadic fractions keep every expected value exact at the measured sizes.
-priv fn input(n: u64, modulus: u64) -> hematite.Tensor fails { hematite.Error } {
-    let a = hematite.Tensor.zeros([n, n])?
+priv fn input(n: u64, modulus: u64) -> hematite.Tensor<f64> fails { hematite.Error } {
+    let a = hematite.Tensor.zeros<f64>([n, n])?
     let data = a.as_slice_mut()
     for i in 0..data.len() {
         data[i] = ((i % modulus).to_f64() - (modulus / 2).to_f64()) * 0.125
@@ -34,7 +34,7 @@ priv fn input(n: u64, modulus: u64) -> hematite.Tensor fails { hematite.Error } 
 }
 
 @inline(never)
-priv fn step(op: Work, x: hematite.View, y: hematite.View, mut z: hematite.Tensor) -> f64
+priv fn step(op: Work, x: hematite.View<f64>, y: hematite.View<f64>, mut z: hematite.Tensor<f64>) -> f64
     needs { blas.Blas } fails { hematite.Error, blas.Error } {
     match op {
         .Add | .Row | .Reverse => x.apply_into(.Add, y, mut z)?,
@@ -99,7 +99,7 @@ priv fn measure(op: Work, n: u64, iterations: u64, samples: u64)
     needs { std.sys.Stdio, blas.Blas } fails { hematite.Error, blas.Error, std.sys.IoError } {
     let a = input(n, 17)?
     let b = input(n, 13)?
-    let z = hematite.Tensor.zeros([n, n])?
+    let z = hematite.Tensor.zeros<f64>([n, n])?
     let x = match op {
         .Reverse => a.view().slice(1, hematite.Slice { step: -1 })?,
         .SumT | .CopyT => a.view().transpose()?,

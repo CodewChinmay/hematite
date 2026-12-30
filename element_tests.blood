@@ -1,0 +1,98 @@
+namespace hematite
+
+test "f32 arithmetic rounds in f32 at every lane and direction" (seed: u64, mut t: std.Tape) {
+    let n = 1 + t.pick(40)
+    let rng = std.rand.seeded(seed)
+    let a = Tensor.normal<f32>([3, n], mut rng)?
+    let b = Tensor.normal<f32>([3, n], mut rng)?
+    let y = b.view().slice(1, Slice { step: -1 })?
+    let row = b.view().slice(0, Slice { stop: .Some(1) })?
+    let sum = a.view().add(y)?
+    let quotient = a.view().div(row)?
+    for i in 0..3 {
+        for j in 0..n {
+            let x = a.as_slice()[i * n + j]
+            assert sum.as_slice()[i * n + j].to_bits() == (x + b.as_slice()[i * n + n - 1 - j]).to_bits()
+            assert quotient.as_slice()[i * n + j].to_bits() == (x / b.as_slice()[j]).to_bits()
+        }
+    }
+}
+
+test "f32 reductions equal the f64 result rounded once" (seed: u64, mut t: std.Tape) {
+    let n = 1 + t.pick(30)
+    let m = 2 + t.pick(30)
+    let rng = std.rand.seeded(seed)
+    let a = Tensor.normal<f32>([m, n], mut rng)?
+    let wide = a.view().convert<f32, f64>()
+    assert a.view().sum() == wide.view().sum().to_f32()
+    assert a.view().variance()? == wide.view().variance()?.to_f32()
+    let s = a.view().stddev_axis(0, 1)?
+    let w = wide.view().stddev_axis(0, 1)?
+    for i in 0..n { assert s.as_slice()[i] == w.as_slice()[i].to_f32() }
+    let c = a.view().covariance()?
+    let d = wide.view().covariance()?
+    for i in 0..n * n { assert c.as_slice()[i] == d.as_slice()[i].to_f32() }
+}
+
+test "long f32 sums do not drift" {
+    let a = Tensor.full<f32>([1000000], 0.1f32)?
+    assert (a.view().sum() - 100000.0f32).abs() <= 0.01f32
+    assert a.view().reduce(.Mean)? == 0.1f32
+}
+
+test "f32 products agree with f64 products on integers for both providers" {
+    let a = Tensor.iota<f32>([2, 7, 9])?
+    let b = Tensor.iota<f32>([9, 17])?
+    let x = a.view().convert<f32, f64>()
+    let y = b.view().convert<f32, f64>()
+    let exact = provide { blas.Ref } { x.view().matmul(y.view())? }
+    let one = provide { blas.Ref } { a.view().matmul(b.view())? }
+    let two = provide { Portable } { a.view().matmul(b.view())? }
+    assert one.shape() == [2, 7, 17]
+    for i in 0..exact.len() {
+        assert one.as_slice()[i].to_f64() == exact.as_slice()[i]
+        assert two.as_slice()[i].to_f64() == exact.as_slice()[i]
+    }
+}
+
+test "a refused f32 product leaves the output tensor intact" {
+    let a = Tensor.ones<f32>([2, 2])?
+    let out = Tensor.full<f32>([2, 2], 7.0f32)?
+    provide { Portable } {
+        a.view().matmul_into(a.view(), mut out)?
+        assert out.as_slice() == [2.0f32, 2.0, 2.0, 2.0]
+        let row = a.view().select(0, 0)?
+        let refused = false
+        a.view().matmul_into(row, mut out) catch {
+            Error.OutputShape => { refused = true },
+            e => fail e,
+        }
+        assert refused
+    }
+    assert out.shape() == [2, 2]
+    assert out.as_slice() == [2.0f32, 2.0, 2.0, 2.0]
+}
+
+test "f32 files keep every bit and reject the other type" {
+    let a = Tensor.from_vec<f32>([2, 2], [1.5, -0.0, std.f32.INFINITY, 1.0e-45])?
+    let bytes = a.view().to_npy()?
+    let b = Tensor.from_npy<f32>(bytes)?
+    assert b.shape() == [2, 2]
+    for i in 0..4 { assert a.as_slice()[i].to_bits() == b.as_slice()[i].to_bits() }
+    assert (try Tensor.from_npy<f64>(bytes)) is .Err(.UnsupportedNpy)
+}
+
+test "conversion rounds to nearest and overflows to infinity" {
+    let a = Tensor.from_vec<f64>([4], [0.1, 1.0e300, -1.0e-300, 16777217.0])?
+    let b = a.view().convert<f64, f32>()
+    assert b.as_slice()[0] == 0.1f32
+    assert b.as_slice()[1] == std.f32.INFINITY
+    assert b.as_slice()[2].to_bits() == (-0.0f32).to_bits()
+    assert b.as_slice()[3] == 16777216.0f32
+}
+
+test "f32 uniform draws stay below one" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let a = Tensor.uniform<f32>([256], mut rng)?
+    for x in a.as_slice() { assert x >= 0.0f32 && x < 1.0f32 }
+}

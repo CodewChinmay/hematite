@@ -85,8 +85,8 @@ test "portable products stay within the standard error bound" (seed: u64, mut t:
     let n = 1 + t.pick(30)
     let k = 1 + t.pick(60)
     let rng = std.rand.seeded(seed)
-    let a = Tensor.normal([m, k], mut rng)?
-    let b = Tensor.normal([k, n], mut rng)?
+    let a = Tensor.normal<f64>([m, k], mut rng)?
+    let b = Tensor.normal<f64>([k, n], mut rng)?
     let x: Vec<f64> = Vec.filled(m * n, 0.0)
     provide { Portable } { blas.Blas.dgemm(.NoTrans, .NoTrans, m, n, k, 1.0, a.as_slice(), k, b.as_slice(), n, 0.0, mut x, n)? }
     for i in 0..m {
@@ -106,8 +106,8 @@ test "portable products stay within the standard error bound" (seed: u64, mut t:
 
 test "matmul gives the same result through the portable provider" {
     provide { Portable } {
-        let a = Tensor.iota([2, 3, 4])?
-        let b = Tensor.iota([4, 5])?
+        let a = Tensor.iota<f64>([2, 3, 4])?
+        let b = Tensor.iota<f64>([4, 5])?
         let c = a.view().matmul(b.view())?
         assert c.shape() == [2, 3, 5]
         assert c.as_slice()[0] == 70.0
