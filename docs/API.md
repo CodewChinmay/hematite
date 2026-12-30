@@ -292,7 +292,7 @@ higher derivatives.
 `gradient(loss, wanted)` needs a loss that holds one value. It returns one node per wanted node, with the same shape. The gradient is
 zero where the loss does not depend on the node. Because gradients are nodes, you can take the gradient of a gradient.
 
-- `abs` has slope zero at both signed zeros and NaN at NaN. `clip` passes the slope through at and between the bounds, even when they coincide, and gives zero outside.
+- `abs` has slope zero at both signed zeros and NaN at NaN. `clip` passes the slope through at and between the bounds, even when they coincide. Its slope is zero outside the bounds and NaN for a NaN input.
 - Elements tied for the smallest or largest of their group share its slope equally.
 - The slope of `x^0` is zero everywhere. Other slopes that are infinite or NaN are returned as they are, such as `x^0.5` at 0.
 - A failed operation adds nothing to the graph.
