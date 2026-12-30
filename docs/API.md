@@ -263,6 +263,31 @@ privileges. There is no implicit provider switch or automatic fallback.
 
 Providers add in different orders, so results can differ in the last digits.
 
+## Gradients
+
+*New since v0.3.0, not in a release yet.* A `Graph<T>` records operations as they run and gives the gradient of the result.
+
+```blood
+let g = hematite.Graph.new<f64>()
+let x = g.input(point.view())
+let loss = g.sum(g.mul(x, x)?)?
+let slopes = g.gradient(loss, [x])?
+let slope = g.value(slopes[0])?
+```
+
+`input` copies an array into the graph and returns a `Node`, a small handle. `value` borrows the array behind a node.
+`add`, `sub`, `mul` and `div` broadcast like the array methods. `neg`, `pow` with a fixed exponent, and `sum` over all elements complete
+the set so far. [Issues in the v0.4 milestone](https://github.com/desboisGIT/hematite/milestone/1) add the rest.
+
+`gradient(loss, wanted)` needs a loss that holds one value. It returns one node per wanted node, with the same shape. The gradient is
+zero where the loss does not depend on the node. Because gradients are nodes, you can take the gradient of a gradient.
+
+- The slope of `x^0` is zero everywhere. Other slopes that are infinite or NaN are returned as they are, such as `x^0.5` at 0.
+- A failed operation adds nothing to the graph.
+- A node belongs to the graph that returned it. In another graph it is `UnknownNode` if that graph is smaller, and otherwise it
+  silently means a different value.
+- Every value stays in memory until the graph is dropped, so make a new graph for each training step.
+
 ## Equations and factorizations
 
 These need no BLAS provider and fail only with `hematite.Error`.
@@ -305,6 +330,7 @@ A project that also uses its `linalg` package directly must pick the same versio
 | `.NotSquare`, `.RightSide` | A matrix that must be square, or a right-hand side with the wrong number of rows |
 | `.NotFinite` | NaN or infinity given to a solver |
 | `.Singular`, `.NotPositiveDefinite`, `.NotConverged` | No unique solution, an unsuitable Cholesky input, or an iteration that did not settle |
+| `.UnknownNode`, `.NotOneValue` | A node that the graph does not have, or a loss that holds more or less than one value |
 | `.EmptyInput`, `.JoinShape` | Joining no arrays, or arrays whose other axes differ |
 | `.NotSingleton` | Squeezing an axis whose size is not one |
 | `.InvalidBounds` | NaN or reversed bounds in `clip`, a nonfinite end in `linspace`, or a negative or NaN tolerance |

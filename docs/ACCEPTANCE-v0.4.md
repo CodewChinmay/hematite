@@ -9,12 +9,12 @@ change to these criteria and the reason in the [log](ENGINEERING.md) before appl
 
 ```blood
 let g = hematite.Graph.new<f64>()
-let x = g.constant(inputs)
-let w = g.variable(weights)
-let error = g.sub(g.matmul(x, w)?, g.constant(targets))?
+let x = g.input(inputs)
+let w = g.input(weights)
+let error = g.sub(g.matmul(x, w)?, g.input(targets))?
 let loss = g.mean(g.mul(error, error)?)?
 let slopes = g.gradient(loss, [w])?
-let step = g.value(slopes[0])
+let step = g.value(slopes[0])?
 ```
 
 ## Design
@@ -23,7 +23,8 @@ let step = g.value(slopes[0])
   of them. There is no global state, no reference counting and no hidden graph.
 - **A gradient is made of ordinary nodes.** Each rule is written with the same graph operations, so `gradient` can be
   applied to a gradient. That gives second derivatives without a second set of rules.
-- **Only what depends on a variable is followed.** Constants cost nothing on the way back.
+- **Only what a wanted value influences is followed.** Everything else costs nothing on the way back.
+  *Changed on 2026-12-30:* first planned with separate variables and constants. See the [log](ENGINEERING.md).
 - **Programs drop the graph after each step.** Nothing is reused behind the user's back.
 
 Considered and set aside: overloading `View` methods, which needs hidden shared state; and a separate list of hand-written
@@ -31,7 +32,7 @@ backward kernels, which is faster to run but cannot be differentiated again.
 
 ## Scope
 
-1. **Graph.** `variable`, `constant`, `value`, `shape`, and `gradient(loss, nodes)`.
+1. **Graph.** `input`, `value`, and `gradient(loss, nodes)`.
 2. **Arithmetic** with broadcasting: add, sub, mul, div, neg, and pow with a fixed exponent.
 3. **Math:** exp, expm1, log, log1p, sqrt, sin, cos, tan and abs.
 4. **Choice:** clip, and `where` with a fixed mask. That covers relu.
