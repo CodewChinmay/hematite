@@ -122,12 +122,35 @@ priv fn flat(v: View, ordinal: u64) -> f64 {
     v.data[at.to_u64()]
 }
 
+// A row starts at its first logical element, which may be at the high end of data.
+@derive(Copy)
+priv struct Row {
+    data: [f64]
+    base: i64
+    step: i64
+}
+
+priv fn scalar(r: Row, i: u64) -> f64 {
+    r.data[(r.base + r.step * i.to_i64()).to_u64()]
+}
+
+// Nonempty, non-scalar view. Decode outer coordinates just once per row.
+priv fn logical_row(v: View, i: u64) -> Row {
+    let last = v.rank() - 1
+    let base = offset_at(v.layout.base, v.shape()[0..last], v.strides(), i)
+    Row { data: v.data, base, step: v.layout.steps[last] }
+}
+
 /// Copy to independent row-major storage, visiting the view in logical order.
 pub fn View.to_tensor(v: View) -> Tensor {
     if v.as_slice() is .Some(xs) {
         return Tensor { data: xs.to_vec(), dims: v.layout.dims.clone() }
     }
     let data = Vec.with_capacity<f64>(v.len())
-    for i in 0..v.len() { data.push(flat(v, i)) }
+    let width = v.layout.dims[v.rank() - 1]
+    for i in 0..v.len() / width {
+        let r = logical_row(v, i)
+        for j in 0..width { data.push(scalar(r, j)) }
+    }
     Tensor { data, dims: v.layout.dims.clone() }
 }

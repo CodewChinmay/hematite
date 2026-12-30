@@ -13,18 +13,6 @@ priv fn element(x: f64, op: Binary, y: f64) -> f64 {
     }
 }
 
-// A row starts at its first logical element, which may be at the high end of data.
-@derive(Copy)
-priv struct Row {
-    data: [f64]
-    base: i64
-    step: i64
-}
-
-priv fn scalar(r: Row, i: u64) -> f64 {
-    r.data[(r.base + r.step * i.to_i64()).to_u64()]
-}
-
 @inline(always)
 priv fn lanes(r: Row, i: u64) -> simd<f64, 4> {
     let base = r.base.to_u64()

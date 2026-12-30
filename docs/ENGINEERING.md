@@ -277,3 +277,18 @@ remains mandatory.
   took 1,453 µs against 36, with 97% of mapped samples in the pair loop.
   It repeats centering and division for every pair. Measure replacing
   this repeated work without changing the compensated default.
+
+## 2026-12-30 · 19:06 · Reduce address work and preserve scalar order
+
+- [Paired measurement CI](https://github.com/desboisGIT/hematite/actions/runs/52819320767)
+  passed before optimizing. Compute one base per logical row for
+  noncontiguous copies and reductions. Process four neighboring columns
+  using independent SIMD compensation. Require bit agreement with each
+  scalar column, including tails, padding, reverse rows and overflow.
+- Paired M4 medians at 1024² in µs, v0.1.0 then the four-column path.
+  Column sums 998 to 425, centering 1,274 to 675, transposed sum 2,745
+  to 989 and transposed copy 2,495 to 1,246. All 60 local tests passed.
+- A second experiment unrolled two independent four-column blocks and
+  forced sample inlining. Over 15 paired samples, columns took 367 µs
+  both ways and centering changed from 645 to 633 µs with overlapping
+  quartiles. Removed the extra unrolling and inlining.

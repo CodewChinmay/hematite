@@ -64,3 +64,37 @@ test "signed stride reductions agree with independent integer totals" (seed: u64
     }
     assert v.sum() == (m * n * (m * n - 1) / 2).to_f64()
 }
+
+// Preserve scalar order and classification through the four-lane column path.
+test "SIMD column sums match scalar prefixes with infinities, overflow and cancellation" {
+    let m = std.f64.MAX
+    let inf = std.f64.INFINITY
+    let x = Tensor.from_vec([3, 9], [
+        1e30, -1e30, inf, -inf, inf, m, -0.0, std.f64.NAN, 1.0,
+        1.0, 3.0, -2.0, 2.0, -inf, m, 0.0, 3.0, 2.0,
+        -1e30, 1e30, 5.0, 9.0, -4.0, -m, -0.0, 7.0, 3.0,
+    ])?
+    for op in [Reduction.Sum, Reduction.Mean] {
+        let out = x.view().reduce_axis(0, op)?
+        for j in 0..9 {
+            let want = x.view().select(1, j.to_i64())?.reduce(op)?
+            let got = out.as_slice()[j]
+            assert got.to_bits() == want.to_bits() || (got.is_nan() && want.is_nan())
+        }
+    }
+}
+
+test "column kernels preserve scalar order for offsets, padding, reverse rows and tails" (seed: u64, mut t: std.Tape) {
+    let rows = 1 + t.pick(13)
+    let cols = 1 + t.pick(27)
+    let rng = std.rand.seeded(seed)
+    let x = Tensor.normal([rows, cols + 3], mut rng)?
+    let v = x.view().slice(1, Slice { start: .Some(1), stop: .Some(-2) })?.slice(0, Slice { step: -1 })?
+    let s = v.reduce_axis(-2, .Sum, .Keep)?
+    let m = v.reduce_axis(0, .Mean)?
+    for j in 0..cols {
+        let col = v.select(1, j.to_i64())?
+        assert s.as_slice()[j].to_bits() == col.sum().to_bits()
+        assert m.as_slice()[j].to_bits() == col.reduce(.Mean)?.to_bits()
+    }
+}
