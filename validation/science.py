@@ -100,9 +100,20 @@ def scientific_cases(seed, rounds):
             yield case(name + "_all", a, fn(x), check="uint")
 
         a = view([2 + choose(15), 2 + choose(6)])
-        yield case("cov", a, np.cov(a[1], rowvar=False, ddof=ddof), params=[ddof], check="close")
-        yield case("corr", a, np.corrcoef(a[1], rowvar=False), check="close")
+        cov = np.cov(a[1], rowvar=False, ddof=ddof)
+        corr = np.corrcoef(a[1], rowvar=False)
+        for suffix in ("", "_blas"):
+            yield case("cov" + suffix, a, cov, params=[ddof], check="close")
+            yield case("corr" + suffix, a, corr, check="close")
         yield from offset_variance(rng, ddof)
+
+    # Exercise singleton, constant and nonfinite columns on both products.
+    with np.errstate(all="ignore"):
+        for channel in ([3., 3., 3.], [0., np.inf, -1.], [2., np.nan, 0.]):
+            a = operand(np.column_stack(([1., 2., 4.], channel, [4., 5., 8.])))
+            for suffix in ("", "_blas"):
+                yield case("cov" + suffix, a, np.cov(a[1], rowvar=False), params=[1], check="ieee")
+                yield case("corr" + suffix, a, np.corrcoef(a[1], rowvar=False), check="ieee")
 
     special = operand([0., -0., 1., -1., np.inf, -np.inf, np.nan, 2.**-1074, -2.**-1074])
     with np.errstate(all="ignore"):

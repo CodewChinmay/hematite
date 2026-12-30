@@ -92,44 +92,82 @@ pub fn View.stddev_axis(v: View, axis: i64, ddof: u64 = 0, dims: Dimensions = .D
     spread_axis(v, axis, ddof, dims, true)?
 }
 
-priv fn pair_stat(v: View, cols: Groups, i: u64, j: u64, a: Moments, b: Moments, ddof: u64, corr: bool) -> f64 {
-    if a.squares.is_nan() || b.squares.is_nan() { return std.f64.NAN }
-    if corr && (a.scale == 0.0 || b.scale == 0.0) { return std.f64.NAN }
-    if corr && i == j { return 1.0 }
-    let cross = a.squares
-    if i != j {
-        let x = group_at(cols, v, i)
-        let y = group_at(cols, v, j)
-        let total = initial(.Sum)
-        for k in 0..cols.size {
-            let product = centered(sample(v, x, k), a) * centered(sample(v, y, k), b)
-            accumulate(mut total, .Sum, product)
-        }
-        cross = finish(total, .Sum, cols.size)
+// Pack each centered and scaled column once, in observation order. The
+// stack has shape [variables, observations] and holds one input's worth
+// of f64 values. The same representation serves both product kernels.
+priv struct Columns {
+    packed: Tensor
+    info: Vec<Moments>
+}
+
+priv fn prepare_columns(v: View, ddof: u64) -> Columns fails { Error } {
+    if v.rank() != 2 { fail .Rank { expected: 2, actual: v.rank() } }
+    let g = groups(v, 0, .Drop)?
+    let p = g.count
+    if p > 0 { require_samples(g.size, ddof)? }
+    let _ = volume([p, p])?
+    let info = Vec.with_capacity<Moments>(p)
+    let data = Vec.with_capacity<f64>(v.len())
+    for i in 0..p {
+        let s = group_at(g, v, i)
+        let m = moments(v, s)
+        info.push(m)
+        for k in 0..s.size { data.push(centered(sample(v, s, k), m)) }
     }
+    Columns { packed: Tensor { dims: [p, g.size], data }, info }
+}
+
+priv fn pair_value(a: Moments, b: Moments, cross: f64, divisor: u64, corr: bool, diagonal: bool) -> f64 {
+    if a.squares.is_nan() || b.squares.is_nan() { return std.f64.NAN }
     if corr {
+        if a.scale == 0.0 || b.scale == 0.0 { return std.f64.NAN }
+        if diagonal { return 1.0 }
         let r = cross / (a.squares * b.squares).sqrt()
         return r.maximum(-1.0).minimum(1.0)
     }
-    rescale(cross / (cols.size - ddof).to_f64(), a.scale, b.scale)
+    let product = if diagonal { a.squares } else { cross }
+    rescale(product / divisor.to_f64(), a.scale, b.scale)
+}
+
+// Use one triangle for exact symmetry. Diagonal values reuse the same
+// compensated sum of squares as variance_axis, regardless of provider.
+priv fn finish_pairs(cols: Columns, ddof: u64, corr: bool, mut out: Tensor) {
+    let p = cols.info.len()
+    if p == 0 { return }
+    let divisor = cols.packed.dims[1] - ddof
+    for i in 0..p {
+        for j in 0..=i {
+            let value = pair_value(cols.info[i], cols.info[j], out.data[i * p + j], divisor, corr, i == j)
+            out.data[i * p + j] = value
+            out.data[j * p + i] = value
+        }
+    }
 }
 
 priv fn pair_matrix(v: View, ddof: u64, corr: bool) -> Tensor fails { Error } {
-    if v.rank() != 2 { fail .Rank { expected: 2, actual: v.rank() } }
-    let cols = groups(v, 0, .Drop)?
-    let p = cols.count
-    if p > 0 { require_samples(cols.size, ddof)? }
-    let result = Tensor.zeros([p, p])?
-    let info = Vec.with_capacity<Moments>(p)
+    let cols = prepare_columns(v, ddof)?
+    let p = cols.info.len()
+    let n = cols.packed.dims[1]
+    let out = Tensor.zeros([p, p])?
+    let data = cols.packed.as_slice()
     for i in 0..p {
-        info.push(moments(v, group_at(cols, v, i)))
-        for j in 0..=i {
-            let value = pair_stat(v, cols, i, j, info[i], info[j], ddof, corr)
-            result.data[i * p + j] = value
-            result.data[j * p + i] = value
+        for j in 0..i {
+            let total = initial(.Sum)
+            for k in 0..n { accumulate(mut total, .Sum, data[i * n + k] * data[j * n + k]) }
+            out.data[i * p + j] = finish(total, .Sum, n)
         }
     }
-    result
+    finish_pairs(cols, ddof, corr, mut out)
+    out
+}
+
+priv fn pair_matrix_blas(v: View, ddof: u64, corr: bool) -> Tensor
+    needs { blas.Blas } fails { Error, blas.Error } {
+    let cols = prepare_columns(v, ddof)?
+    let x = cols.packed.view()
+    let out = x.matmul(x.transpose()?)?
+    finish_pairs(cols, ddof, corr, mut out)
+    out
 }
 
 /// Variables are columns, observations are rows. Default divisor is rows - 1.
@@ -140,4 +178,15 @@ pub fn View.covariance(v: View, ddof: u64 = 1) -> Tensor fails { Error } {
 /// Pearson correlations between columns. Constant columns produce NaN.
 pub fn View.correlation(v: View) -> Tensor fails { Error } {
     pair_matrix(v, 0, true)?
+}
+
+/// Use the caller's BLAS provider for cross products, which may round differently.
+pub fn View.covariance_blas(v: View, ddof: u64 = 1) -> Tensor
+    needs { blas.Blas } fails { Error, blas.Error } {
+    pair_matrix_blas(v, ddof, false)?
+}
+
+/// Pearson correlations using provider cross products and compensated diagonal sums.
+pub fn View.correlation_blas(v: View) -> Tensor needs { blas.Blas } fails { Error, blas.Error } {
+    pair_matrix_blas(v, 0, true)?
 }

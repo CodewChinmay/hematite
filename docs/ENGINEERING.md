@@ -292,3 +292,16 @@ remains mandatory.
   forced sample inlining. Over 15 paired samples, columns took 367 µs
   both ways and centering changed from 645 to 633 µs with overlapping
   quartiles. Removed the extra unrolling and inlining.
+
+## 2026-12-30 · 19:08 · Column preparation and provider products
+
+- Prepare each centered, scaled column once in a dense transposed buffer.
+  This costs one input's worth of temporary f64 data. Compensated
+  covariance at 128² fell from 1,453 to 797 µs on the M4. The explicit
+  BLAS method took 92 µs, versus 37 for NumPy. Keep both paths. Neither
+  implicitly changes providers. The diagonal always reuses the same
+  compensated sums of squares as variance.
+- All 61 local tests passed. NumPy checks now cover both methods,
+  including reversed input, constant, NaN and infinite columns. Native
+  BLAS and blas.Ref both pass. Compare both triangles and the exact
+  diagonal in the regression suite.

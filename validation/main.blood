@@ -121,6 +121,8 @@ priv fn evaluate(c: Case) -> Output needs { blas.Blas } fails { hematite.Error, 
         "std_axis" => a.stddev_axis(c.axis, c.params[0].to_u64(), dims)?,
         "cov" => a.covariance(c.params[0].to_u64())?,
         "corr" => a.correlation()?,
+        "cov_blas" => a.covariance_blas(c.params[0].to_u64())?,
+        "corr_blas" => a.correlation_blas()?,
         "arange" => hematite.Tensor.arange(c.params[0], c.params[1], c.params[2])?,
         "linspace" => hematite.Tensor.linspace(a.get([])?, b.get([])?, c.params[0].to_u64(), c.params[1] == 1)?,
         _ => {

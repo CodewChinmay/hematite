@@ -235,7 +235,7 @@ def main():
     for batch in itertools.batched(cases, 256):
         for provider, stats in counts.items():
             selected = [(i, s, w, c) for i, (s, w, c) in batch
-                        if provider == "ref" or s["op"] == "matmul"]
+                        if provider == "ref" or s["op"] in ("matmul", "cov_blas", "corr_blas")]
             if not selected:
                 continue
             lines = [json.dumps(s, separators=(",", ":")) for _, s, _, _ in selected]

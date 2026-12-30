@@ -1,13 +1,14 @@
 namespace benchmarks.science
 
 @derive(Copy, std.Eq)
-priv enum Job { Std, Cov, Exp }
+priv enum Job { Std, Cov, NativeCov, Exp }
 
 @inline(never)
-priv fn step(job: Job, x: hematite.View, mut z: hematite.Tensor) -> f64 fails { hematite.Error } {
+priv fn step(job: Job, x: hematite.View, mut z: hematite.Tensor) -> f64 needs { blas.Blas } fails { hematite.Error, blas.Error } {
     z = match job {
         .Std => x.stddev_axis(0)?,
         .Cov => x.covariance(0)?,
+        .NativeCov => x.covariance_blas(0)?,
         .Exp => x.exp(),
     }
     z.as_slice()[0].black_box()
@@ -42,12 +43,12 @@ priv fn verify(job: Job, a: [f64], z: [f64], n: u64) {
     }
 }
 
-pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow, hematite.Error } {
-    provide { std.sys.Host } {
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow, hematite.Error, blas.Error } {
+    provide { std.sys.Host, blas.cblas.Sys, blas.cblas.Live } {
         let args = std.os.args()
         assert args.len() == 4
         let job: Job = match args[0] {
-            "std" => .Std, "cov" => .Cov, "exp" => .Exp,
+            "std" => .Std, "cov" => .Cov, "native_cov" => .NativeCov, "exp" => .Exp,
             _ => { assert false; .Std },
         }
         let n = std.num.parse_u64(args[1])?

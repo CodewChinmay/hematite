@@ -69,7 +69,7 @@ def numpy_samples(op, n, iterations, samples):
         def step():
             return a.std(axis=0)
         expected = np.sqrt(np.einsum("ij,ij->j", a, a) / n - (np.einsum("ij->j", a) / n) ** 2)
-    elif op == "cov":
+    elif op in ("cov", "native_cov"):
         def step():
             return np.cov(a, rowvar=False, ddof=0)
         means = a.mean(axis=0)
@@ -118,7 +118,7 @@ def blood_samples(binary, op, n, iterations, samples):
     return list(times), list(allocations)
 
 
-SCIENCE = ("std", "cov", "exp")
+SCIENCE = ("std", "cov", "native_cov", "exp")
 
 
 def workloads():
@@ -130,6 +130,7 @@ def workloads():
             yield op, n, iterations
     for n, iterations in ((32, 32), (128, 1)):
         yield "cov", n, iterations
+        yield "native_cov", n, iterations
     for n, iterations in ((128, 50), (512, 5)):
         yield "matmul", n, iterations
         yield "direct", n, iterations
