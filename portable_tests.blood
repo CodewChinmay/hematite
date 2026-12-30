@@ -1,0 +1,117 @@
+namespace hematite
+
+// Fill rows * ld entries with small integers. Every partial sum in these tests
+// is exactly representable in both types, so any order of additions agrees.
+priv fn small_integers(rows: u64, ld: u64, step: u64, span: u64) -> Vec<f64> {
+    let out = Vec.with_capacity<f64>(rows * ld)
+    for i in 0..rows * ld { out.push((i * step % span).to_f64() - (span / 2).to_f64()) }
+    out
+}
+
+priv fn narrow(xs: [f64]) -> Vec<f32> {
+    let out = Vec.with_capacity<f32>(xs.len())
+    for x in xs { out.push(x.to_f32()) }
+    out
+}
+
+// Compare whole buffers, so a write outside the m by n result also fails.
+priv fn check_product(m: u64, n: u64, k: u64, ta: blas.Transpose, tb: blas.Transpose, pad: u64, alpha: f64, beta: f64) fails { blas.Error } {
+    let (ar, ac) = if ta is .NoTrans { (m, k) } else { (k, m) }
+    let (br, bc) = if tb is .NoTrans { (k, n) } else { (n, k) }
+    let lda = std.num.max(ac, 1) + pad
+    let ldb = std.num.max(bc, 1) + pad
+    let ldc = std.num.max(n, 1) + pad
+    let a = small_integers(ar, lda, 7, 11)
+    let b = small_integers(br, ldb, 5, 13)
+    let c = small_integers(m, ldc, 3, 7)
+    let x = c.clone()
+    let y = c.clone()
+    provide { Portable } { blas.Blas.dgemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, mut x, ldc)? }
+    provide { blas.Ref } { blas.Blas.dgemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, mut y, ldc)? }
+    assert x == y
+    let s = narrow(a)
+    let t = narrow(b)
+    let u = narrow(c)
+    let w = narrow(c)
+    provide { Portable } { blas.Blas.sgemm(ta, tb, m, n, k, alpha.to_f32(), s, lda, t, ldb, beta.to_f32(), mut u, ldc)? }
+    provide { blas.Ref } { blas.Blas.sgemm(ta, tb, m, n, k, alpha.to_f32(), s, lda, t, ldb, beta.to_f32(), mut w, ldc)? }
+    assert u == w
+}
+
+test "portable products are exact for every small shape and transpose" {
+    for ta in [blas.Transpose.NoTrans, blas.Transpose.Trans] {
+        for tb in [blas.Transpose.NoTrans, blas.Transpose.Trans] {
+            for m in 0..15 { for k in 0..15 { for n in 0..19 {
+                check_product(m, n, k, ta, tb, (m + n) % 3, 1.0, 0.0)?
+            } } }
+        }
+    }
+}
+
+test "portable products are exact across panel boundaries and scale factors" {
+    let shapes: Vec<(u64, u64, u64)> = [(97, 9, 11), (96, 16, 256), (100, 33, 257), (7, 2050, 3), (13, 17, 520), (1, 40, 300), (40, 1, 300)]
+    for (m, n, k) in shapes {
+        for ta in [blas.Transpose.NoTrans, blas.Transpose.Trans] {
+            for tb in [blas.Transpose.NoTrans, blas.Transpose.Trans] { check_product(m, n, k, ta, tb, 1, 1.0, 1.0)? }
+        }
+    }
+    for alpha in [0.0f64, 1.0, -3.0] {
+        for beta in [0.0f64, 1.0, 2.0] {
+            check_product(1, 2, 2, .NoTrans, .NoTrans, 1, alpha, beta)?
+            check_product(5, 7, 4, .NoTrans, .NoTrans, 2, alpha, beta)?
+            check_product(20, 19, 18, .Trans, .NoTrans, 2, alpha, beta)?
+        }
+    }
+}
+
+test "portable products replace stale values and reject bad arguments before writing" {
+    let nan = std.f64.NAN
+    let a: Vec<f64> = [1.0, 2.0, 3.0, 4.0]
+    let c: Vec<f64> = [nan, nan, nan, nan]
+    provide { Portable } {
+        blas.Blas.dgemm(.NoTrans, .NoTrans, 2, 2, 2, 1.0, a, 2, a, 2, 0.0, mut c, 2)?
+        assert c == [7.0, 10.0, 15.0, 22.0]
+        blas.Blas.dgemm(.NoTrans, .NoTrans, 2, 2, 0, 1.0, a, 2, a, 2, 0.0, mut c, 2)?
+        assert c == [0.0, 0.0, 0.0, 0.0]
+        let kept: Vec<f64> = [9.0, 9.0, 9.0]
+        assert (try blas.Blas.dgemm(.NoTrans, .NoTrans, 2, 2, 2, 1.0, a, 2, a, 2, 0.0, mut kept, 2)) is .Err(.BufferTooSmall)
+        assert (try blas.Blas.dgemm(.NoTrans, .NoTrans, 2, 2, 2, 1.0, a, 1, a, 2, 0.0, mut c, 2)) is .Err(.InvalidLeadingDim)
+        assert kept == [9.0, 9.0, 9.0]
+    }
+}
+
+test "portable products stay within the standard error bound" (seed: u64, mut t: std.Tape) {
+    let m = 1 + t.pick(30)
+    let n = 1 + t.pick(30)
+    let k = 1 + t.pick(60)
+    let rng = std.rand.seeded(seed)
+    let a = Tensor.normal([m, k], mut rng)?
+    let b = Tensor.normal([k, n], mut rng)?
+    let x: Vec<f64> = Vec.filled(m * n, 0.0)
+    provide { Portable } { blas.Blas.dgemm(.NoTrans, .NoTrans, m, n, k, 1.0, a.as_slice(), k, b.as_slice(), n, 0.0, mut x, n)? }
+    for i in 0..m {
+        for j in 0..n {
+            let exact = initial(.Sum)
+            let size = 0.0
+            for p in 0..k {
+                let z = a.as_slice()[i * k + p] * b.as_slice()[p * n + j]
+                accumulate(mut exact, .Sum, z)
+                size += z.abs()
+            }
+            let limit = (k + 2).to_f64() * std.f64.EPSILON * size
+            assert (x[i * n + j] - finish(exact, .Sum, k)).abs() <= limit
+        }
+    }
+}
+
+test "matmul gives the same result through the portable provider" {
+    provide { Portable } {
+        let a = Tensor.iota([2, 3, 4])?
+        let b = Tensor.iota([4, 5])?
+        let c = a.view().matmul(b.view())?
+        assert c.shape() == [2, 3, 5]
+        assert c.as_slice()[0] == 70.0
+        let d = a.view().slice(1, Slice { step: -1 })?.matmul(b.view())?
+        assert d.get([0, 2, 0])? == 70.0
+    }
+}
