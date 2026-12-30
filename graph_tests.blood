@@ -216,6 +216,14 @@ test "graph errors are typed and leave the graph as it was" {
         assert (try g.add(a, stranger)) is .Err(.UnknownNode)
         assert (try g.neg(stranger)) is .Err(.UnknownNode)
         assert (try g.pow(stranger, 2.0)) is .Err(.UnknownNode)
+        let m = Mask.from_vec([2], [true, false])?
+        assert (try g.where(m, a, b)) is .Err(.Broadcast)
+        assert (try g.where(m, b, b)) is .Err(.Broadcast)
+        assert (try g.where(m, a, stranger)) is .Err(.UnknownNode)
+        assert (try g.clip(a, 2.0, 1.0)) is .Err(.InvalidBounds)
+        assert (try g.clip(a, std.f64.NAN, 1.0)) is .Err(.InvalidBounds)
+        for op in 0..10 { assert (try math_case(mut g, stranger, op)) is .Err(.UnknownNode) }
+        assert g.masks.len() == 0
         assert (try g.value(stranger)) is .Err(.UnknownNode)
         assert gradient_error(mut g, a, [a])? == 1
         assert gradient_error(mut g, stranger, [a])? == 2
@@ -307,5 +315,101 @@ test "tied elements share the gradient and empty groups are refused" {
         assert g.entries.len() == size
         let nothing = g.sum(g.reduce_axis(none, 1, .Max)?)?
         assert g.value(g.gradient(nothing, [none])?[0])?.shape().to_vec() == [0, 2]
+    }
+}
+
+priv fn math_case(mut g: Graph<f64>, a: Node, op: u64) -> Node fails { Error } {
+    match op {
+        0 => g.exp(a)?,
+        1 => g.expm1(a)?,
+        2 => g.log(a)?,
+        3 => g.log1p(a)?,
+        4 => g.sqrt(a)?,
+        5 => g.sin(a)?,
+        6 => g.cos(a)?,
+        7 => g.tan(a)?,
+        8 => g.abs(a)?,
+        _ => g.clip(a, -0.75, 0.75)?,
+    }
+}
+
+test "math gradients match first and second central differences" {
+    provide { Portable } {
+        let rng = std.rand.seeded(46)
+        for i in 0..8 {
+            let (shape, _) = pattern(i)
+            for op in 0..10 {
+                let x = near_one(shape, mut rng)?
+                // Stay away from zero, the clip endpoints and the poles of tan.
+                for k in 0..x.len() {
+                    let data = x.as_slice_mut()
+                    data[k] *= 0.4
+                    if op >= 8 {
+                        if k % 3 == 0 { data[k] += 0.75 }
+                        if k % 2 == 0 { data[k] = -data[k] }
+                    }
+                }
+                let xs = [x]
+                assert mismatch(xs, |v| first(v, |mut g, n| math_case(mut g, n[0], op)?)?)? < 1.0e-6
+                assert mismatch(xs, |v| second(v, |mut g, n| math_case(mut g, n[0], op)?)?)? < 1.0e-5
+            }
+        }
+    }
+}
+
+test "fixed choices match central differences through both broadcast branches" {
+    provide { Portable } {
+        let rng = std.rand.seeded(47)
+        for i in 0..8 {
+            let (left, right) = pattern(i)
+            let xs = [near_one(left, mut rng)?, near_one(right, mut rng)?]
+            let mask = Tensor.normal<f64>(broadcast_shape(left, right)?, mut rng)?.view().compare(.Gt, Tensor.scalar<f64>(0.0).view())?
+            assert mismatch(xs, |v| first(v, |mut g, n| g.where(mask, n[0], n[1])?)?)? < 1.0e-6
+            assert mismatch(xs, |v| second(v, |mut g, n| g.pow(g.where(mask, n[0], n[1])?, 2.0)?)?)? < 1.0e-5
+        }
+    }
+}
+
+test "abs and clip use the documented slopes at both signed zeros and bounds" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let x = g.input(View.from_slice<f64>([6], [-2.0, -1.0, -0.0, 0.0, 1.0, 2.0])?)
+        let a = g.gradient(g.sum(g.abs(x)?)?, [x])?[0]
+        let c = g.gradient(g.sum(g.clip(x, -1.0, 1.0)?)?, [x])?[0]
+        let z = g.gradient(g.sum(g.clip(x, 0.0, 0.0)?)?, [x])?[0]
+        assert g.value(a)?.as_slice() == .Some([-1.0, -1.0, 0.0, 0.0, 1.0, 1.0])
+        assert g.value(c)?.as_slice() == .Some([0.0, 1.0, 1.0, 1.0, 1.0, 0.0])
+        assert g.value(z)?.as_slice() == .Some([0.0, 0.0, 1.0, 1.0, 0.0, 0.0])
+    }
+}
+
+test "math retains small and nonfinite slopes and where selects without multiplying by zero" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let x = number(mut g, -50.0)
+        let d = g.gradient(g.expm1(x)?, [x])?[0]
+        assert g.value(d)?.get([])? == (-50.0f64).exp()
+        let a = number(mut g, 0.0)
+        let b = number(mut g, -1.0)
+        let m = Mask.from_vec([2, 1], [true, false])?
+        let y = g.where(m, a, b)?
+        let slopes = g.gradient(g.sum(g.sqrt(y)?)?, [a, b])?
+        assert g.value(slopes[0])?.get([])? == std.f64.INFINITY
+        assert g.value(slopes[1])?.get([])?.is_nan()
+        assert g.value(g.gradient(g.log1p(b)?, [b])?[0])?.get([])? == std.f64.INFINITY
+    }
+}
+
+test "a broadcast mask can select the same reversed and transposed input twice" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let data = Tensor.from_vec<f64>([2, 2], [1.0, 4.0, 9.0, 16.0])?
+        let x = g.input(data.view().transpose()?.slice(0, Slice { step: -1 })?)
+        let m = Mask.from_vec([2, 1, 1], [true, false])?
+        let y = g.where(m, x, x)?
+        let z = g.sqrt(y)?
+        assert g.value(z)?.as_slice() == .Some([2.0, 4.0, 1.0, 3.0, 2.0, 4.0, 1.0, 3.0])
+        let d = g.gradient(g.sum(z)?, [x])?[0]
+        assert g.value(d)?.as_slice() == .Some([0.5, 0.25, 1.0, 1.0 / 3.0])
     }
 }

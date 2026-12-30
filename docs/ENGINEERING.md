@@ -473,3 +473,14 @@ remains mandatory.
 - **Checks.** 14 pairs of ranks and every reduction match central differences, first and second order. `validation/gradients.py` compares 16
   products and 72 reductions with exact fractions, using the loss of single ones instead of a derivative rule.
 - Not measured yet: the time and peak memory of a graph.
+
+## 2026-12-31 · Math and fixed choices on the graph
+
+- Reuse the array math operations and keep fixed masks in the graph. The backward pass selects the incoming slope or
+  zero with the same mask. Multiplying by a zero indicator would leak NaNs from the other branch. For `expm1` use
+  `exp(x)` for the slope, since adding one to the rounded result at -50 would give zero in f64.
+- Seeded first and second central differences passed at 1e-6 and 1e-5. The gradient validator added 20 NumPy cases
+  across both precisions. Maximum relative errors over the whole suite on macOS arm64 were 4.0e-16 in f64 and 1.7e-7 in f32.
+- Six separate edits in a disposable copy failed as intended. Dropping the cosine minus sign failed a second derivative.
+  Dropping the factor of two in the square root failed a first derivative. The choice tests caught a sign flip, a missing
+  incoming slope, a swapped mask branch and a skipped broadcast sum (wrong gradient shape).

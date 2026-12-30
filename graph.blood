@@ -11,7 +11,8 @@ priv enum Step {
     Input
     Pair { op: Binary, a: Node, b: Node }
     Negate { a: Node }
-    Power { a: Node, exponent: f64 }
+    Math { a: Node, op: MathOp }
+    Choose { mask: u64, a: Node, b: Node }
     SumTo { a: Node }
     Spread { a: Node }
     // `axis` is the rank of `a` when every axis was reduced.
@@ -28,10 +29,13 @@ priv struct Entry<T> {
 
 /// Records array operations as they run, so that `gradient` can follow them backwards.
 /// It owns every value, and memory is freed when the graph is dropped.
-pub struct Graph<T> { priv entries: Vec<Entry<T>> }
+pub struct Graph<T> {
+    priv entries: Vec<Entry<T>>
+    priv masks: Vec<Mask>
+}
 
 /// An empty graph for f32 or f64 values. Make a new one for each training step.
-pub fn Graph.new<T: Element + Copy + std.Storable>() -> Graph<T> { Graph { entries: [] } }
+pub fn Graph.new<T: Element + Copy + std.Storable>() -> Graph<T> { Graph { entries: [], masks: [] } }
 
 /// Copy an array into the graph.
 pub fn Graph.input<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: View<T>) -> Node { record(mut g, x.to_tensor(), .Input) }
@@ -60,8 +64,52 @@ pub fn Graph.neg<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> 
 
 /// Each element raised to one fixed exponent, which has no gradient of its own.
 pub fn Graph.pow<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, exponent: T) -> Node fails { Error } {
-    let y = g.value(a)?.pow(exponent)
-    record(mut g, y, .Power { a, exponent: Element.wide<T>(exponent) })
+    math_node(mut g, a, .Pow { exponent: Element.wide<T>(exponent) })?
+}
+
+priv fn math_node<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, op: MathOp) -> Node fails { Error } {
+    let y = map_math(g.value(a)?, op)
+    record(mut g, y, .Math { a, op })
+}
+
+/// Exponential.
+pub fn Graph.exp<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } { math_node(mut g, a, .Exp)? }
+/// Exponential minus one, accurate near zero.
+pub fn Graph.expm1<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } { math_node(mut g, a, .Expm1)? }
+/// Natural logarithm.
+pub fn Graph.log<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } { math_node(mut g, a, .Log)? }
+/// Natural logarithm of one plus the input, accurate near zero.
+pub fn Graph.log1p<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } { math_node(mut g, a, .Log1p)? }
+/// Square root, with infinite slope at positive zero.
+pub fn Graph.sqrt<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } { math_node(mut g, a, .Sqrt)? }
+/// Sine in radians.
+pub fn Graph.sin<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } { math_node(mut g, a, .Sin)? }
+/// Cosine in radians.
+pub fn Graph.cos<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } { math_node(mut g, a, .Cos)? }
+/// Tangent in radians.
+pub fn Graph.tan<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } { math_node(mut g, a, .Tan)? }
+/// Absolute value, with slope zero at zero.
+pub fn Graph.abs<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } { math_node(mut g, a, .Abs)? }
+
+/// Clip to fixed bounds. Both endpoints pass the slope through.
+pub fn Graph.clip<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, low: T, high: T) -> Node fails { Error } {
+    let y = g.value(a)?.clip(low, high)?
+    let op = MathOp.Clip { low: Element.wide<T>(low), high: Element.wide<T>(high) }
+    record(mut g, y, .Math { a, op })
+}
+
+/// Select between two nodes with a fixed mask. All three shapes broadcast.
+pub fn Graph.where<T: Element + Copy + std.Storable>(mut g: Graph<T>, m: Mask, a: Node, b: Node) -> Node fails { Error } {
+    let y = m.where(g.value(a)?, g.value(b)?)?
+    let mask = g.masks.len()
+    g.masks.push(Mask { dims: m.dims.clone(), data: m.data.clone() })
+    record(mut g, y, .Choose { mask, a, b })
+}
+
+// A derivative can share the original mask.
+priv fn choose<T: Element + Copy + std.Storable>(mut g: Graph<T>, mask: u64, a: Node, b: Node) -> Node fails { Error } {
+    let y = g.masks[mask].where(g.value(a)?, g.value(b)?)?
+    record(mut g, y, .Choose { mask, a, b })
 }
 
 /// The sum of all elements, as one value.
@@ -99,9 +147,11 @@ pub fn Graph.gradient<T: Element + Copy + std.Storable>(mut g: Graph<T>, loss: N
     if size != 1 { fail .NotOneValue { size } }
     for n in wanted { g.value(n)? }
     let before = g.entries.len()
+    let masks = g.masks.len()
     try { backward(mut g, loss, wanted)? } catch {
         e => {
             g.entries.truncate(before)
+            g.masks.truncate(masks)
             fail e
         }
     }
@@ -142,7 +192,8 @@ priv fn needs_any(step: Step, needed: [bool]) -> bool {
         .Input => false,
         .Pair { a, b } => needed[a.at] || needed[b.at],
         .Negate { a } => needed[a.at],
-        .Power { a } => needed[a.at],
+        .Math { a } => needed[a.at],
+        .Choose { a, b } => needed[a.at] || needed[b.at],
         .SumTo { a } => needed[a.at],
         .Spread { a } => needed[a.at],
         .Fold { a } => needed[a.at],
@@ -202,11 +253,14 @@ priv fn pull<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, s: Node
             }
         },
         .Negate { a } => give(mut g, a, g.neg(s)?, mut slopes)?,
-        .Power { a, exponent } => {
-            // x^0 is one everywhere. Its slope is zero, including at zero, where 0 * x^-1 would be NaN.
-            if exponent != 0.0 {
-                let steep = g.mul(g.pow(a, Element.narrow<T>(exponent - 1.0))?, number(mut g, exponent))?
-                give(mut g, a, g.mul(s, steep)?, mut slopes)?
+        .Math { a, op } => {
+            if needed[a.at] { pull_math(mut g, y, s, a, op, mut slopes)? }
+        },
+        .Choose { mask, a, b } => {
+            if needed[a.at] || needed[b.at] {
+                let zero = number(mut g, 0.0)
+                if needed[a.at] { give(mut g, a, choose(mut g, mask, s, zero)?, mut slopes)? }
+                if needed[b.at] { give(mut g, b, choose(mut g, mask, zero, s)?, mut slopes)? }
             }
         },
         .SumTo { a } => {
@@ -222,6 +276,37 @@ priv fn pull<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, s: Node
         .Flip { a } => give(mut g, a, flip(mut g, s)?, mut slopes)?,
         .Product { a, b } => pull_product(mut g, s, a, b, needed, mut slopes)?,
     }
+}
+
+priv fn pull_math<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, s: Node, a: Node, op: MathOp, mut slopes: Vec<Option<Node>>) fails { Error } {
+    let t = match op {
+        .Exp => g.mul(s, y)?,
+        // Adding one to expm1 loses the slope for large negative inputs.
+        .Expm1 => g.mul(s, g.exp(a)?)?,
+        .Log => g.div(s, a)?,
+        .Log1p => g.div(s, g.add(a, number(mut g, 1.0))?)?,
+        .Sqrt => g.div(s, g.add(y, y)?)?,
+        .Sin => g.mul(s, g.cos(a)?)?,
+        .Cos => g.neg(g.mul(s, g.sin(a)?)?)?,
+        .Tan => g.mul(s, g.add(number(mut g, 1.0), g.mul(y, y)?)?)?,
+        .Abs => {
+            let zero = number(mut g, 0.0)
+            let positive = g.value(a)?.compare(.Gt, g.value(zero)?)?
+            let negative = g.value(a)?.compare(.Lt, g.value(zero)?)?
+            g.where(positive, s, g.where(negative, g.neg(s)?, zero)?)?
+        },
+        .Clip => {
+            let inside = g.value(a)?.compare(.Eq, g.value(y)?)?
+            g.where(inside, s, number(mut g, 0.0))?
+        },
+        .Pow { exponent } => {
+            // x^0 is constant even at zero, where 0 * x^-1 would be NaN.
+            if exponent == 0.0 { return }
+            let steep = g.mul(g.pow(a, Element.narrow<T>(exponent - 1.0))?, number(mut g, exponent))?
+            g.mul(s, steep)?
+        },
+    }
+    give(mut g, a, t, mut slopes)?
 }
 
 // The slope of a reduction for its input. It broadcasts to the shape of `a`.
