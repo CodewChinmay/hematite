@@ -131,14 +131,19 @@ def network():
         w1, b1, w2, b2 = (np.load(Path(tmp) / f"{name}.npy") for name in ("w1", "b1", "w2", "b2"))
     if [w.dtype for w in (w1, b1, w2, b2)] != [np.float32] * 4 or w1.shape != (64, 32) or w2.shape != (32, 10):
         raise AssertionError("incorrect weights")
-    right = (np.maximum(x @ w1 + b1, 0) @ w2 + b2).argmax(axis=1) == labels
+    scores = np.maximum(x @ w1 + b1, 0) @ w2 + b2
+    right = scores.argmax(axis=1) == labels
+    likelihood = np.exp(scores - scores.max(axis=1, keepdims=True))
+    likelihood /= likelihood.sum(axis=1, keepdims=True)
+    loss = -np.log(likelihood[np.arange(1437), labels[:1437]]).mean()
+    np.testing.assert_allclose(got["train_loss"], loss, rtol=1e-4)
     for name, part in (("train_accuracy", right[:1437]), ("held_out_accuracy", right[1437:])):
         # NumPy works in f64 here, so allow one digit on the border between two classes.
         if abs(got[name] * len(part) - part.sum()) > 1.001:
             raise AssertionError(f"{name}: {got[name]} but NumPy finds {part.mean()}")
     if got["held_out_accuracy"] < 0.88:
         raise AssertionError(f"the network did not learn: {got}")
-    print(f"network: f32 weights give the same accuracy in NumPy, {right[1437:].sum()} of 360 held-out digits")
+    print(f"network: f32 weights give the same loss and accuracy in NumPy, {right[1437:].sum()} of 360 held-out digits")
 
 
 if __name__ == "__main__":

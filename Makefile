@@ -16,13 +16,25 @@ extended: | build
 	$(PYTHON) validation/compare.py --science --rounds 2048 --min-distinct 75000
 	$(PYTHON) validation/compare.py --grid
 
-check: | build
+# The parts are independent: `make -j4 verify` runs them side by side.
+.PHONY: check-lint check-debug check-release check-guard check-seeds
+check: check-lint check-debug check-release check-guard check-seeds
+
+check-lint: | build
 	blood check --frozen
 	blood lint --frozen --json > build/lint.json || { cat build/lint.json; exit 1; }
 	$(PYTHON) -c 'import json, sys; d = json.load(open("build/lint.json")); sys.exit(str(d["findings"]) if d["count"] else 0)'
+
+check-debug:
 	blood test --frozen
+
+check-release:
 	blood test --release --frozen
+
+check-guard:
 	blood test --engine native --guard --frozen
+
+check-seeds:
 	blood test --release --seeds $(SEEDS) --frozen
 
 build:
@@ -48,20 +60,27 @@ examples: | build
 	blood build --release --frozen digits.network.main -o build/network
 	$(PYTHON) validation/apps.py
 
-compare: | build
+.PHONY: compare-arrays compare-numerics compare-migration
+compare: compare-arrays compare-numerics compare-migration
+
+compare-arrays: | build
 	blood build --frozen validation.main -o build/validate
 	$(PYTHON) validation/compare.py --rounds $(ROUNDS)
 	$(PYTHON) validation/compare.py --grid
 	$(PYTHON) validation/compare.py --science --rounds $(ROUNDS)
+
+compare-numerics: | build
 	blood build --release --frozen validation.products.main -o build/products
 	$(PYTHON) validation/products.py
 	blood build --release --frozen validation.linear.main -o build/linear
 	$(PYTHON) validation/linear.py
 	blood build --release --frozen validation.single.main -o build/single
 	$(PYTHON) validation/single.py
-	$(PYTHON) validation/migration.py
 	blood build --frozen validation.files.main -o build/files
 	$(PYTHON) validation/files.py
+
+compare-migration:
+	$(PYTHON) validation/migration.py
 
 # Isolated downstream consumer, including a deliberate compile failure.
 # Only files in an ephemeral directory are changed by the negative test.

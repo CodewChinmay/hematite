@@ -121,8 +121,10 @@ pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError, std.Malformed
         for (name, p) in [("w1", n.w1.view()), ("b1", n.b1.view()), ("w2", n.w2.view()), ("b2", n.b2.view())] {
             std.sys.Fs.write("${args[1]}/$name.npy", p.to_npy()?)?
         }
+        let one_hot = hematite.Tensor.eye<f32>(10)?
+        let error = loss(n, seen, one_hot.view().take(0, labels[0..cut])?.view())?
         let a = accuracy(n, seen, labels[0..cut])?
         let b = accuracy(n, unseen, labels[cut..])?
-        std.sys.Stdio.write_out("{\"train_accuracy\":$a,\"held_out_accuracy\":$b,\"milliseconds\":$ms}\n")?
+        std.sys.Stdio.write_out("{\"train_loss\":$error,\"train_accuracy\":$a,\"held_out_accuracy\":$b,\"milliseconds\":$ms}\n")?
     }
 }
