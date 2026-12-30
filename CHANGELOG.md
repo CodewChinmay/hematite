@@ -7,14 +7,20 @@
 - `f32` arrays. `Tensor<T>` and `View<T>` hold f32 or f64 from one implementation, and `convert` copies between them.
 - `hematite.Portable`, a pure Blood `blas.Blas` provider with fast f32 and f64 matrix products.
 - Selection: `take`, `keep` and `select_where`. Writing into part of a tensor: `assign` and `fill`.
+- Linear algebra: `solve`, `least_squares`, `inverse`, `determinant`, `qr`, `svd`, `eigen_symmetric` and `cholesky`, with the
+  solvers of blood-numerics v0.3.2.
 - f32 `.npy` files.
+- A fourth example program: linear regression from a CSV file.
 
 **Upgrading from v0.2.0**
 
 - Name the element type where you create an array: `Tensor.zeros(shape)` becomes `Tensor.zeros<f64>(shape)`.
 - Name it in your own signatures: `hematite.View` becomes `hematite.View<f64>`.
 - Method calls stay the same, and f64 results keep their bits.
-- `hematite.Error` has one new variant, `MaskShape`.
+- `hematite.Error` has seven new variants: `MaskShape`, `NotSquare`, `RightSide`, `NotFinite`, `Singular`, `NotPositiveDefinite`
+  and `NotConverged`.
+- Hematite now has a second dependency, the `linalg` package of blood-numerics. If your project uses that package too, pin the same
+  version, v0.3.2.
 
 ## v0.2.0 · Scientific computing
 

@@ -175,3 +175,20 @@ test "agent skill calls for selecting, writing and converting work as written" {
         assert p.as_slice() == [20.0, 26.0, 26.0, 35.0]
     }
 }
+
+test "agent skill calls for solving and factoring work as written" {
+    let left = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let right = hematite.Tensor.from_vec<f64>([2], [1.0, 2.0])?
+    let a = left.view()
+    let b = right.view()
+    let x = a.solve(b)?
+    let y = a.least_squares(b)?.x
+    for i in 0..2 { assert (x.as_slice()[i] - y.as_slice()[i]).abs() < 1.0e-14 }
+    assert (x.as_slice()[0] - 1.0 / 11.0).abs() < 1.0e-15
+    assert a.qr()?.r.get([1, 0])? == 0.0
+    assert (a.determinant()? - 11.0).abs() < 1.0e-13
+    let product = a.svd()?.values.as_slice()[0] * a.svd()?.values.as_slice()[1]
+    assert (product - 11.0).abs() < 1.0e-13
+    assert a.cholesky()?.get([0, 0])? == 2.0
+    assert a.eigen_symmetric()?.values.as_slice()[0] < a.eigen_symmetric()?.values.as_slice()[1]
+}

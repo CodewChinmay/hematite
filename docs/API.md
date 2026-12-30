@@ -218,7 +218,7 @@ supported. Anything else returns `.UnsupportedNpy`, and damaged input returns
 including NaN payloads. No Python objects are ever decoded. From NumPy,
 save with `np.save(path, np.ascontiguousarray(x, dtype="<f8"))`.
 
-## Linear algebra
+## Matrix products
 
 `x.matmul(y)?` allocates the result. `x.matmul_into(y, mut out)?`
 overwrites an independent owner with the exact result shape. Both require
@@ -241,8 +241,8 @@ operations or differ on exceptional values. Use tolerances for finite
 results. A provider failure may leave earlier batches written.
 
 **Portable** — Add `blas` directly to an application that names the service.
-Use `provide { blas.Ref }` as in the [portable example](../examples/main.blood).
-This provider is useful as a reference and for small jobs.
+Use `provide { hematite.Portable }`, or `provide { blas.Ref }` for small jobs as in
+the [portable example](../examples/main.blood).
 
 **Native** — Add `blas.cblas` with `--allow-ffi` only in a trusted root
 application. Use `provide { blas.cblas.Sys, blas.cblas.Live }` at the
@@ -263,6 +263,30 @@ privileges. There is no implicit provider switch or automatic fallback.
 
 Providers add in different orders, so results can differ in the last digits.
 
+## Equations and factorizations
+
+These need no BLAS provider and fail only with `hematite.Error`.
+
+| Operation | Result |
+|---|---|
+| `a.solve(b)?` | x with a x = b, for a square matrix. `b` is a vector or a matrix of columns, and the result has its shape. |
+| `a.least_squares(b, tolerance)?` | `x` minimizing the error of a x = b, with the `rank` and `singular_values` of `a`. When many answers fit, `x` is the shortest. |
+| `a.inverse()?`, `a.determinant()?` | For square matrices. Prefer `solve` to multiplying by an inverse. |
+| `a.qr()?` | `q` with orthonormal columns and upper triangular `r`. |
+| `a.svd()?` | `u`, `values` from largest to smallest, and `vt`, so that a = u · diag(values) · vt. |
+| `a.eigen_symmetric()?` | `values` from smallest to largest and `vectors` as columns. Reads the lower triangle only. |
+| `a.cholesky()?` | Lower triangular L with a = L Lᵀ. Reads the lower triangle only. |
+
+Factorizations return the short form: for shape `[m, n]`, k is the smaller of the two.
+Signs of vectors are not normalized and can differ from NumPy. Work happens in f64,
+and f32 results are rounded once. Input with NaN or infinity is refused.
+`Singular` means an exact zero pivot. A nearly singular matrix returns a result with a
+large error, so look at the singular values when that matters.
+Empty matrices are valid.
+
+The solvers come from [blood-numerics](https://github.com/gamenerds/blood-numerics) v0.3.2, which Hematite installs for you.
+A project that also uses its `linalg` package directly must pick the same version.
+
 ## Recoverable errors
 
 | `hematite.Error` variant | Check |
@@ -277,9 +301,13 @@ Providers add in different orders, so results can differ in the last digits.
 | `.OutputShape` | Incorrect reused destination, even when element counts match |
 | `.EmptyReduction` | At least one empty group lacks an identity |
 | `.Contraction` | Unequal inner matrix dimensions |
+| `.MaskShape` | A mask whose shape differs from the view it selects from |
+| `.NotSquare`, `.RightSide` | A matrix that must be square, or a right-hand side with the wrong number of rows |
+| `.NotFinite` | NaN or infinity given to a solver |
+| `.Singular`, `.NotPositiveDefinite`, `.NotConverged` | No unique solution, an unsuitable Cholesky input, or an iteration that did not settle |
 | `.EmptyInput`, `.JoinShape` | Joining no arrays, or arrays whose other axes differ |
 | `.NotSingleton` | Squeezing an axis whose size is not one |
-| `.InvalidBounds` | NaN or reversed bounds in `clip`, or a nonfinite end in `linspace` |
+| `.InvalidBounds` | NaN or reversed bounds in `clip`, a nonfinite end in `linspace`, or a negative or NaN tolerance |
 | `.DegreesOfFreedom` | Too few samples for the requested `ddof` |
 | `.InvalidNpy`, `.UnsupportedNpy` | Damaged NumPy data, or a valid format this version does not read |
 

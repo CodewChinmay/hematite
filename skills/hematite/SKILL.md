@@ -1,6 +1,6 @@
 ---
 name: hematite
-description: Add or use f32 and f64 arrays in Blood (.blood) code with the Hematite package, the closest thing to NumPy for Blood. Use when a Blood program needs arrays, matrix multiplication, broadcasting, elementwise math, masks, argmax, row selection, row or column sums and means, variance, covariance or correlation, random arrays, .npy files, strided slices or a replacement for hand-written loops over floats. Not for quantized model weights, GPU work, or 2D/3D geometry.
+description: Add or use f32 and f64 arrays in Blood (.blood) code with the Hematite package, the closest thing to NumPy for Blood. Use when a Blood program needs arrays, matrix multiplication, linear systems, least squares, SVD or eigenvalues, broadcasting, elementwise math, masks, argmax, row selection, row or column sums and means, variance, covariance or correlation, random arrays, .npy files, strided slices or a replacement for hand-written loops over floats. Not for quantized model weights, GPU work, or 2D/3D geometry.
 ---
 
 # Hematite
@@ -60,7 +60,7 @@ Use another package for broader SciPy-style routines
 
 ## Find the call
 
-`x`, `y` and `limit` are views. Results are new tensors unless noted.
+`x`, `y`, `a`, `b` and `limit` are views. Results are new tensors unless noted.
 
 | Need | Call |
 |---|---|
@@ -75,6 +75,8 @@ Use another package for broader SciPy-style routines
 | Matching values as one list | `x.select_where(mask)?` |
 | Write into part of tensor `t` | `t.assign([rows, columns], x)?`, `t.fill([rows], 0.0)?` with `Slice` values |
 | Change element type | `x.convert<f64, f32>()` |
+| Solve a x = b, or fit it | `a.solve(b)?`, `a.least_squares(b)?.x` |
+| Factor a matrix | `a.qr()?`, `a.svd()?`, `a.cholesky()?`, `a.eigen_symmetric()?` |
 | Join or stack tensors `a`, `b` | `hematite.concatenate([a.view(), b.view()], 0)?`, `hematite.stack([a.view(), b.view()], 0)?` |
 | Ranges and random values | `Tensor.arange<f64>(0, 10)?`, `Tensor.linspace<f64>(0.0, 1.0, 5)?`, `Tensor.normal<f32>([2, 3], mut rng)?` |
 | NumPy file bytes | `Tensor.from_npy<f64>(bytes)?`, `x.to_npy()?` |
@@ -85,7 +87,7 @@ Math methods return a `Tensor`, so chain through `.view()`:
 
 ## Not in v0.3
 
-- No sort, solvers or matrix printing. Loop over `tensor.as_slice()`, which is row-major.
+- No sort, matrix printing or automatic differentiation. Loop over `tensor.as_slice()`, which is row-major.
 - `Tensor.as_slice()` returns `[T]`. `View.as_slice()` returns
   `Option<[T]>`, because a view may not be contiguous.
 - `covariance()` is accurate but slow for many columns. Use

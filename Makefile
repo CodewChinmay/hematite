@@ -70,13 +70,14 @@ consumer:
 	sed 's/namespace examples/namespace consumer/' "$$root/examples/main.blood" > main.blood; \
 	blood run --release; \
 	blood pkg add csv; \
-	for app in table sensors decay heat views; do \
+	for app in table sensors decay heat views regression; do \
 		sed 's/examples[.]/consumer./g' "$$root/examples/$$app.blood" > "$$app.blood"; \
 	done; \
 	blood run --release consumer.views.main; \
 	blood run --release consumer.sensors.main < "$$root/examples/data/sensors.csv"; \
 	blood run --release consumer.decay.main < "$$root/examples/data/decay.csv"; \
 	blood run --release consumer.heat.main > heat.json; \
+	blood run --release consumer.regression.main < "$$root/examples/data/regression.csv"; \
 	cp "$$root/validation/escape.blood.txt" escape.blood; \
 	if blood check >check.log 2>&1; then echo "dangling view was accepted"; exit 1; fi; \
 	grep view_escapes check.log; \

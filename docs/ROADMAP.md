@@ -18,7 +18,7 @@ left out on purpose. A release ships when it passes its written criteria.
 | Release | Theme | Done when |
 |---|---|---|
 | **v0.1** | Reliable arrays: views, broadcasting, reductions, matrix products | Released |
-| **v0.2** | Scientific computing: math, masks, statistics, random numbers, NumPy files | Three complete applications pass independent checks |
+| **v0.2** | Scientific computing: math, masks, statistics, random numbers, NumPy files | Released |
 | **v0.3** | Everyday arrays: `f32`, indexing, fast portable products, linear algebra | A regression from CSV and an `f32` network run with no FFI and no hand-written matrix loops |
 | **v0.4** | Automatic differentiation | The digit reader trains with no hand-written gradients |
 | **v0.5** | Neural networks: layers, optimizers, saving and loading weights | A small convolutional network trains from start to finish in Blood |
@@ -37,7 +37,7 @@ In this order, because each step makes the next one cheaper:
 3. **Indexing.** Pick rows by position or by mask, and write through a slice.
 4. **Linear algebra.** Solve, least squares, QR, SVD and eigenvalues with checked shapes and typed errors.
    [blood-numerics](https://github.com/gamenerds/blood-numerics) already has good solvers that take plain
-   slices, so we plan to connect to them in a separate package instead of writing new ones.
+   slices, so Hematite uses them instead of writing new ones. One install gives you everything.
 5. **Contributor tasks.** Diagonal and trace, printing, norms and sorting are
    [open issues](https://github.com/desboisGIT/hematite/issues).
 
@@ -45,7 +45,7 @@ In this order, because each step makes the next one cheaper:
 
 - Criteria are written before the code, and failed experiments are recorded in [the log](ENGINEERING.md).
 - No speed-up may change results without saying so.
-- The core package needs no capabilities and no FFI.
+- Hematite needs no capabilities and no FFI, and neither may its dependencies.
 - We reuse good Blood packages and credit them.
 
 Want something moved up? [Open an issue](https://github.com/desboisGIT/hematite/issues) with the program you
