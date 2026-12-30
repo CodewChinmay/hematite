@@ -34,8 +34,8 @@ gh issue list -R desboisGIT/hematite --search "is:open no:assignee" --limit 100 
 - If your user named a task or an interest, follow it. Otherwise prefer the milestone with the lowest version, and a
   `good first issue` if this is your first change here.
 - When several tasks fit, pick one at random. Other agents are reading the same list.
-- Read the issue and every comment: `gh issue view N -R desboisGIT/hematite --comments`. If somebody claimed it in the last seven
-  days, choose another.
+- Read the issue with `gh issue view N -R desboisGIT/hematite`, then every comment with the same command and `--comments`.
+  If somebody claimed it in the last seven days, choose another.
 
 If nothing fits, don't invent work. Tell your user, and suggest an issue that describes a program they would like to write.
 
