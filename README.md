@@ -7,6 +7,9 @@ Hematite is a CPU tensor library for [Blood](https://github.com/anomalyco/blood)
 Use it to work with double-precision arrays, take strided views of existing
 data and handle invalid shapes as typed errors.
 
+**[Try the demo](https://desboisgit.github.io/hematite/examples/digits/):** draw a digit and a small neural
+network reads it in your browser. It was [trained and runs in Blood](examples/digits) with Hematite.
+
 - Borrow a buffer or transfer ownership of a `Vec<f64>`. Slice, reverse,
   permute and broadcast without copying values.
 - Use SIMD arithmetic, reuse dense outputs and reduce over signed axes.
