@@ -9,11 +9,15 @@ From the repository root:
 blood build --release digits.train.main -o build/train && ./build/train
 ```
 
-This rewrites `model.csv` and prints accuracy. The committed model reads 333 of 360 held-out digits
-correctly (92.5%) and all 1,437 training digits. The held-out rows are the last 360 of the file. Training
+This rewrites `model.csv` and prints accuracy. The committed model reads 341 of 360 held-out digits
+correctly (94.7%) and 1,436 of 1,437 training digits. The held-out rows are the last 360 of the file. Training
 settings were chosen on part of the training rows. A library made for machine learning can do better.
 
-To build the browser version you need `wasm-ld` (part of LLVM's lld):
+Training slightly rotates, slants, stretches and moves each digit, which matters more for new handwriting
+than for the held-out rows. The page crops a drawing, scales it and thickens thin strokes to match the
+training data.
+
+To rebuild the browser version you need `wasm-ld` (part of LLVM's lld):
 
 ```bash
 blood build --release digits.web --emit cdylib --target wasm32-unknown-unknown -o examples/digits/digits.wasm

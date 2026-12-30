@@ -32,19 +32,37 @@ pub fn accuracy(p: [f64], images: [f64], labels: [u64]) -> f64 fails { hematite.
     }
 }
 
-/// Copy an image, moved by up to one pixel, so position matters less.
-fn shifted(image: [f64], dx: i64, dy: i64, mut out: Vec<f64>) {
+/// Append an image that has been slightly rotated, slanted, stretched and moved.
+/// `amount` scales the distortion. Pixels between source pixels are interpolated.
+fn distorted(image: [f64], mut state: u64, amount: f64, mut out: Vec<f64>) {
+    let turn = (uniform(mut state) - 0.5) * 0.5 * amount
+    let slant = (uniform(mut state) - 0.5) * 0.6 * amount
+    let wide = 1.0 + (uniform(mut state) - 0.5) * 0.6 * amount
+    let tall = 1.0 + (uniform(mut state) - 0.5) * 0.3 * amount
+    let right = (uniform(mut state) - 0.5) * amount
+    let down = (uniform(mut state) - 0.5) * amount
     for r in 0i64..8 {
         for c in 0i64..8 {
-            let (sr, sc) = (r - dy, c - dx)
-            let inside = sr >= 0 && sr < 8 && sc >= 0 && sc < 8
-            out.push(if inside { image[(sr * 8 + sc).to_u64()] } else { 0.0 })
+            let (y, x) = (r.to_f64() - 3.5, c.to_f64() - 3.5)
+            let sy = (y - turn * x) * tall + 3.5 + down
+            let sx = (x + (turn + slant) * y) * wide + 3.5 + right
+            let (top, left) = (sy.floor(), sx.floor())
+            let (fy, fx) = (sy - top, sx - left)
+            let (i, j) = (top.to_i64(), left.to_i64())
+            out.push(
+                (1.0 - fy) * ((1.0 - fx) * pixel(image, i, j) + fx * pixel(image, i, j + 1))
+                    + fy * ((1.0 - fx) * pixel(image, i + 1, j) + fx * pixel(image, i + 1, j + 1)),
+            )
         }
     }
 }
 
+fn pixel(image: [f64], r: i64, c: i64) -> f64 {
+    if r >= 0 && r < 8 && c >= 0 && c < 8 { image[(r * 8 + c).to_u64()] } else { 0.0 }
+}
+
 /// Mini-batch gradient descent on cross-entropy loss.
-pub fn train(images: [f64], labels: [u64], epochs: u64, shift_one_in: u64) -> Vec<f64> fails { hematite.Error, blas.Error } {
+pub fn train(images: [f64], labels: [u64], epochs: u64, amount: f64) -> Vec<f64> fails { hematite.Error, blas.Error } {
     let seed: u64 = 20261230
     let (n, k, h, c) = (labels.len(), digits.model.PIXELS, digits.model.HIDDEN, digits.model.CLASSES)
     let p: Vec<f64> = Vec.filled(digits.model.PARAMETERS, 0.0)
@@ -58,10 +76,7 @@ pub fn train(images: [f64], labels: [u64], epochs: u64, shift_one_in: u64) -> Ve
                 let picked: Vec<u64> = []
                 for _ in 0..BATCH {
                     let i = next(mut seed) % n
-                    let moved = next(mut seed) % shift_one_in == 0
-                    let dx = if moved { (next(mut seed) % 3).to_i64() - 1 } else { 0 }
-                    let dy = if moved { (next(mut seed) % 3).to_i64() - 1 } else { 0 }
-                    shifted(images[i * k..i * k + k], dx, dy, mut batch)
+                    distorted(images[i * k..i * k + k], mut seed, amount, mut batch)
                     picked.push(labels[i])
                 }
                 let (g1, gb1, g2, gb2) = gradients(p, batch, picked)?
@@ -115,8 +130,8 @@ pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError, std.Malformed
     provide { std.sys.Host } {
         let (images, labels) = parse(std.sys.Fs.read_text("examples/digits/data/digits.csv")?)?
         let cut = TRAIN * 64
-        // Epochs and shift rate were chosen on a slice of the training rows, never on the held-out rows.
-        let p = train(images[0..cut], labels[0..TRAIN], 400, 3)?
+        // Epochs and distortion were chosen on a slice of the training rows, never on the held-out rows.
+        let p = train(images[0..cut], labels[0..TRAIN], 1000, 1.0)?
         for i in 0..p.len() { p[i] = (p[i] * 10000.0).round() / 10000.0 }
         let seen = accuracy(p, images[0..cut], labels[0..TRAIN])?
         let unseen = accuracy(p, images[cut..images.len()], labels[TRAIN..labels.len()])?
