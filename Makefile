@@ -23,6 +23,8 @@ examples: | build
 	./build/center
 	blood build --frozen examples.views.main -o build/views
 	./build/views
+	blood build --frozen examples.nearest.main -o build/nearest
+	./build/nearest
 	blood build --frozen native_example.main -o build/native
 	./build/native
 

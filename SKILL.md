@@ -24,6 +24,8 @@ Keep the project's compiler and dependency pins explicit.
   `apply_into` or `matmul_into`. The output shape must match exactly.
 - Read [the contracts](docs/API.md) for negative slices, empty groups,
   reshape failures, signed zero and nonfinite inputs. Propagate typed errors.
+- When replacing hand-written loops, use the tested translations in
+  [the cookbook](docs/COOKBOOK.md) and check its list of cases to leave alone.
 - Start with [blas.Ref](examples/main.blood). Accelerate and OpenBLAS use
   [a trusted application root](examples/native/main.blood). Preserve the
   consumer's FFI policy. Keep the library itself free of FFI.
