@@ -517,6 +517,14 @@ remains mandatory.
   were 139.6 ms graph and 134.4 ms manual (1.032× paired), peak RSS 4,636,672 and 4,521,984 bytes.
   Both read 328/360. First gradient maximum absolute errors were 3.73e-9 in f32 and 6.94e-18 in f64.
 
+## 2026-12-31 · Clipped gradients through nonfinite operations
+
+Two regressions failed on 49e319b. Clipping exp(1000) gave a NaN gradient instead of zero.
+Clipping a product with an infinite column lost the other column's contribution of 0.5.
+The reverse pass now applies the inclusive bounds mask to both the slope and the positions
+that can still contribute. A mixed f32 test checks an outer choice and the second derivative
+of the square root inside the bounds.
+
 ## 2026-12-31 · Digit training with automatic gradients
 
 The f32 reader keeps the v0.3 seed, split, Portable products and SGD settings. Each batch builds a new
