@@ -13,6 +13,7 @@ pub enum Error {
     NonContiguous,
     Broadcast { axis: u64, left: u64, right: u64 },
     OutputShape,
+    MaskShape,
     EmptyReduction,
     EmptyInput,
     JoinShape { input: u64, axis: u64 },

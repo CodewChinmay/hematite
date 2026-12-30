@@ -1,0 +1,92 @@
+namespace hematite
+
+/// Copy the given positions along an axis, in the order listed. Positions may
+/// repeat and may be negative. All are checked before anything is copied.
+pub fn View.take<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, positions: [i64]) -> Tensor<T> fails { Error } {
+    let at = axis_index(axis, v.rank())?
+    let size = v.layout.dims[at]
+    let chosen = Vec.with_capacity<i64>(positions.len())
+    for p in positions { chosen.push(coordinate(p, at, size)?) }
+    gather(v, at, chosen)?
+}
+
+/// Keep the positions along an axis where a one-dimensional mask is true.
+pub fn View.keep<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, mask: Mask) -> Tensor<T> fails { Error } {
+    let at = axis_index(axis, v.rank())?
+    if mask.dims.len() != 1 { fail .Rank { expected: 1, actual: mask.dims.len() } }
+    let size = v.layout.dims[at]
+    if mask.data.len() != size { fail .Length { expected: size, actual: mask.data.len() } }
+    let chosen: Vec<i64> = []
+    for i in 0..size { if mask.data[i] { chosen.push(i.to_i64()) } }
+    gather(v, at, chosen)?
+}
+
+/// Every element whose mask value is true, in logical order, as one dimension.
+/// The mask must have exactly the shape of the view.
+pub fn View.select_where<T: Element + Copy + std.Storable>(v: View<T>, mask: Mask) -> Tensor<T> fails { Error } {
+    if !std.slice.eq(v.shape(), mask.dims) { fail .MaskShape }
+    let data = Vec.with_capacity<T>(mask.count_true())
+    for i in 0..v.len() { if mask.data[i] { data.push(flat(v, i)) } }
+    let n = data.len()
+    Tensor { data, dims: [n] }
+}
+
+// Positions are already normalized to 0..size.
+priv fn gather<T: Element + Copy + std.Storable>(v: View<T>, at: u64, chosen: [i64]) -> Tensor<T> fails { Error } {
+    let dims = v.layout.dims.clone()
+    dims[at] = chosen.len()
+    let count = volume(dims)?
+    let data = Vec.with_capacity<T>(count)
+    if count != 0 {
+        let outer = volume(dims[0..at])?
+        let inner = volume(dims[at + 1..])?
+        let before = v.layout.dims.view_of()[0..at]
+        let after = v.layout.dims.view_of()[at + 1..]
+        let steps = v.layout.steps.view_of()
+        let step = steps[at]
+        let dense_tail = inner == 1 || (after.len() == 1 && steps[at + 1] == 1)
+        for i in 0..outer {
+            let base = offset_at(v.layout.base, before, steps[0..at], i)
+            for p in chosen {
+                let first = base + step * p
+                if dense_tail {
+                    let from = first.to_u64()
+                    for x in v.data[from..from + inner] { data.push(x) }
+                } else {
+                    for j in 0..inner { data.push(v.data[offset_at(first, after, steps[at + 1..], j).to_u64()]) }
+                }
+            }
+        }
+    }
+    Tensor { data, dims }
+}
+
+/// Part of a tensor to write into: one Slice per axis, starting from the first.
+/// Axes that are not listed are taken whole.
+priv fn target<T: Element + Copy + std.Storable>(t: Tensor<T>, slices: [Slice]) -> Layout fails { Error } {
+    if slices.len() > t.rank() { fail .Rank { expected: t.rank(), actual: slices.len() } }
+    let v = t.view()
+    let layout = v.layout.clone()
+    for i in 0..slices.len() {
+        let one = View { data: v.data, layout: layout.clone() }.slice(i.to_i64(), slices[i])?
+        layout = one.layout.clone()
+    }
+    layout
+}
+
+/// Overwrite a slice of the tensor. The source broadcasts to the shape of the
+/// slice. Every check happens before the first write.
+pub fn Tensor.assign<T: Element + Copy + std.Storable>(mut t: Tensor<T>, slices: [Slice], source: View<T>) fails { Error } {
+    let to = target(t, slices)?
+    let steps = expand_steps(source.shape(), source.strides(), to.dims)?
+    for i in 0..to.count {
+        let from = offset_at(source.layout.base, to.dims, steps, i).to_u64()
+        t.data[offset_at(to.base, to.dims, to.steps, i).to_u64()] = source.data[from]
+    }
+}
+
+/// Set every element of a slice to one value.
+pub fn Tensor.fill<T: Element + Copy + std.Storable>(mut t: Tensor<T>, slices: [Slice], value: T) fails { Error } {
+    let to = target(t, slices)?
+    for i in 0..to.count { t.data[offset_at(to.base, to.dims, to.steps, i).to_u64()] = value }
+}
