@@ -30,6 +30,8 @@ compare: | build
 	blood build --frozen validation.main -o build/validate
 	$(PYTHON) validation/compare.py --rounds $(ROUNDS)
 	$(PYTHON) validation/compare.py --grid
+	blood build --frozen validation.files.main -o build/files
+	$(PYTHON) validation/files.py
 
 # Isolated downstream consumer, including a deliberate compile failure.
 # Only files in an ephemeral directory are changed by the negative test.

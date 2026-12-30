@@ -210,3 +210,17 @@ remains mandatory.
 - Local check, lint and all 53 tests passed in dev, release and guarded
   underflow modes. Cases include standard deviations surviving variance
   underflow and overflow and covariances spanning very different scales.
+
+## 2026-12-30 · 18:54 · NPY round trips and random streams
+
+- Accept a single C-order little-endian f64 NPY 1.0 payload, validating
+  header syntax, extents and exact byte count before data allocation.
+  Bound rank to 64 in this codec only. No filesystem grant in the library.
+- All 57 Blood tests passed on the three local modes. A NumPy writer
+  and reader verified 38 inputs through a Blood last-axis reversal. Nine
+  unsupported or inconsistent files returned typed failures. Raw bits
+  survived, including NaNs and subnormals.
+- The fixed seeded 65,536-value streams repeated exactly. Normal mean
+  was -0.0073107 and variance 1.0081987. Uniform mean was 0.4974215
+  and variance 0.0828239. These smoke tests supplement comparison with
+  the standard generator. They do not establish distribution quality.

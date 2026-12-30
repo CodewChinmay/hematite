@@ -1,0 +1,28 @@
+// Interoperability probe. The host owns the byte streams.
+namespace validation.files
+
+pub fn main() fails { std.sys.IoError, std.Malformed, hematite.Error } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        assert args.len() == 1
+        if args[0] == "reverse" {
+            let bytes = std.sys.Stdio.read_all_bytes(16 * 1024 * 1024)?
+            let x = hematite.Tensor.from_npy(bytes.view_of())?
+            if x.rank() == 0 {
+                std.sys.Stdio.write_out(x.view().to_npy()?)?
+            } else {
+                let v = x.view().slice(-1, hematite.Slice { step: -1 })?
+                std.sys.Stdio.write_out(v.to_npy()?)?
+            }
+        } else {
+            let rng = std.rand.seeded(20261230)
+            let x = if args[0] == "uniform" {
+                hematite.Tensor.uniform([65536], mut rng)?
+            } else {
+                assert args[0] == "normal"
+                hematite.Tensor.normal([65536], mut rng)?
+            }
+            std.sys.Stdio.write_out(x.view().to_npy()?)?
+        }
+    }
+}
