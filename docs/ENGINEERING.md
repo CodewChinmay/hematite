@@ -326,7 +326,7 @@ remains mandatory.
 ## 2026-12-30 · 20:51–21:01 · v0.2 release preparation
 
 - Merged the cookbook, agent skill and digit demo from main. All 84 tests
-  pass on 0.0.28. The 83 present at 943aff0 also passed on macOS arm64 with
+  pass on 0.0.28. The 83 present at e005ac1 also passed on macOS arm64 with
   Blood 0.0.23, 0.0.25 and 0.0.26.
 - Rebuilt digits.wasm against v0.2. It agrees with an independent
   JavaScript calculation on all 1,797 digits, and retraining reproduces the
