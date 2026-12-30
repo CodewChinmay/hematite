@@ -1,0 +1,6 @@
+Package {
+    name: "hematite"
+    version: "0.1.0"
+    caps: []
+    deps: [Dep { name: "blas", source: .Blood }]
+}

@@ -1,0 +1,133 @@
+namespace hematite
+
+/// Python-style half-open interval. Omitted bounds follow the sign of step.
+/// For instance, Slice { step: -1 } reverses an axis.
+@derive(Copy)
+pub struct Slice {
+    pub start: Option<i64> = .None
+    pub stop: Option<i64> = .None
+    pub step: i64 = 1
+}
+
+priv fn bound(x: Option<i64>, n: i64, reverse: bool, fallback: i64) -> i64 {
+    let .Some(value) = x else { return fallback }
+    let i = if value < 0 { value + n } else { value }
+    if reverse { std.num.clamp(i, -1, n - 1) } else { std.num.clamp(i, 0, n) }
+}
+
+/// Clips bounds, supports negative steps and never copies element data.
+pub fn View.slice(v: View, axis: i64, s: Slice) -> View fails { Error } {
+    let i = axis_index(axis, v.rank())?
+    if s.step == 0 { fail .ZeroStep }
+    let n = v.layout.dims[i].to_i64()
+    let reverse = s.step < 0
+    let first = bound(s.start, n, reverse, if reverse { n - 1 } else { 0 })
+    let stop = bound(s.stop, n, reverse, if reverse { -1 } else { n })
+    let span = if reverse { first - stop } else { stop - first }
+    let size: u64 = if span <= 0 { 0 } else { 1 + (span - 1).to_u64() / s.step.unsigned_abs() }
+    let layout = v.layout.clone()
+    layout.dims[i] = size
+    layout.count = if size == 0 { 0 } else { v.len() / n.to_u64() * size }
+    // A one-element slice can have an arbitrarily large step, even i64.MIN.
+    // Only form the product when both endpoints are reachable.
+    layout.base = if layout.count == 0 { 0 } else { layout.base + layout.steps[i] * first }
+    layout.steps[i] = if size <= 1 { 0 } else { layout.steps[i] * s.step }
+    View { data: v.data, layout }
+}
+
+/// Fix one coordinate and drop its axis, e.g. select(0, -1) takes the last row.
+pub fn View.select(v: View, axis: i64, index: i64) -> View fails { Error } {
+    let i = axis_index(axis, v.rank())?
+    let size = v.layout.dims[i]
+    let j = coordinate(index, i, size)?
+    let layout = v.layout.clone()
+    layout.count /= size
+    if layout.count != 0 { layout.base += layout.steps[i] * j }
+    let _ = layout.dims.remove(i) ?? 0
+    let _ = layout.steps.remove(i) ?? 0
+    View { data: v.data, layout }
+}
+
+/// Swap the final two axes, leaving any batch axes intact.
+pub fn View.transpose(v: View) -> View fails { Error } {
+    let rank = v.rank()
+    if rank < 2 { fail .Rank { expected: 2, actual: rank } }
+    let layout = v.layout.clone()
+    layout.dims.swap(rank - 2, rank - 1)
+    layout.steps.swap(rank - 2, rank - 1)
+    View { data: v.data, layout }
+}
+
+/// Output axis i is input axis order[i]. Every input axis must occur exactly once.
+pub fn View.permute(v: View, order: [u64]) -> View fails { Error } {
+    if order.len() != v.rank() { fail .Permutation }
+    let seen = Vec.filled(v.rank(), false)
+    let layout = v.layout.clone()
+    for i in 0..order.len() {
+        let j = order[i]
+        if j >= v.rank() || seen[j] { fail .Permutation }
+        seen[j] = true
+        layout.dims[i] = v.layout.dims[j]
+        layout.steps[i] = v.layout.steps[j]
+    }
+    View { data: v.data, layout }
+}
+
+/// C order. Singleton axes do not constrain their stride. Empty views are contiguous.
+pub fn View.is_contiguous(v: View) -> bool {
+    if v.is_empty() { return true }
+    let stride: i64 = 1
+    let i = v.rank()
+    while i > 0 {
+        i -= 1
+        let d = v.layout.dims[i]
+        if d > 1 && v.layout.steps[i] != stride { return false }
+        stride *= d.to_i64()
+    }
+    true
+}
+
+/// Exposes exactly the logical contents, only if they form one dense interval.
+pub fn View.as_slice(v: View) -> Option<[f64]> {
+    if !v.is_contiguous() { return .None }
+    let start = v.layout.base.to_u64()
+    .Some(v.data[start..start + v.len()])
+}
+
+/// Reshape without allocating element storage. Materialize a strided view with to_tensor first.
+pub fn View.reshape(v: View, shape: [u64]) -> View fails { Error } {
+    check_length(shape, v.len())?
+    if !v.is_contiguous() { fail .NonContiguous }
+    let layout = dense(shape, v.len())
+    layout.base = v.layout.base
+    View { data: v.data, layout }
+}
+
+// Decode a C-order ordinal on a nonempty layout. Each partial offset is itself
+// reachable (all remaining coordinates zero), even with negative strides.
+priv fn offset_at(base: i64, shape: [u64], steps: [i64], ordinal: u64) -> i64 {
+    let at = base
+    let q = ordinal
+    let i = shape.len()
+    while i > 0 && q != 0 {
+        i -= 1
+        at += (q % shape[i]).to_i64() * steps[i]
+        q /= shape[i]
+    }
+    at
+}
+
+priv fn flat(v: View, ordinal: u64) -> f64 {
+    let at = offset_at(v.layout.base, v.layout.dims, v.layout.steps, ordinal)
+    v.data[at.to_u64()]
+}
+
+/// Copy to independent row-major storage, visiting the view in logical order.
+pub fn View.to_tensor(v: View) -> Tensor {
+    if v.as_slice() is .Some(xs) {
+        return Tensor { data: xs.to_vec(), dims: v.layout.dims.clone() }
+    }
+    let data = Vec.with_capacity<f64>(v.len())
+    for i in 0..v.len() { data.push(flat(v, i)) }
+    Tensor { data, dims: v.layout.dims.clone() }
+}

@@ -1,0 +1,36 @@
+namespace hematite
+
+test "dense arrays preserve ownership, shape and negative indices" {
+    let a = Tensor.from_vec([2, 2], [1.0, 2.0, 3.0, 4.0])?
+    assert a.get([-1, -2])? == 3.0
+    a.set([0, -1], -7.0)?
+    assert a.view().get([0, 1])? == -7.0
+    a.reshape([4])?
+    assert a.rank() == 1
+    assert a.shape()[0] == 4
+    let data = a.into_vec()
+    let v = View.from_slice([2, 2], data)?
+    assert v.get([-2, 1])? == -7.0
+}
+
+test "scalars and empty arrays are distinct" {
+    let a = Tensor.scalar(2.5)
+    assert a.get([])? == 2.5
+    assert a.len() == 1
+    assert a.rank() == 0
+    let b = Tensor.iota([2, 0, 3])?
+    assert b.is_empty()
+    assert b.view().is_empty()
+    assert b.rank() == 3
+}
+
+test "shape errors are recoverable before allocation" {
+    let a = Tensor.eye(3)?
+    assert (try a.reshape([2, 4])) is .Err(.Length { expected: 8, actual: 9 })
+    assert a.get([2, 2])? == 1.0
+    assert (try a.get([0])) is .Err(.Rank)
+    assert (try a.get([std.i64.MIN, 0])) is .Err(.Index)
+    assert (try Tensor.zeros([std.u64.MAX, 0])) is .Err(.ShapeOverflow)
+    assert (try Tensor.zeros([1 << 40, 1 << 30])) is .Err(.ShapeOverflow)
+    assert (try Tensor.zeros([1 << 60])) is .Err(.ShapeOverflow)
+}

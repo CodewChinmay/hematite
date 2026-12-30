@@ -1,0 +1,75 @@
+namespace hematite
+
+test "permuted reversed and selected views compose without copying values" {
+    let a = Tensor.iota([2, 3, 4])?
+    let v = a.view().permute([1, 0, 2])?.slice(-1, Slice { step: -2 })?
+    assert v.shape().to_vec() == [3, 2, 2]
+    assert v.strides().to_vec() == [4, 12, -2]
+    assert v.get([1, -1, 0])? == 19.0
+    assert v.select(1, -1)?.to_tensor().into_vec() == [15.0, 13.0, 19.0, 17.0, 23.0, 21.0]
+    assert v.as_slice().is_none()
+    assert (try v.reshape([12])) is .Err(.NonContiguous)
+}
+
+test "half-open bounds distinguish an omitted stop from explicit minus one" {
+    let a = Tensor.iota([5])?
+    let v = a.view()
+    assert v.slice(0, Slice { stop: .Some(-1), step: -1 })?.is_empty()
+    let backwards = v.slice(-1, Slice { step: -1 })?
+    assert backwards.to_tensor().into_vec() == [4.0, 3.0, 2.0, 1.0, 0.0]
+    let forward = backwards.slice(0, Slice { step: -1 })?
+    assert forward.is_contiguous()
+    assert forward.get([1])? == 1.0
+    let tiny = v.slice(0, Slice { step: std.i64.MIN })?
+    assert tiny.get([0])? == 4.0
+    let clip = v.slice(0, Slice { start: .Some(std.i64.MIN), stop: .Some(std.i64.MAX) })?
+    assert clip.len() == 5
+    assert (try v.slice(0, Slice { step: 0 })) is .Err(.ZeroStep)
+    assert (try v.select(std.i64.MIN, 0)) is .Err(.Axis)
+}
+
+test "empty views and nonzero offsets support dense reshaping" {
+    let a = Tensor.iota([3, 4])?
+    let v = a.view().select(0, 1)?.reshape([2, 2])?
+    assert v.to_tensor().into_vec() == [4.0, 5.0, 6.0, 7.0]
+    let empty = v.slice(1, Slice { start: .Some(8) })?
+    assert empty.reshape([0])?.to_tensor().is_empty()
+    let b = Tensor.zeros([0, 3])?
+    assert b.view().slice(0, Slice { step: -1 })?.select(1, 2)?.is_empty()
+    assert (try b.view().select(0, 0)) is .Err(.Index)
+    assert (try v.permute([0, 0])) is .Err(.Permutation)
+    assert (try v.permute([2, 0])) is .Err(.Permutation)
+    assert (try v.permute([0])) is .Err(.Permutation)
+}
+
+test "broadcasting aligns trailing axes, including empty ones" {
+    let a = Tensor.iota([2, 1])?
+    let v = a.view().broadcast_to([4, 2, 3])?
+    assert v.strides().to_vec() == [0, 1, 0]
+    assert v.get([3, -1, 2])? == 1.0
+    assert v.get([3, 0, -1])? == 0.0
+    assert v.transpose()?.shape().to_vec() == [4, 3, 2]
+    assert broadcast_shape([3, 1, 5], [0, 1])? == [3, 0, 5]
+    assert a.view().broadcast_to([2, 0])?.is_empty()
+    assert (try a.view().broadcast_to([1])) is .Err(.Rank)
+    assert (try a.view().broadcast_to([1, 2])) is .Err(.Broadcast)
+    assert (try broadcast_shape([2], [3])) is .Err(.Broadcast { axis: 0, left: 2, right: 3 })
+    assert (try broadcast_shape([1 << 35, 1], [1 << 35])) is .Err(.ShapeOverflow)
+}
+
+test "double transpose and signed slicing agree with dense indexing" (seed: u64, mut t: std.Tape) {
+    let m = t.pick(9)
+    let n = t.pick(17)
+    let stride = t.pick(6) + 1
+    let a = Tensor.iota([m, n])?
+    let v = a.view().transpose()?.transpose()?
+    assert v.is_contiguous()
+    let reversed = v.slice(1, Slice { step: -stride.to_i64() })?
+    assert reversed.shape()[1] == (n + stride - 1) / stride
+    let b = reversed.to_tensor()
+    for i in 0..m {
+        for j in 0..b.shape()[1] {
+            assert b.get([i.to_i64(), j.to_i64()])? == (i * n + n - 1 - j * stride).to_f64()
+        }
+    }
+}

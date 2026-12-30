@@ -1,0 +1,40 @@
+namespace hematite
+
+/// Right-align axes. Extent one expands even to zero. Reject a result too large for f64.
+pub fn broadcast_shape(a: [u64], b: [u64]) -> Vec<u64> fails { Error } {
+    let rank = std.num.max(a.len(), b.len())
+    let out: Vec<u64> = Vec.filled(rank, 1)
+    for k in 0..rank {
+        let left: u64 = if k < a.len() { a[a.len() - 1 - k] } else { 1 }
+        let right: u64 = if k < b.len() { b[b.len() - 1 - k] } else { 1 }
+        let axis = rank - 1 - k
+        if left != right && left != 1 && right != 1 { fail .Broadcast { axis, left, right } }
+        out[axis] = if left == 1 { right } else { left }
+    }
+    let _ = volume(out)?
+    out
+}
+
+priv fn expand_steps(shape: [u64], steps: [i64], target: [u64]) -> Vec<i64> fails { Error } {
+    if target.len() < shape.len() { fail .Rank { expected: shape.len(), actual: target.len() } }
+    let out: Vec<i64> = Vec.filled(target.len(), 0)
+    for i in 0..shape.len() {
+        let axis = target.len() - shape.len() + i
+        let left = shape[i]
+        let right = target[axis]
+        if left == right {
+            out[axis] = steps[i]
+        } else if left != 1 {
+            fail .Broadcast { axis, left, right }
+        }
+    }
+    out
+}
+
+/// Zero strides represent repeated values. The view is always read-only.
+pub fn View.broadcast_to(v: View, target: [u64]) -> View fails { Error } {
+    let count = volume(target)?
+    let steps = expand_steps(v.layout.dims, v.layout.steps, target)?
+    let base = if count == 0 { 0 } else { v.layout.base }
+    View { data: v.data, layout: Layout { dims: target.to_vec(), steps, base, count } }
+}
