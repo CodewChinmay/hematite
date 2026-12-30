@@ -376,7 +376,7 @@ remains mandatory.
 - Not done yet: the f32 network, hosted CI timings for f32, and NumPy
   comparisons of f32 statistics and math.
 
-## 2026-12-30 · 22:25 · Linear algebra moves into the core
+## 2026-12-30 · 22:23 · Linear algebra moves into the core
 
 - **Criterion changed before the code.** The v0.3 contract put linear algebra in a separate package
   to keep one core dependency. Blood 0.0.28 cannot install a subfolder package that
@@ -387,7 +387,7 @@ remains mandatory.
 - **Rule from now on.** A core dependency must be pure Blood, have no capabilities or FFI, and be pinned
   to a release.
 
-## 2026-12-30 · 22:55 · v0.3 scope complete, release checks open
+## 2026-12-30 · 22:28 · v0.3 scope complete, release checks open
 
 - **Linear algebra in the core.** Works on f32 and f64 views with `hematite.Error`. An outside project installed it from an empty
   cache and solved an f32 system. The size of a small program did not change (202,115 bytes).
@@ -403,7 +403,7 @@ remains mandatory.
   migrated example tests pass.
 - Not done yet: older Blood toolchains and the v0.3.0 release.
 
-## 2026-12-30 · 23:50 · Tiny products on hosted machines
+## 2026-12-30 · 22:34 · Tiny products on hosted machines
 
 - [CI on 73874c8](https://github.com/desboisGIT/hematite/actions/runs/52843844604) passed on both systems. f32
   arithmetic took 0.32 to 0.51 of the f64 time on a Xeon 6973P-C and 0.33 to 0.58 on a virtual M1. Portable f64 products at
