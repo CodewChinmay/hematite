@@ -1,0 +1,118 @@
+namespace hematite
+
+@derive(Copy)
+priv enum Side { Left, Right }
+
+// The two innermost axes after vector promotion. No batch data is expanded.
+@derive(Copy)
+priv struct Matrix {
+    rows: u64
+    cols: u64
+    row_step: i64
+    col_step: i64
+    trans: blas.Transpose
+    ld: u64
+    pack: bool
+}
+
+priv struct Product {
+    shape: Vec<u64>
+    batch: Vec<u64>
+    left_steps: Vec<i64>
+    right_steps: Vec<i64>
+    left: Matrix
+    right: Matrix
+}
+
+priv fn matrix(v: View, side: Side) -> Matrix {
+    let last = v.rank() - 1
+    let vector = last == 0
+    let horizontal = vector && side is .Left
+    let vertical = vector && side is .Right
+    let rows: u64 = if horizontal { 1 } else if vertical { v.layout.dims[0] } else { v.layout.dims[last - 1] }
+    let cols: u64 = if vertical { 1 } else { v.layout.dims[last] }
+    let row_step = if vector { v.layout.steps[0] } else { v.layout.steps[last - 1] }
+    let col_step = v.layout.steps[last]
+    // Unused singleton strides are unconstrained. BLAS still requires a valid ld.
+    let m = Matrix { rows, cols, row_step, col_step, trans: .NoTrans, ld: cols, pack: false }
+    if (cols <= 1 || col_step == 1) && (rows <= 1 || row_step >= cols.to_i64()) {
+        if rows > 1 { m.ld = row_step.to_u64() }
+    } else if (rows <= 1 || row_step == 1) && (cols <= 1 || col_step >= rows.to_i64()) {
+        m.trans = .Trans
+        m.ld = if cols > 1 { col_step.to_u64() } else { rows }
+    } else {
+        m.pack = true
+    }
+    m
+}
+
+priv fn product(a: View, b: View) -> Product fails { Error } {
+    if a.rank() == 0 || b.rank() == 0 { fail .Rank { expected: 1, actual: 0 } }
+    let left = matrix(a, .Left)
+    let right = matrix(b, .Right)
+    if left.cols != right.rows { fail .Contraction { left: left.cols, right: right.rows } }
+    let na = if a.rank() > 2 { a.rank() - 2 } else { 0 }
+    let nb = if b.rank() > 2 { b.rank() - 2 } else { 0 }
+    let batch = broadcast_shape(a.shape()[0..na], b.shape()[0..nb])?
+    let left_steps = expand_steps(a.shape()[0..na], a.strides()[0..na], batch)?
+    let right_steps = expand_steps(b.shape()[0..nb], b.strides()[0..nb], batch)?
+    let shape = batch.clone()
+    if a.rank() != 1 { shape.push(left.rows) }
+    if b.rank() != 1 { shape.push(right.cols) }
+    let _ = volume(shape)?
+    Product { shape, batch, left_steps, right_steps, left, right }
+}
+
+// Ordinary dense matrices, padded rows and transposes go directly to BLAS.
+// Other layouts reuse one packed matrix per operand across all batches.
+priv fn matrix_data(v: View, m: Matrix, base: i64, mut scratch: Vec<f64>) -> [f64] {
+    if !m.pack { return v.data[base.to_u64()..] }
+    scratch.clear()
+    scratch.reserve(m.rows * m.cols)
+    for i in 0..m.rows {
+        let row = base + m.row_step * i.to_i64()
+        for j in 0..m.cols {
+            scratch.push(v.data[(row + m.col_step * j.to_i64()).to_u64()])
+        }
+    }
+    scratch.view_of()
+}
+
+priv fn multiply(p: Product, a: View, b: View, mut out: Vec<f64>) needs { blas.Blas } fails { blas.Error } {
+    if out.len() == 0 { return }
+    let m = p.left.rows
+    let k = p.left.cols
+    let n = p.right.cols
+    if k == 0 {
+        std.slice.fill(mut out.view_of_mut(), 0.0)
+        return
+    }
+    let xbuf: Vec<f64> = []
+    let ybuf: Vec<f64> = []
+    let size = m * n
+    for i in 0..out.len() / size {
+        let ax = offset_at(a.layout.base, p.batch, p.left_steps, i)
+        let by = offset_at(b.layout.base, p.batch, p.right_steps, i)
+        let x = matrix_data(a, p.left, ax, mut xbuf)
+        let y = matrix_data(b, p.right, by, mut ybuf)
+        let dst = out.slice_mut(i * size, (i + 1) * size)
+        blas.Blas.dgemm(p.left.trans, p.right.trans, m, n, k, 1.0, x, p.left.ld, y, p.right.ld, 0.0, mut dst, n)?
+    }
+}
+
+/// Matrix product. Broadcast leading axes. A left vector is one row, a right
+/// vector one column. Drop promoted axes in the result. Two vectors yield a scalar.
+pub fn View.matmul(a: View, b: View) -> Tensor needs { blas.Blas } fails { Error, blas.Error } {
+    let p = product(a, b)?
+    let out = Tensor.zeros(p.shape)?
+    multiply(p, a, b, mut out.data)?
+    out
+}
+
+/// Overwrite a dense tensor of the exact result shape. Shape validation is
+/// atomic. A provider failure may leave earlier batches written.
+pub fn View.matmul_into(a: View, b: View, mut out: Tensor) needs { blas.Blas } fails { Error, blas.Error } {
+    let p = product(a, b)?
+    if !std.slice.eq(out.dims, p.shape) { fail Error.OutputShape }
+    multiply(p, a, b, mut out.data)?
+}

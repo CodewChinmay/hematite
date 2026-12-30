@@ -29,3 +29,21 @@ Times are UTC. A local pass describes a single machine unless stated otherwise.
 - No external PRs to anomalyco/blood per [CONTRIBUTING](https://github.com/anomalyco/blood/blob/v0.0.28/CONTRIBUTING.md).
   Community directories have their own rules. Several unrelated projects
   share the name Hematite. Use the full Git URL to disambiguate.
+
+## 2026-12-30 · 11:44–11:48 · Scalar baseline and outside judges
+
+- Implemented checked four-operation broadcasting and an output reuse path,
+  Neumaier summation, NaN-propagating IEEE extrema, vector promotion and
+  batched matrix products. Slice syntax on a mutable output produces an
+  immutable borrow in Blood. Passing the owned Vec internally and taking
+  slice_mut gives BLAS an actual exclusive batch slice.
+- 25 tests passed locally in dev, release and guarded native modes. The four
+  generated properties passed 256 release seeds each. Fixed an early weak
+  negative test that could have missed an unexpected success.
+- NumPy 2.6.0 differential run, seed 20261230 and 128 rounds. The reference
+  process passed 1,028 exact cases, 896 tolerance comparisons and 128
+  cancellation comparisons to math.fsum. The native process passed the same
+  512 matrix cases with Accelerate. The bridge exchanges u64 bits, so signed
+  zero and unrounded operands survive the JSON round trip.
+- The example compiled in release mode and printed four 8s. The core has no
+  host capabilities. The validation executable opts into trusted CBLAS.

@@ -1,0 +1,106 @@
+namespace hematite
+
+test "matmul promotes vectors and removes only the inserted axes" {
+    provide { blas.Ref } {
+        let v = Tensor.from_vec([2], [2.0, -1.0])?
+        let a = Tensor.from_vec([2, 2], [1.0, 3.0, 7.0, -2.0])?
+        let dot = v.view().matmul(v.view())?
+        assert dot.rank() == 0
+        assert dot.get([])? == 5.0
+        let mv = a.view().matmul(v.view())?
+        assert mv.shape().to_vec() == [2]
+        assert mv.into_vec() == [-1.0, 16.0]
+        let vm = v.view().matmul(a.view())?
+        assert vm.shape().to_vec() == [2]
+        assert vm.into_vec() == [-5.0, 8.0]
+        let row = v.view().reshape([1, 2])?
+        assert row.matmul(v.view())?.shape().to_vec() == [1]
+        assert row.matmul(row.transpose()?)?.shape().to_vec() == [1, 1]
+    }
+}
+
+test "batched products handle left and right batch expansion" {
+    provide { blas.Ref } {
+        let a = Tensor.iota([2, 1, 2, 3])?
+        let b = Tensor.iota([1, 3, 3, 2])?
+        let z = a.view().matmul(b.view())?
+        assert z.shape().to_vec() == [2, 3, 2, 2]
+        assert z.get([0, 0, 0, 0])? == 10.0
+        assert z.get([1, 2, 1, 1])? == 9.0 * 13.0 + 10.0 * 15.0 + 11.0 * 17.0
+    }
+}
+
+test "empty contractions zero reused output and empty batches allocate no elements" {
+    provide { blas.Ref } {
+        let a = Tensor.zeros([2, 0])?
+        let b = Tensor.zeros([0, 3])?
+        let out = Tensor.full([2, 3], std.f64.NAN)?
+        a.view().matmul_into(b.view(), mut out)?
+        assert out.into_vec() == Vec.filled(6, 0.0)
+        let v = Tensor.zeros([0])?
+        assert v.view().matmul(v.view())?.get([])? == 0.0
+        let empty = Tensor.zeros([0, 2, 0])?
+        assert empty.view().matmul(b.view())?.shape().to_vec() == [0, 2, 3]
+    }
+}
+
+test "invalid products leave existing output untouched" {
+    provide { blas.Ref } {
+        let a = Tensor.ones([2, 3])?
+        let s = Tensor.scalar(7.0)
+        let out = Tensor.full([1], 42.0)?
+        let errors: u64 = 0
+        a.view().matmul_into(a.view(), mut out) catch {
+            Error.Contraction => { errors += 1 },
+            _ => ?,
+        }
+        s.view().matmul_into(a.view(), mut out) catch {
+            Error.Rank => { errors += 1 },
+            _ => ?,
+        }
+        a.view().matmul_into(a.view().transpose()?, mut out) catch {
+            Error.OutputShape => { errors += 1 },
+            _ => ?,
+        }
+        assert errors == 3
+        assert out.get([0])? == 42.0
+    }
+}
+
+test "BLAS uses padded rows and transposes and packs reversed columns" {
+    let a = Tensor.iota([3, 5])?
+    let padded = a.view().slice(1, Slice { start: .Some(1), stop: .Some(4) })?
+    let trans = padded.transpose()?
+    let reversed = padded.slice(1, Slice { step: -1 })?
+    assert !matrix(padded, .Left).pack
+    assert matrix(padded, .Left).ld == 5
+    assert !matrix(trans, .Right).pack
+    assert matrix(trans, .Right).trans is .Trans
+    assert matrix(reversed, .Left).pack
+    provide { blas.Ref } {
+        assert padded.matmul(trans)?.get([0, 0])? == 14.0
+        assert reversed.matmul(trans)?.get([0, 0])? == 10.0
+    }
+}
+
+test "batched reversed and transposed products match scalar loops" (seed: u64, mut t: std.Tape) {
+    let batches = 1 + t.pick(4)
+    let m = 1 + t.pick(5)
+    let n = 1 + t.pick(6)
+    let k = 1 + t.pick(7)
+    let a = Tensor.iota([batches, m, k])?
+    let b = Tensor.iota([n, k])?
+    let x = a.view().slice(2, Slice { step: -1 })?
+    let y = b.view().transpose()?
+    provide { blas.Ref } {
+        let out = x.matmul(y)?
+        assert out.shape().to_vec() == [batches, m, n]
+        for i in 0..batches * m {
+            for j in 0..n {
+                let total = 0.0
+                for p in 0..k { total += ((i + 1) * k - 1 - p).to_f64() * (j * k + p).to_f64() }
+                assert out.as_slice()[i * n + j] == total
+            }
+        }
+    }
+}

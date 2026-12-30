@@ -1,0 +1,97 @@
+// Test-only JSON Lines bridge. Float payloads travel as u64 bit patterns so
+// serialization cannot change rounding, nonfinite values or the sign of zero.
+namespace validation
+
+@derive(std.Json, Copy)
+priv struct Span {
+    axis: i64
+    start: Option<i64>
+    stop: Option<i64>
+    step: i64
+}
+
+@derive(std.Json)
+priv struct Input {
+    shape: Vec<u64>
+    bits: Vec<u64>
+    order: Vec<u64>
+    span: Option<Span>
+}
+
+@derive(std.Json)
+priv struct Case {
+    op: str
+    left: Input
+    right: Input
+    axis: i64
+    keep: bool
+    target: Vec<u64>
+}
+
+@derive(std.Json)
+priv struct Output {
+    shape: Vec<u64>
+    bits: Vec<u64>
+}
+
+priv fn values(input: Input) -> Vec<f64> {
+    let a = Vec.with_capacity<f64>(input.bits.len())
+    for x in input.bits { a.push(std.f64.from_bits(x)) }
+    a
+}
+
+priv fn prepare(input: Input, data: [f64]) -> hematite.View fails { hematite.Error } {
+    let base = hematite.View.from_slice(input.shape, data)?
+    let v = base.permute(input.order)?
+    if input.span is .Some(s) {
+        return v.slice(s.axis, hematite.Slice { start: s.start, stop: s.stop, step: s.step })?
+    }
+    v
+}
+
+priv fn evaluate(c: Case) -> hematite.Tensor needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let x = values(c.left)
+    let y = values(c.right)
+    let a = prepare(c.left, x)?
+    let b = prepare(c.right, y)?
+    let dims: hematite.Dimensions = if c.keep { .Keep } else { .Drop }
+    match c.op {
+        "copy" => a.to_tensor(),
+        "broadcast" => a.broadcast_to(c.target)?.to_tensor(),
+        "add" => a.add(b)?,
+        "sub" => a.sub(b)?,
+        "mul" => a.mul(b)?,
+        "div" => a.div(b)?,
+        "total" => hematite.Tensor.scalar(a.sum()),
+        "sum" => a.reduce_axis(c.axis, .Sum, dims)?,
+        "mean" => a.reduce_axis(c.axis, .Mean, dims)?,
+        "min" => a.reduce_axis(c.axis, .Min, dims)?,
+        "max" => a.reduce_axis(c.axis, .Max, dims)?,
+        "matmul" => a.matmul(b)?,
+        _ => {
+            assert false
+            hematite.Tensor.scalar(0.0)
+        },
+    }
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.json.Bad, hematite.Error, blas.Error } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        assert args.len() == 1 && (args[0] == "ref" || args[0] == "native")
+        let input = std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?
+        for line in input.lines() {
+            if line.is_empty() { continue }
+            let c = std.json.decode<Case>(line)?
+            let result = if args[0] == "native" {
+                provide { blas.cblas.Sys, blas.cblas.Live } { evaluate(c)? }
+            } else {
+                provide { blas.Ref } { evaluate(c)? }
+            }
+            let bits = Vec.with_capacity<u64>(result.len())
+            for x in result.as_slice() { bits.push(x.to_bits()) }
+            let output = Output { shape: result.shape().to_vec(), bits }
+            std.sys.Stdio.write_out("${std.json.encode(output)}\n")?
+        }
+    }
+}
