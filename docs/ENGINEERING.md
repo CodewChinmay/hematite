@@ -484,3 +484,18 @@ remains mandatory.
 - Six separate edits in a disposable copy failed as intended. Dropping the cosine minus sign failed a second derivative.
   Dropping the factor of two in the square root failed a first derivative. The choice tests caught a sign flip, a missing
   incoming slope, a swapped mask branch and a skipped broadcast sum (wrong gradient shape).
+
+## 2026-12-31 · Digit training with automatic gradients
+
+The f32 reader keeps the v0.3 seed, split, Portable products and SGD settings. Each batch builds a new
+graph. ReLU uses a fixed positive mask so its slope at zero agrees with the reference. For one-hot
+targets, subtract the selected score from the log of the sum of exponentials. Shifting both terms by
+the same row maximum cancels exactly in the formula and avoids exponentiating large scores.
+
+Across all 2,410 parameters on the first batch, the largest absolute differences from the manual
+calculation were 3.73e-9 in f32 and 6.94e-18 in f64. Both methods read 328/360 held-out digits.
+On Apple M4 the median of nine paired time ratios was 1.251, below 1.5. Manual and Graph training
+took 129.08 and 161.45 ms respectively. Median process peak RSS was 4.25 and 4.38 MiB respectively.
+The largest observed peaks were 4,505,600 and 4,685,824 bytes. RSS includes loading and evaluation,
+so these figures cannot isolate the graph's allocations. See the [protocol](../examples/digits/README.md#training-on-apple-m4)
+and [raw samples](../benchmarks/results/apple-m4-digits.json).
