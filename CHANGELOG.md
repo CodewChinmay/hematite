@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.3.0 · Everyday arrays (in development)
+
+**Added**
+
+- `f32` arrays. `Tensor<T>` and `View<T>` hold f32 or f64 from one implementation, and `convert` copies between them.
+- `hematite.Portable`, a pure Blood `blas.Blas` provider with fast f32 and f64 matrix products.
+- Selection: `take`, `keep` and `select_where`. Writing into part of a tensor: `assign` and `fill`.
+- f32 `.npy` files.
+
+**Upgrading from v0.2.0**
+
+- Name the element type where you create an array: `Tensor.zeros(shape)` becomes `Tensor.zeros<f64>(shape)`.
+- Name it in your own signatures: `hematite.View` becomes `hematite.View<f64>`.
+- Method calls stay the same, and f64 results keep their bits.
+- `hematite.Error` has one new variant, `MaskShape`.
+
 ## v0.2.0 · Scientific computing
 
 **Added**

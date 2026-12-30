@@ -2,7 +2,7 @@
 
 To use Hematite in another project, read [the skill](skills/hematite/SKILL.md).
 To change Hematite itself, read this file, [the roadmap](docs/ROADMAP.md) and
-[the v0.2 contract](docs/ACCEPTANCE-v0.2.md), which keeps the [v0.1 guarantees](docs/ACCEPTANCE.md).
+[the v0.3 contract](docs/ACCEPTANCE-v0.3.md), which keeps the [v0.2](docs/ACCEPTANCE-v0.2.md) and [v0.1](docs/ACCEPTANCE.md) guarantees.
 Public numerical code belongs in the root Blood package. Keep executable
 hosts and native FFI in separate workspace members. Check API changes
 against [the examples](examples) and the [consumer tests](Makefile).

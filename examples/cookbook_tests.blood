@@ -152,3 +152,26 @@ test "agent skill calls" {
     assert hematite.Tensor.from_npy<f64>(x.to_npy()?)?.as_slice() == a.as_slice()
     assert x.abs().view().reduce(.Max)? >= 0.0
 }
+
+test "agent skill calls for selecting, writing and converting work as written" {
+    let t = hematite.Tensor.iota<f64>([3, 2])?
+    let x = hematite.Tensor.iota<f64>([3, 2])?
+    let mask = hematite.Mask.from_vec([3], [false, true, true])?
+    assert x.view().take(0, [2, 0])?.as_slice() == [4.0, 5.0, 0.0, 1.0]
+    assert x.view().keep(0, mask)?.as_slice() == [2.0, 3.0, 4.0, 5.0]
+    let limit = hematite.Tensor.scalar<f64>(3.0)
+    let large = x.view().compare(.Gt, limit.view())?
+    assert x.view().select_where(large)?.as_slice() == [4.0, 5.0]
+    let rows = hematite.Slice { stop: .Some(1) }
+    let columns = hematite.Slice { step: -1 }
+    let source = hematite.Tensor.from_vec<f64>([2], [7.0, 8.0])?
+    t.assign([rows, columns], source.view())?
+    assert t.as_slice() == [8.0, 7.0, 2.0, 3.0, 4.0, 5.0]
+    t.fill([rows], 0.0)?
+    assert t.as_slice() == [0.0, 0.0, 2.0, 3.0, 4.0, 5.0]
+    assert x.view().convert<f64, f32>().as_slice()[5] == 5.0f32
+    provide { hematite.Portable } {
+        let p = x.view().transpose()?.matmul(x.view())?
+        assert p.as_slice() == [20.0, 26.0, 26.0, 35.0]
+    }
+}

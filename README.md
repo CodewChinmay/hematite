@@ -59,7 +59,7 @@ namespace examples
 
 pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError } {
     provide { std.sys.Host, blas.Ref } {
-        let x = hematite.Tensor.iota([3, 2])?
+        let x = hematite.Tensor.iota<f64>([3, 2])?
         let means = x.view().reduce_axis(0, .Mean, .Keep)?
         let centered = x.view().sub(means.view())?
         let gram = centered.view().transpose()?.matmul(centered.view())?
