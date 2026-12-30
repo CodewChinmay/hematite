@@ -352,14 +352,24 @@ priv fn pull_math<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, s:
         },
         .Clip => {
             let inside = g.value(a)?.compare(.Eq, g.value(y)?)?
-            // A clipped lane must stay inactive even through a singular earlier operation.
+            // A NaN is invalid, not outside the bounds. Keep its path active
+            // unless an outer choice already excluded it.
+            let invalid = g.value(a)?.is_nan()
+            for i in 0..invalid.data.len() {
+                if invalid.data[i] { inside.data[i] = true }
+            }
             let zero = number(mut g, 0.0)
             let live = if support is .Some(n) { n } else { number(mut g, 1.0) }
             let mask = g.masks.len()
             g.masks.push(inside)
             let selected = choose(mut g, mask, s, zero)?
             let active = choose(mut g, mask, live, zero)?
-            pass_selected(mut g, a, selected, .Some(active), mut slopes)?
+            if invalid.any() {
+                let t = g.where(invalid, number(mut g, std.f64.NAN), selected)?
+                give(mut g, a, t, .Some(active), mut slopes)?
+            } else {
+                pass_selected(mut g, a, selected, .Some(active), mut slopes)?
+            }
             return
         },
         .Pow { exponent } => {

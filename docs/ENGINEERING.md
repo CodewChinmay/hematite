@@ -524,3 +524,7 @@ Clipping a product with an infinite column lost the other column's contribution 
 The reverse pass now applies the inclusive bounds mask to both the slope and the positions
 that can still contribute. A mixed f32 test checks an outer choice and the second derivative
 of the square root inside the bounds.
+
+An additional mixed-lane test failed on 4efc16e. Equality alone classified a NaN as outside the
+bounds and hid the invalid slope of sqrt(-1). A NaN input now gives a NaN slope unless an outer
+choice excludes it. The same test checks an active infinite slope and a saturated finite value.

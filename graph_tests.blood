@@ -600,3 +600,18 @@ test "clip intersects a later choice and preserves curvature inside the bounds" 
         assert g.value(dd)?.as_slice() == .Some([0.0, -0.03125, 0.0])
     }
 }
+
+test "clip preserves active invalid square roots and excludes unselected ones" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let x = g.input(View.from_slice<f64>([4], [-1.0, -1.0, 0.0, 4.0])?)
+        let y = g.clip(g.sqrt(x)?, -1.0, 1.0)?
+        let mask = Mask.from_vec([4], [true, false, true, true])?
+        let loss = g.sum(g.where(mask, y, g.input(Tensor.scalar<f64>(0.0).view()))?)?
+        let d = g.gradient(loss, [x])?[0]
+        assert g.value(d)?.get([0])?.is_nan()
+        assert g.value(d)?.get([1])? == 0.0
+        assert g.value(d)?.get([2])? == std.f64.INFINITY
+        assert g.value(d)?.get([3])? == 0.0
+    }
+}
