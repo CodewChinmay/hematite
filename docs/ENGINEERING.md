@@ -362,5 +362,16 @@ remains mandatory.
   0.75 to 1.03, 18 samples each. f32 arithmetic takes 0.38 to 0.48 of the f64 time.
 - **Selection and writing.** `take`, `keep`, `select_where`, `assign` and `fill`.
   Four deliberate faults in copies of the code were each caught by a test.
-- Not done yet: linear algebra, the two applications, hosted CI timings for f32,
-  and NumPy comparisons of f32 statistics and math.
+- **Linear algebra.** `hematite_linalg` wraps the solvers of blood-numerics v0.3.2 with typed
+  errors and refuses nonfinite input. Over 40 matrices with condition numbers up to 10¹²,
+  the worst error is 1.0 unit of machine precision, scaled by size and conditioning.
+- **It cannot be installed yet.** Blood 0.0.28 refuses a package in a subfolder that
+  depends on the package at the root of the same repository. The consumer test
+  caught this. Until its home is decided, use it only inside this workspace.
+- **CSV regression.** `examples/regression.blood` has no FFI and no loops over
+  elements. Coefficients, standard errors and R² match an independent NumPy route
+  to at least 10 digits. The data is synthetic.
+- The benchmark baseline is now v0.2.0, built from that release's own programs.
+  Ratios on the M4 range from 0.72 to 1.09 over 30 workloads.
+- Not done yet: the f32 network, hosted CI timings for f32, and NumPy
+  comparisons of f32 statistics and math.

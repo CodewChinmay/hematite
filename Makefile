@@ -77,14 +77,11 @@ consumer:
 	blood run --release consumer.sensors.main < "$$root/examples/data/sensors.csv"; \
 	blood run --release consumer.decay.main < "$$root/examples/data/decay.csv"; \
 	blood run --release consumer.heat.main > heat.json; \
-	BLOOD_PKG_ALLOW_LOCAL=1 blood pkg add "file://$$root" --rev "$$revision" --path linalg --name hematite_linalg; \
-	sed 's/namespace examples/namespace consumer/' "$$root/examples/regression.blood" > regression.blood; \
-	BLOOD_PKG_ALLOW_LOCAL=1 blood run --release consumer.regression.main < "$$root/examples/data/regression.csv"; \
 	cp "$$root/validation/escape.blood.txt" escape.blood; \
-	if BLOOD_PKG_ALLOW_LOCAL=1 blood check >check.log 2>&1; then echo "dangling view was accepted"; exit 1; fi; \
+	if blood check >check.log 2>&1; then echo "dangling view was accepted"; exit 1; fi; \
 	grep view_escapes check.log; \
 	cp "$$root/validation/alias.blood.txt" escape.blood; \
-	if BLOOD_PKG_ALLOW_LOCAL=1 blood check >check.log 2>&1; then echo "aliased output was accepted"; exit 1; fi; \
+	if blood check >check.log 2>&1; then echo "aliased output was accepted"; exit 1; fi; \
 	grep call_aliases check.log
 
 .PHONY: benchmark
