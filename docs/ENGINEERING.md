@@ -47,3 +47,11 @@ Times are UTC. A local pass describes a single machine unless stated otherwise.
   zero and unrounded operands survive the JSON round trip.
 - The example compiled in release mode and printed four 8s. The core has no
   host capabilities. The validation executable opts into trusted CBLAS.
+
+## 2026-12-30 · 11:50 · CI bootstrap
+
+[The first hosted run](https://github.com/desboisGIT/hematite/actions/runs/52743888490)
+passed on macOS. Linux stopped before extraction. I copied the arm64 checksum
+into the x86-64 matrix row. The revised workflow looks up each full filename
+in a checked-in subset of the official release checksums. Verification
+remains mandatory.
