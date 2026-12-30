@@ -12,6 +12,7 @@ pub trait Element {
     fn unit(mut rng: std.rand.Rng) -> Self
     fn row(x: Row<Self>, op: Binary, y: Row<Self>, mut dst: [Self])
     fn size() -> u64
+    fn precision() -> f64
     fn descriptor() -> str
     fn load(bytes: [u8], at: u64) -> Self
     fn store(x: Self, mut out: Vec<u8>)
@@ -49,6 +50,7 @@ pub impl Element for f64 {
     fn unit(mut rng: std.rand.Rng) -> f64 { rng.unit() }
     fn row(x: Row<f64>, op: Binary, y: Row<f64>, mut dst: [f64]) { row_f64(x, op, y, mut dst) }
     fn size() -> u64 { 8 }
+    fn precision() -> f64 { std.f64.EPSILON }
     fn descriptor() -> str { "<f8" }
     fn load(bytes: [u8], at: u64) -> f64 { std.f64.from_bits(std.bytes.load_u64_le(bytes, at)) }
     fn store(x: f64, mut out: Vec<u8>) { out.push_u64_le(x.to_bits()) }
@@ -119,6 +121,7 @@ pub impl Element for f32 {
     fn unit(mut rng: std.rand.Rng) -> f32 { (rng.next() >> 40).to_f32() / 16777216.0f32 }
     fn row(x: Row<f32>, op: Binary, y: Row<f32>, mut dst: [f32]) { row_f32(x, op, y, mut dst) }
     fn size() -> u64 { 4 }
+    fn precision() -> f64 { std.f32.EPSILON.to_f64() }
     fn descriptor() -> str { "<f4" }
     fn load(bytes: [u8], at: u64) -> f32 { std.f32.from_bits(std.bytes.load_u32_le(bytes, at)) }
     fn store(x: f32, mut out: Vec<u8>) { out.push_u32_le(x.to_bits()) }

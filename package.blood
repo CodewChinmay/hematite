@@ -1,8 +1,11 @@
 /// `hematite`: f32 and f64 arrays on the CPU with borrowed strided views, broadcasting, math, statistics,
-/// reductions and matrix multiplication through `blas`. No FFI, no capabilities.
+/// reductions, linear algebra and matrix multiplication through `blas`. No FFI, no capabilities.
 Package {
     name: "hematite"
     version: "0.3.0"
     caps: []
-    deps: [Dep { name: "blas", source: .Blood }]
+    deps: [
+        Dep { name: "blas", source: .Blood }
+        Dep { name: "linalg", source: .Git { url: "https://github.com/gamenerds/blood-numerics.git", tag: "v0.3.2", path: "linalg" } }
+    ]
 }

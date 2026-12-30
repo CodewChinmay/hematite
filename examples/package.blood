@@ -3,7 +3,6 @@ Package {
     entry: "examples.main"
     deps: [
         Dep { name: "hematite" }
-        Dep { name: "hematite_linalg" }
         Dep { name: "blas", source: .Blood }
         Dep { name: "csv", source: .Blood }
     ]

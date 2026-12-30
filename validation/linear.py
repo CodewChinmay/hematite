@@ -1,4 +1,4 @@
-"""Check hematite_linalg by residuals and against NumPy, up to condition number 1e12."""
+"""Check linear algebra by residuals and against NumPy, up to condition number 1e12."""
 
 import io
 import subprocess

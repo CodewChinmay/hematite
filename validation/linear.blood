@@ -8,7 +8,7 @@ fn put(mut out: Vec<u8>, x: hematite.Tensor<f64>) fails { hematite.Error } {
     out.push_bytes(bytes)
 }
 
-pub fn main() fails { std.sys.IoError, hematite.Error, hematite_linalg.Error } {
+pub fn main() fails { std.sys.IoError, hematite.Error } {
     provide { std.sys.Host } {
         let input = std.sys.Stdio.read_all_bytes(64 * 1024 * 1024)?
         let bytes: [u8] = input.view_of()
@@ -16,19 +16,19 @@ pub fn main() fails { std.sys.IoError, hematite.Error, hematite_linalg.Error } {
         let a = hematite.Tensor.from_npy<f64>(bytes[8..split])?
         let b = hematite.Tensor.from_npy<f64>(bytes[split..])?
         let out: Vec<u8> = []
-        let f = hematite_linalg.least_squares(a.view(), b.view())?
+        let f = a.view().least_squares(b.view())?
         put(mut out, f.x)?
         put(mut out, f.singular_values)?
-        let q = hematite_linalg.qr(a.view())?
+        let q = a.view().qr()?
         put(mut out, q.q)?
         put(mut out, q.r)?
-        let s = hematite_linalg.svd(a.view())?
+        let s = a.view().svd()?
         put(mut out, s.u)?
         put(mut out, s.values)?
         put(mut out, s.vt)?
         if a.shape()[0] == a.shape()[1] {
-            put(mut out, hematite_linalg.solve(a.view(), b.view())?)?
-            let e = hematite_linalg.eigen_symmetric(a.view())?
+            put(mut out, a.view().solve(b.view())?)?
+            let e = a.view().eigen_symmetric()?
             put(mut out, e.values)?
             put(mut out, e.vectors)?
         }

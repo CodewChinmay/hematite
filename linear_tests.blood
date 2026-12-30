@@ -1,0 +1,166 @@
+namespace hematite
+
+// The provider for products inside these tests. The package itself needs none.
+priv fn times(a: View<f64>, b: View<f64>) -> Tensor<f64> fails { Error, blas.Error } {
+    provide { Portable } { a.matmul(b)? }
+}
+
+priv fn largest(a: View<f64>) -> f64 fails { Error } {
+    if a.is_empty() { return 0.0 }
+    a.abs().view().reduce(.Max)?
+}
+
+priv fn gap(a: View<f64>, b: View<f64>) -> f64 fails { Error } {
+    largest(a.sub(b)?.view())?
+}
+
+priv fn identity_gap(q: View<f64>) -> f64 fails { Error, blas.Error } {
+    let g = times(q.transpose()?, q)?
+    let one = Tensor.eye<f64>(g.shape()[0])?
+    gap(g.view(), one.view())?
+}
+
+test "solve, inverse and determinant agree on well conditioned systems" (seed: u64, mut t: std.Tape) {
+    let n = 1 + t.pick(24)
+    let rng = std.rand.seeded(seed)
+    let noise = Tensor.normal<f64>([n, n], mut rng)?
+    // A dominant diagonal keeps the condition number small.
+    let shift = Tensor.eye<f64>(n)?.view().mul(Tensor.scalar<f64>(4.0 * n.to_f64()).view())?
+    let a = noise.view().add(shift.view())?
+    let x = Tensor.normal<f64>([n, 3], mut rng)?
+    let b = times(a.view(), x.view())?
+    assert gap(a.view().solve(b.view())?.view(), x.view())? < 1.0e-12
+    let one = a.view().solve(b.view().select(1, 0)?)?
+    assert one.shape() == [n]
+    assert gap(one.view(), x.view().select(1, 0)?)? < 1.0e-12
+    let product = times(a.view(), a.view().inverse()?.view())?
+    assert gap(product.view(), Tensor.eye<f64>(n)?.view())? < 1.0e-12
+    // Transposing exercises a strided view and leaves the determinant unchanged.
+    let d = a.view().determinant()?
+    assert (a.view().transpose()?.determinant()? / d - 1.0).abs() < 1.0e-12
+}
+
+test "factorizations rebuild their matrix with orthonormal vectors" (seed: u64, mut t: std.Tape) {
+    let m = 1 + t.pick(18)
+    let n = 1 + t.pick(18)
+    let k = std.num.min(m, n)
+    let rng = std.rand.seeded(seed)
+    let a = Tensor.normal<f64>([m, n], mut rng)?
+    let f = a.view().qr()?
+    assert f.q.shape() == [m, k] && f.r.shape() == [k, n]
+    assert gap(times(f.q.view(), f.r.view())?.view(), a.view())? < 1.0e-12
+    assert identity_gap(f.q.view())? < 1.0e-12
+    for i in 0..k { for j in 0..std.num.min(i, n) { assert f.r.get([i.to_i64(), j.to_i64()])? == 0.0 } }
+    let s = a.view().svd()?
+    assert s.u.shape() == [m, k] && s.values.shape() == [k] && s.vt.shape() == [k, n]
+    let scaled = s.u.view().mul(s.values.view())?
+    assert gap(times(scaled.view(), s.vt.view())?.view(), a.view())? < 1.0e-12
+    assert identity_gap(s.u.view())? < 1.0e-12
+    assert identity_gap(s.vt.view().transpose()?)? < 1.0e-12
+    for i in 1..k { assert s.values.as_slice()[i - 1] >= s.values.as_slice()[i] }
+    assert s.values.as_slice()[k - 1] >= 0.0
+}
+
+test "symmetric eigenvectors and Cholesky rebuild their matrix" (seed: u64, mut t: std.Tape) {
+    let n = 1 + t.pick(18)
+    let rng = std.rand.seeded(seed)
+    let x = Tensor.normal<f64>([n + 4, n], mut rng)?
+    let a = times(x.view().transpose()?, x.view())?
+    let e = a.view().eigen_symmetric()?
+    assert identity_gap(e.vectors.view())? < 1.0e-12
+    let left = times(a.view(), e.vectors.view())?
+    let right = e.vectors.view().mul(e.values.view())?
+    assert gap(left.view(), right.view())? < 1.0e-11
+    for i in 1..n { assert e.values.as_slice()[i - 1] <= e.values.as_slice()[i] }
+    let l = a.view().cholesky()?
+    assert gap(times(l.view(), l.view().transpose()?)?.view(), a.view())? < 1.0e-12 * largest(a.view())?
+}
+
+test "least squares leaves a residual orthogonal to the columns" (seed: u64, mut t: std.Tape) {
+    let n = 1 + t.pick(8)
+    let m = n + 1 + t.pick(20)
+    let rng = std.rand.seeded(seed)
+    let a = Tensor.normal<f64>([m, n], mut rng)?
+    let b = Tensor.normal<f64>([m], mut rng)?
+    let f = a.view().least_squares(b.view())?
+    assert f.x.shape() == [n] && f.rank == n && f.singular_values.shape() == [n]
+    let rest = b.view().sub(times(a.view(), f.x.view())?.view())?
+    assert largest(times(a.view().transpose()?, rest.view())?.view())? < 1.0e-11
+}
+
+test "least squares picks the shortest answer when columns repeat" {
+    let a = Tensor.from_vec<f64>([3, 2], [1.0, 1.0, 2.0, 2.0, 3.0, 3.0])?
+    let b = Tensor.from_vec<f64>([3], [2.0, 4.0, 6.0])?
+    let f = a.view().least_squares(b.view())?
+    assert f.rank == 1
+    for x in f.x.as_slice() { assert (x - 1.0).abs() < 1.0e-14 }
+    assert (try a.view().least_squares(b.view(), .Some(-1.0))) is .Err(.InvalidBounds)
+    assert (try a.view().least_squares(b.view(), .Some(std.f64.NAN))) is .Err(.InvalidBounds)
+}
+
+test "unsuitable input returns a typed error" {
+    let wide = Tensor.ones<f64>([2, 3])?
+    let two = Tensor.ones<f64>([2, 2])?
+    let line = Tensor.ones<f64>([3])?
+    let bad = Tensor.from_vec<f64>([2, 2], [1.0, std.f64.NAN, 0.0, 1.0])?
+    let far = Tensor.from_vec<f64>([2], [1.0, std.f64.INFINITY])?
+    let one = Tensor.eye<f64>(2)?
+    assert (try two.view().solve(two.view())) is .Err(.Singular)
+    assert (try two.view().inverse()) is .Err(.Singular)
+    assert two.view().determinant()? == 0.0
+    assert (try wide.view().solve(two.view())) is .Err(.NotSquare)
+    assert (try two.view().solve(line.view())) is .Err(.RightSide)
+    assert (try line.view().solve(line.view())) is .Err(.Rank)
+    assert (try one.view().solve(far.view())) is .Err(.NotFinite)
+    assert (try one.view().solve(Tensor.scalar<f64>(1.0).view())) is .Err(.Rank)
+    assert (try bad.view().determinant()) is .Err(.NotFinite)
+    assert (try bad.view().svd()) is .Err(.NotFinite)
+    assert (try bad.view().qr()) is .Err(.NotFinite)
+    assert (try bad.view().eigen_symmetric()) is .Err(.NotFinite)
+    assert (try wide.view().eigen_symmetric()) is .Err(.NotSquare)
+    assert (try bad.view().least_squares(two.view())) is .Err(.NotFinite)
+    let negative = Tensor.from_vec<f64>([2, 2], [1.0, 2.0, 2.0, 1.0])?
+    assert (try negative.view().cholesky()) is .Err(.NotPositiveDefinite)
+}
+
+test "empty matrices keep their shapes" {
+    let none = Tensor.zeros<f64>([0, 0])?
+    let tall = Tensor.zeros<f64>([3, 0])?
+    let flat = Tensor.zeros<f64>([0, 3])?
+    assert none.view().determinant()? == 1.0
+    assert none.view().solve(flat.view())?.shape() == [0, 3]
+    assert none.view().inverse()?.shape() == [0, 0]
+    assert none.view().cholesky()?.shape() == [0, 0]
+    assert none.view().eigen_symmetric()?.vectors.shape() == [0, 0]
+    let s = tall.view().svd()?
+    assert s.u.shape() == [3, 0] && s.values.shape() == [0] && s.vt.shape() == [0, 0]
+    assert flat.view().svd()?.vt.shape() == [0, 3]
+    let q = tall.view().qr()?
+    assert q.q.shape() == [3, 0] && q.r.shape() == [0, 0]
+    let f = tall.view().least_squares(Tensor.ones<f64>([3])?.view())?
+    assert f.x.shape() == [0] && f.rank == 0
+    assert flat.view().least_squares(Tensor.zeros<f64>([0])?.view())?.x.as_slice() == [0.0, 0.0, 0.0]
+}
+
+test "f32 systems are solved in f64 and rounded once" (seed: u64, mut t: std.Tape) {
+    let n = 1 + t.pick(12)
+    let rng = std.rand.seeded(seed)
+    let a = Tensor.normal<f32>([n, n], mut rng)?
+    let b = Tensor.normal<f32>([n], mut rng)?
+    let wide = a.view().convert<f32, f64>()
+    let x = a.view().solve(b.view())?
+    let y = wide.view().solve(b.view().convert<f32, f64>().view())?
+    for i in 0..n { assert x.as_slice()[i] == y.as_slice()[i].to_f32() }
+    let s = a.view().svd()?
+    let z = wide.view().svd()?
+    for i in 0..n { assert s.values.as_slice()[i] == z.values.as_slice()[i].to_f32() }
+}
+
+test "the default rank tolerance follows the element type" {
+    // The second column differs from the first by less than f32 can resolve.
+    let a = Tensor.from_vec<f64>([3, 2], [1.0, 1.0, 1.0, 1.0 + 1.0e-7, 1.0, 1.0 - 1.0e-7])?
+    let b = Tensor.ones<f64>([3])?
+    assert a.view().least_squares(b.view())?.rank == 2
+    let c = a.view().convert<f64, f32>()
+    assert c.view().least_squares(b.view().convert<f64, f32>().view())?.rank == 1
+}

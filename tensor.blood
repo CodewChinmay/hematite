@@ -23,6 +23,12 @@ pub enum Error {
     InvalidNpy,
     UnsupportedNpy,
     Contraction { left: u64, right: u64 },
+    NotSquare { rows: u64, columns: u64 },
+    RightSide { expected: u64, actual: u64 },
+    NotFinite,
+    Singular,
+    NotPositiveDefinite,
+    NotConverged,
 }
 
 /// Owned, dense, row-major values of one element type, f32 or f64. The empty shape denotes one scalar.
