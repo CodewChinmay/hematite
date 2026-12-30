@@ -2,10 +2,11 @@
 
 ## v0.2.0
 
-Measured on 2026-12-30 at [943aff0](https://github.com/desboisGIT/hematite/commit/943aff0). Later
+Measured on 2026-12-30 at [e005ac1](https://github.com/desboisGIT/hematite/commit/e005ac1). Later
 commits up to the release do not change library code. The v0.1 column is the published v0.1.0
 library built and run alongside. Each cell is **median microseconds per call [Q1–Q3]** over nine
 samples, using the [protocol below](#protocol).
+The raw files record this commit under its earlier id, 943aff0. Only author metadata changed.
 
 **What changed.** Work on columns and transposed arrays takes 0.26 to 0.61 of the v0.1 time,
 except the large transposed copy on Linux at 0.85. Everything else is within about 10% of v0.1. The largest
