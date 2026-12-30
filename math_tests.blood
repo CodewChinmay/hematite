@@ -33,3 +33,10 @@ test "math propagates domain errors and handles signed zeros" {
     assert (try v.clip(1.0, 0.0)) is .Err(.InvalidBounds)
     assert (try v.clip(0.0, std.f64.NAN)) is .Err(.InvalidBounds)
 }
+
+// Follow Blood's f64 power contract even when a host specializes x^0.5 to sqrt(x).
+test "negative infinity to a positive fractional power differs from square root" {
+    let a = Tensor.scalar(std.f64.NEG_INFINITY)
+    assert a.view().pow(0.5).get([])? == std.f64.INFINITY
+    assert a.view().sqrt().get([])?.is_nan()
+}

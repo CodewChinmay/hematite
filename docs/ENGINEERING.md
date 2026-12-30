@@ -224,3 +224,23 @@ remains mandatory.
   was -0.0073107 and variance 1.0081987. Uniform mean was 0.4974215
   and variance 0.0828239. These smoke tests supplement comparison with
   the standard generator. They do not establish distribution quality.
+
+## 2026-12-30 · 18:58 · Independent v0.2 cases
+
+- [First branch CI](https://github.com/desboisGIT/hematite/actions/runs/52817768293)
+  passed. The compiler returned success with one advice-level finding
+  for an extra fails declaration. Removed it. Check the lint JSON count
+  directly so even advice fails verification.
+- The first scientific comparison failed at seed 20261230, 128 rounds,
+  case 5444. For negative infinity raised to 0.5 NumPy's scalar-exponent
+  power gave NaN, while a vector exponent, float_power, Python math.pow
+  and Blood returned positive infinity. Keep Blood's f64 power contract.
+  Cross-check exceptional powers against float_power and math.pow.
+  Preserve the distinct square-root result in a regression test.
+- The extended run passed 32,772 seeded v0.1 cases, 15,837 fixed cases
+  and 86,830 scientific cases, including 4,096 comparisons with exact
+  fractional variance or its square root. Require at least 25,000 and
+  75,000 distinct serialized inputs in the two generated suites.
+  Observed 32,438 and 82,456. Repeated BLAS executions are excluded.
+  All 58 tests passed locally under AddressSanitizer and the underflow
+  guard. All 11 generated properties passed 4,096 seeds each.

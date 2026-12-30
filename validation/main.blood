@@ -26,6 +26,7 @@ priv struct Case {
     axis: i64
     keep: bool
     target: Vec<u64>
+    params: Vec<i64>
 }
 
 @derive(std.Json)
@@ -49,13 +50,38 @@ priv fn prepare(input: Input, data: [f64]) -> hematite.View fails { hematite.Err
     v
 }
 
-priv fn evaluate(c: Case) -> hematite.Tensor needs { blas.Blas } fails { hematite.Error, blas.Error } {
+priv fn encode_mask(m: hematite.Mask) -> Output {
+    let bits = Vec.with_capacity<u64>(m.as_slice().len())
+    for x in m.as_slice() { bits.push(if x { 1 } else { 0 }) }
+    Output { shape: m.shape().to_vec(), bits }
+}
+
+priv fn encode_indices(p: hematite.Indices) -> Output {
+    Output { shape: p.shape().to_vec(), bits: p.as_slice().to_vec() }
+}
+
+priv fn evaluate(c: Case) -> Output needs { blas.Blas } fails { hematite.Error, blas.Error } {
     let x = values(c.left)
     let y = values(c.right)
     let a = prepare(c.left, x)?
     let b = prepare(c.right, y)?
     let dims: hematite.Dimensions = if c.keep { .Keep } else { .Drop }
     match c.op {
+        "isfinite" => return encode_mask(a.is_finite()),
+        "isnan" => return encode_mask(a.is_nan()),
+        "eq" => return encode_mask(a.compare(.Eq, b)?),
+        "ne" => return encode_mask(a.compare(.Ne, b)?),
+        "lt" => return encode_mask(a.compare(.Lt, b)?),
+        "le" => return encode_mask(a.compare(.Le, b)?),
+        "gt" => return encode_mask(a.compare(.Gt, b)?),
+        "ge" => return encode_mask(a.compare(.Ge, b)?),
+        "argmin" => return encode_indices(a.argmin_axis(c.axis, dims)?),
+        "argmax" => return encode_indices(a.argmax_axis(c.axis, dims)?),
+        "argmin_all" => return Output { shape: [], bits: [a.argmin()?] },
+        "argmax_all" => return Output { shape: [], bits: [a.argmax()?] },
+        _ => {},
+    }
+    let result = match c.op {
         "copy" => a.to_tensor(),
         "broadcast" => a.broadcast_to(c.target)?.to_tensor(),
         "add" => a.add(b)?,
@@ -68,11 +94,43 @@ priv fn evaluate(c: Case) -> hematite.Tensor needs { blas.Blas } fails { hematit
         "min" => a.reduce_axis(c.axis, .Min, dims)?,
         "max" => a.reduce_axis(c.axis, .Max, dims)?,
         "matmul" => a.matmul(b)?,
+        "abs" => a.abs(),
+        "sqrt" => a.sqrt(),
+        "exp" => a.exp(),
+        "expm1" => a.expm1(),
+        "log" => a.log(),
+        "log1p" => a.log1p(),
+        "sin" => a.sin(),
+        "cos" => a.cos(),
+        "tan" => a.tan(),
+        "pow" => a.pow(b.get([])?),
+        "clip" => a.clip(-0.5, 0.75)?,
+        "where" => a.is_finite().where(a, b)?,
+        "zeros_like" => a.zeros_like(),
+        "ones_like" => a.ones_like(),
+        "full_like" => a.full_like(b.get([])?),
+        "diff" => a.diff(c.axis)?,
+        "cumsum" => a.cumsum(c.axis)?,
+        "expand" => a.expand_dims(c.axis)?.to_tensor(),
+        "squeeze" => a.squeeze().to_tensor(),
+        "stack" => hematite.stack([a, b], c.axis)?,
+        "concat" => hematite.concatenate([a, b], c.axis)?,
+        "variance" => hematite.Tensor.scalar(a.variance(c.params[0].to_u64())?),
+        "std" => hematite.Tensor.scalar(a.stddev(c.params[0].to_u64())?),
+        "variance_axis" => a.variance_axis(c.axis, c.params[0].to_u64(), dims)?,
+        "std_axis" => a.stddev_axis(c.axis, c.params[0].to_u64(), dims)?,
+        "cov" => a.covariance(c.params[0].to_u64())?,
+        "corr" => a.correlation()?,
+        "arange" => hematite.Tensor.arange(c.params[0], c.params[1], c.params[2])?,
+        "linspace" => hematite.Tensor.linspace(a.get([])?, b.get([])?, c.params[0].to_u64(), c.params[1] == 1)?,
         _ => {
             assert false
             hematite.Tensor.scalar(0.0)
         },
     }
+    let bits = Vec.with_capacity<u64>(result.len())
+    for x in result.as_slice() { bits.push(x.to_bits()) }
+    Output { shape: result.shape().to_vec(), bits }
 }
 
 pub fn main() fails { std.sys.IoError, std.Malformed, std.json.Bad, hematite.Error, blas.Error } {
@@ -83,14 +141,11 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.json.Bad, hematite.Err
         for line in input.lines() {
             if line.is_empty() { continue }
             let c = std.json.decode<Case>(line)?
-            let result = if args[0] == "native" {
+            let output = if args[0] == "native" {
                 provide { blas.cblas.Sys, blas.cblas.Live } { evaluate(c)? }
             } else {
                 provide { blas.Ref } { evaluate(c)? }
             }
-            let bits = Vec.with_capacity<u64>(result.len())
-            for x in result.as_slice() { bits.push(x.to_bits()) }
-            let output = Output { shape: result.shape().to_vec(), bits }
             std.sys.Stdio.write_out("${std.json.encode(output)}\n")?
         }
     }

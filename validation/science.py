@@ -1,0 +1,117 @@
+"""Differential cases for the scientific computing operations added in v0.2."""
+
+from fractions import Fraction
+import math
+
+import numpy as np
+
+from oracles import case, operand, ZERO
+
+
+def offset_variance(rng, ddof):
+    # The correctly rounded binary64 mean can be farther from the exact
+    # mean than the distance between observations. Keep exact residuals.
+    data = 1e16 + 2.0 * rng.integers(-40, 41, int(rng.integers(3, 32)))
+    xs = [Fraction(float(x)) for x in data]
+    mean = sum(xs) / len(xs)
+    v = sum((x - mean) ** 2 for x in xs) / (len(xs) - ddof)
+    yield case("variance", operand(data), float(v), params=[ddof], check="moment")
+    yield case("std", operand(data), math.sqrt(float(v)), params=[ddof], check="moment")
+
+
+def scientific_cases(seed, rounds):
+    rng = np.random.default_rng(seed)
+
+    def choose(n):
+        return int(rng.integers(n))
+
+    def view(shape):
+        order = rng.permutation(len(shape)).tolist()
+        original = [shape[i] for i in np.argsort(order)]
+        span = None
+        if shape:
+            axis = choose(len(shape))
+            step = [-2, -1, 1, 2][choose(4)]
+            original[order[axis]] *= abs(step)
+            span = dict(axis=axis, start=None, stop=None, step=step)
+        return operand(rng.uniform(-1.25, 1.25, original), order, span)
+
+    for i in range(rounds):
+        shape = [choose(6) for _ in range(choose(5))]
+        a = view(shape)
+        x = a[1]
+        with np.errstate(all="ignore"):
+            for name in ("abs", "exp", "expm1", "sin", "cos", "tan", "sqrt", "log", "log1p"):
+                yield case(name, a, getattr(np, name)(x), check="exact" if name == "abs" else "ieee")
+            exponent = [-2.0, -0.5, 0.0, 0.5, 2.0, 3.5][choose(6)]
+            yield case("pow", a, np.power(x, exponent), operand(exponent), check="ieee")
+
+        yield case("zeros_like", a, np.zeros_like(x))
+        yield case("ones_like", a, np.ones_like(x))
+        yield case("full_like", a, np.full_like(x, -0.0), operand(-0.0))
+        yield case("clip", a, np.clip(x, -0.5, 0.75))
+        yield case("squeeze", a, np.squeeze(x))
+        insert = choose(2 * len(shape) + 2) - len(shape) - 1
+        yield case("expand", a, np.expand_dims(x, insert), axis=insert)
+        b = view(shape)
+        yield case("stack", a, np.stack((x, b[1]), axis=insert), b, axis=insert)
+        if shape:
+            axis = choose(2 * len(shape)) - len(shape)
+            other = shape.copy()
+            other[axis] = choose(7)
+            b = view(other)
+            yield case("concat", a, np.concatenate((x, b[1]), axis=axis), b, axis=axis)
+            yield case("diff", a, np.diff(x, axis=axis), axis=axis)
+            yield case("cumsum", a, x.cumsum(axis=axis), axis=axis, check="close")
+
+        # Different broadcast axes, ties, NaNs, signed zeros and infinities.
+        m, n = choose(7), choose(8)
+        choices = [0., -0., -2., 4., np.inf, -np.inf, np.nan]
+        a = operand(rng.choice(choices, size=(m, 1)))
+        b = operand(rng.choice(choices, size=(n,)))
+        x, y = a[1], b[1]
+        for op, fn in (("eq", np.equal), ("ne", np.not_equal), ("lt", np.less),
+                       ("le", np.less_equal), ("gt", np.greater), ("ge", np.greater_equal)):
+            yield case(op, a, fn(x, y), b, check="uint")
+        yield case("isfinite", a, np.isfinite(x), check="uint")
+        yield case("isnan", a, np.isnan(x), check="uint")
+        yield case("where", a, np.where(np.isfinite(x), x, y), b)
+
+        params = [choose(200) - 100, choose(200) - 100, (-1 if i % 2 else 1) * (1 + choose(10))]
+        yield case("arange", ZERO, np.arange(*params, dtype=np.float64), params=params)
+        left, right = rng.uniform(-5, 5, size=2)
+        n = choose(65)
+        endpoint = bool(choose(2))
+        yield case("linspace", operand(left), np.linspace(left, right, n, endpoint=endpoint),
+                   operand(right), check="close", params=[n, int(endpoint)])
+
+        # Nonempty real samples for statistics, including all signed axis positions.
+        rank = 1 + choose(4)
+        a = view([2 + choose(4) for _ in range(rank)])
+        x = a[1]
+        ddof = choose(2)
+        axis, keep = choose(2 * rank) - rank, bool(choose(2))
+        for name, fn in (("variance", np.var), ("std", np.std)):
+            yield case(name, a, fn(x, ddof=ddof), params=[ddof], check="close")
+            yield case(name + "_axis", a, fn(x, axis=axis, ddof=ddof, keepdims=keep),
+                       axis=axis, keep=keep, params=[ddof], check="close")
+        for name, fn in (("argmin", np.argmin), ("argmax", np.argmax)):
+            yield case(name, a, fn(x, axis=axis, keepdims=keep), axis=axis, keep=keep, check="uint")
+            yield case(name + "_all", a, fn(x), check="uint")
+
+        a = view([2 + choose(15), 2 + choose(6)])
+        yield case("cov", a, np.cov(a[1], rowvar=False, ddof=ddof), params=[ddof], check="close")
+        yield case("corr", a, np.corrcoef(a[1], rowvar=False), check="close")
+        yield from offset_variance(rng, ddof)
+
+    special = operand([0., -0., 1., -1., np.inf, -np.inf, np.nan, 2.**-1074, -2.**-1074])
+    with np.errstate(all="ignore"):
+        for name in ("abs", "exp", "expm1", "sin", "cos", "tan", "sqrt", "log", "log1p"):
+            yield case(name, special, getattr(np, name)(special[1]), check="ieee")
+        for e in (-3., -0.5, 0., 0.5, 3.):
+            # np.power(x, 0.5) can use sqrt, unlike the f64 pow operation.
+            # Cross-check the exceptional input against Python's libm too.
+            want = np.float_power(special[1], e)
+            if want[5] != math.pow(-math.inf, e):
+                raise AssertionError("independent power references disagree for -inf")
+            yield case("pow", special, want, operand(e), check="ieee")

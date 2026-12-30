@@ -6,9 +6,20 @@ ROUNDS ?= 128
 
 verify: check examples compare consumer
 
-check:
+.PHONY: extended
+extended: | build
+	blood test --release --seeds 4096 --frozen
+	blood test --engine native --asan --frozen
+	blood test --engine native --guard=underflow --frozen
+	blood build --frozen validation.main -o build/validate
+	$(PYTHON) validation/compare.py --rounds 2048 --min-distinct 25000
+	$(PYTHON) validation/compare.py --science --rounds 2048 --min-distinct 75000
+	$(PYTHON) validation/compare.py --grid
+
+check: | build
 	blood check --frozen
-	blood lint --frozen
+	blood lint --frozen --json > build/lint.json || { cat build/lint.json; exit 1; }
+	$(PYTHON) -c 'import json, sys; d = json.load(open("build/lint.json")); sys.exit(str(d["findings"]) if d["count"] else 0)'
 	blood test --frozen
 	blood test --release --frozen
 	blood test --engine native --guard --frozen
@@ -30,6 +41,7 @@ compare: | build
 	blood build --frozen validation.main -o build/validate
 	$(PYTHON) validation/compare.py --rounds $(ROUNDS)
 	$(PYTHON) validation/compare.py --grid
+	$(PYTHON) validation/compare.py --science --rounds $(ROUNDS)
 	blood build --frozen validation.files.main -o build/files
 	$(PYTHON) validation/files.py
 

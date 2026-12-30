@@ -1,7 +1,7 @@
 // Interoperability probe. The host owns the byte streams.
 namespace validation.files
 
-pub fn main() fails { std.sys.IoError, std.Malformed, hematite.Error } {
+pub fn main() fails { std.sys.IoError, hematite.Error } {
     provide { std.sys.Host } {
         let args = std.os.args()
         assert args.len() == 1
