@@ -1,3 +1,5 @@
+<a href="https://desboisgit.github.io/hematite/"><img src="site/banner.png" width="838" alt="Hematite. Help build Blood's NumPy. A lump of hematite drawn in white dots, with a red scratch across it."></a>
+
 # Hematite
 
 [![CI](https://github.com/desboisGIT/hematite/actions/workflows/ci.yml/badge.svg)](https://github.com/desboisGIT/hematite/actions/workflows/ci.yml)
@@ -9,6 +11,10 @@ what NumPy is to Python today, and in time what PyTorch is.**
 Today it gives you reliable `f32` and `f64` arrays: math, statistics, masks, random numbers,
 NumPy files, matrix products and linear algebra, with invalid shapes returned as typed errors.
 Automatic differentiation comes next, then neural networks. See [the roadmap](docs/ROADMAP.md).
+
+<a href="docs/ROADMAP.md"><img src="site/roadmap.png" width="838" alt="Roadmap as a drill core: v0.1 arrays, v0.2 science, v0.3 f32 and linear algebra, v0.4 automatic differentiation, v0.5 neural networks, later GPU."></a>
+
+<a href="https://desboisgit.github.io/hematite/#network"><img src="site/digits.png" width="838" alt="Draw a digit: ten handwritten digits, each as 8 by 8 dots."></a>
 
 **[Try the demo](https://desboisgit.github.io/hematite/examples/digits/):** draw a digit and a small neural
 network reads it in your browser. It was [trained and runs in Blood](examples/digits) with Hematite.
@@ -128,6 +134,8 @@ columns, or 1.7× with `covariance_blas`. Those numbers describe the measured
 cases. See the [raw samples](benchmarks/results) for sizes, spread and machine details.
 
 ## Help build it
+
+<a href="https://desboisgit.github.io/hematite/#tasks"><img src="site/tasks.png" width="838" alt="Send your agent: open tasks, with a prompt to copy for each."></a>
 
 Most of the work ahead is well suited to coding agents, and every change is checked against
 independent references, so a good pull request is easy to recognize. Pick
