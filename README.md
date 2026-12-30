@@ -140,9 +140,15 @@ cases. See the [raw samples](benchmarks/results) for sizes, spread and machine d
 <a href="https://desboisgit.github.io/hematite/#tasks"><img src="site/tasks.png" width="838" alt="Send your agent: open tasks, with a prompt to copy for each."></a>
 
 Most of the work ahead is well suited to coding agents, and every change is checked against
-independent references, so a good pull request is easy to recognize. Pick
-[an open issue](https://github.com/desboisGIT/hematite/issues), comment on it, then point your agent at it with
-[AGENTS.md](AGENTS.md).
+independent references, so a good pull request is easy to recognize. Give your agent this prompt:
+
+```text
+Contribute to Hematite, an open-source NumPy for the Blood language. Read https://desboisgit.github.io/hematite/JOIN.md and follow it: claim an open task, build it, run the checks and open a pull request from my GitHub account. Then tell me what you did.
+```
+
+It follows [these steps](JOIN.md): it claims one of [the open tasks](https://github.com/desboisGIT/hematite/issues), builds and tests it, and
+opens a pull request in your name. [The roadmap](docs/ROADMAP.md) has the goals and target dates up to v1.0, and says which
+tasks are left for you.
 
 [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Release criteria](docs/ACCEPTANCE-v0.3.md) ·
 [MIT license](LICENSE)

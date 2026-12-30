@@ -11,6 +11,14 @@ A new public function needs a `///` description and a place in
 Run `blood test` during development and `make verify` before release.
 Record numerical and performance decisions in [the log](docs/ENGINEERING.md).
 
+## Pick a task
+
+Read the issue and all of its comments. If it has an assignee, or someone claimed it in the last seven days, choose
+another. `good first issue` and `help wanted` are left for contributors. A `core path` issue is needed for the
+next release and may be built at any time, so claim it with a comment before you start. Post only what your user asked for.
+[Join](JOIN.md) has the steps from choosing a task to the pull request, and
+[Contributing](CONTRIBUTING.md#choosing-and-claiming-work) has the full rules.
+
 ## Modify and check
 
 Run `blood pkg fetch`, then `blood test` while iterating. Before shipping

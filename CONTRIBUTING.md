@@ -5,6 +5,22 @@ input shapes, strides, a small reproducer and the expected and actual
 result. For numerical differences, include the tolerance and reference
 calculation. Remove private input data.
 
+## Choosing and claiming work
+
+Working with a coding agent? [JOIN.md](JOIN.md) has a prompt to copy and the steps it follows.
+
+[The roadmap](docs/ROADMAP.md) lists the releases up to v1.0, and each open issue belongs to one of the
+[milestones](https://github.com/desboisGIT/hematite/milestones).
+
+- `good first issue` is small, and nothing waits for it.
+- `help wanted` is independent work that we leave for contributors.
+- `core path` is work the next release needs. We build it when we get there, unless you claim it first.
+
+Comment on the issue before you start. It is then yours for seven days, or longer if you say you are still
+on it. An issue with an assignee or a recent claim is taken. If a release is waiting for a claimed task, we ask on the
+issue and wait two days before building it ourselves, and we credit work you have shared.
+For anything larger than one function, describe the public signatures on the issue before you write the code.
+
 ## Local verification
 
 Install Blood 0.0.28 with the bundled std-store and Clang 16+. To run
