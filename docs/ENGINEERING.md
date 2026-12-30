@@ -87,3 +87,17 @@ remains mandatory.
   BLAS. Its source uses three scalar loops, including a column traversal of
   the right operand. The direct CBLAS service measured 0.618 ms. Retain the
   existing portable reference and document the native path for heavy work.
+
+## 2026-12-30 · 15:01–15:27 · Boundary checks
+
+- The optimized build passed 16,388 independent cases (8,196 exact,
+  7,168 tolerance and 1,024 math.fsum), including 4,096 matrices repeated
+  with native BLAS. The four original generated properties passed 4,096
+  seeds each, and 27 tests passed under AddressSanitizer.
+- Added a fifth generated property and cases for zero-stride matrices,
+  large symbolic products, clipped intervals, singleton dimensions and
+  checked writes. Blood required binding the returned mutable slice to a
+  local before modifying an element. Locked the usage down with a test.
+- All three examples ran. The downstream compiler rejected both dangling
+  views and overlapping input and output borrows. Added both negative
+  compile checks and raw platform measurements to CI.

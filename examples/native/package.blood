@@ -1,0 +1,9 @@
+Package {
+    name: "native_example"
+    entry: "native_example.main"
+    deps: [
+        Dep { name: "hematite" }
+        Dep { name: "blas", source: .Blood }
+        Dep { name: "blas.cblas", source: .Blood, allow_ffi: true }
+    ]
+}

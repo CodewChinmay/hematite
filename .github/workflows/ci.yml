@@ -50,3 +50,10 @@ jobs:
           git diff --exit-code -- package.lock
           python3 -m pip install --only-binary=:all: numpy==2.6.0
       - run: make verify
+      - name: Record release benchmarks
+        if: github.event_name == 'push'
+        run: |
+          make benchmark
+          echo "::group::Raw benchmark observations"
+          cat build/results.json
+          echo "::endgroup::"

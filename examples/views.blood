@@ -1,0 +1,20 @@
+namespace examples.views
+
+pub fn main() fails { hematite.Error, std.sys.IoError } {
+    provide { std.sys.Host } {
+        // Two channels of samples from an existing, interleaved buffer.
+        let records: Vec<f64> = [10.0, 30.0, 11.0, 31.0, 13.0, 32.0, 18.0, 36.0]
+        let samples = hematite.View.from_slice([4, 2], records)?
+        let newest = samples.slice(0, hematite.Slice { step: -1 })?
+        let baseline = samples.select(0, 0)?
+        let delta = hematite.Tensor.zeros([4, 2])?
+        newest.apply_into(.Sub, baseline, mut delta)?
+        assert delta.get([0, 0])? == 8.0
+        assert delta.get([-1, 0])? == 0.0
+        // The shape error is recoverable, and validation preserves delta.
+        let bad = try newest.apply_into(.Add, samples.transpose()?, mut delta)
+        assert bad is .Err(.Broadcast)
+        assert delta.get([0, 0])? == 8.0
+        std.sys.Stdio.write_out("Changes, newest first: ${delta.into_vec()}\n")?
+    }
+}

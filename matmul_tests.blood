@@ -104,3 +104,29 @@ test "batched reversed and transposed products match scalar loops" (seed: u64, m
         }
     }
 }
+
+test "zero-stride matrices pack repeated values correctly" {
+    let a = Tensor.from_vec([2, 1], [1.0, -2.0])?
+    let b = Tensor.from_vec([1, 2], [4.0, 3.0])?
+    let x = a.view().broadcast_to([2, 3])?
+    let y = b.view().broadcast_to([3, 2])?
+    provide { blas.Ref } {
+        assert x.matmul(y)?.into_vec() == [12.0, 9.0, -24.0, -18.0]
+    }
+}
+
+test "matrix dimensions are checked before writing or materializing a broadcast" {
+    let a = Tensor.scalar(1.0)
+    let column = a.view().broadcast_to([1 << 35, 1])?
+    let row = a.view().broadcast_to([1, 1 << 35])?
+    let small = Tensor.scalar(6.0)
+    let overflow = false
+    provide { blas.Ref } {
+        column.matmul_into(row, mut small) catch {
+            Error.ShapeOverflow => { overflow = true },
+            _ => ?,
+        }
+    }
+    assert overflow
+    assert small.get([])? == 6.0
+}

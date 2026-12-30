@@ -21,6 +21,10 @@ examples: | build
 	awk '/^```blood$$/{code=1; next} /^```$$/{code=0} code' README.md | diff -u examples/main.blood -
 	blood build --frozen examples.main -o build/center
 	./build/center
+	blood build --frozen examples.views.main -o build/views
+	./build/views
+	blood build --frozen native_example.main -o build/native
+	./build/native
 
 compare: | build
 	blood build --frozen validation.main -o build/validate
@@ -38,4 +42,12 @@ consumer:
 	blood run --release; \
 	cp "$$root/validation/escape.blood.txt" escape.blood; \
 	if blood check >check.log 2>&1; then echo "dangling view was accepted"; exit 1; fi; \
-	grep view_escapes check.log
+	grep view_escapes check.log; \
+	cp "$$root/validation/alias.blood.txt" escape.blood; \
+	if blood check >check.log 2>&1; then echo "aliased output was accepted"; exit 1; fi; \
+	grep call_aliases check.log
+
+.PHONY: benchmark
+benchmark: | build
+	blood build --frozen benchmarks.main -o build/measure
+	$(PYTHON) benchmarks/run.py

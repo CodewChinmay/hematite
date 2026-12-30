@@ -1,0 +1,8 @@
+namespace consumer
+
+pub fn invalid() fails { hematite.Error } {
+    let a = hematite.Tensor.iota([2, 2])?
+    let b = hematite.Tensor.ones([2, 2])?
+    let transposed = a.view().transpose()?
+    transposed.apply_into(.Add, b.view(), mut a)?
+}

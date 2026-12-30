@@ -34,3 +34,16 @@ test "shape errors are recoverable before allocation" {
     assert (try Tensor.zeros([1 << 40, 1 << 30])) is .Err(.ShapeOverflow)
     assert (try Tensor.zeros([1 << 60])) is .Err(.ShapeOverflow)
 }
+
+test "invalid lengths and coordinates do not change a tensor" {
+    assert (try Tensor.from_vec([], [])) is .Err(.Length { expected: 1, actual: 0 })
+    let raw: Vec<f64> = [2.0, 4.0]
+    assert (try View.from_slice([3], raw)) is .Err(.Length { expected: 3, actual: 2 })
+    let a = Tensor.from_vec([1, 2], move raw)?
+    assert (try a.set([-2, 0], 7.0)) is .Err(.Index { axis: 0, index: -2, size: 1 })
+    assert (try a.set([0, 2], 7.0)) is .Err(.Index { axis: 1, index: 2, size: 2 })
+    assert a.as_slice().to_vec() == [2.0, 4.0]
+    let data = a.as_slice_mut()
+    data[1] = -9.0
+    assert a.get([0, -1])? == -9.0
+}
