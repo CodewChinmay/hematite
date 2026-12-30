@@ -9,8 +9,9 @@ priv const ROWS: u64 = 6
 priv const DEPTH: u64 = 256
 priv const HEIGHT: u64 = 96
 priv const WIDTH: u64 = 2048
-// Below this many multiplications packing costs more than it saves.
-priv const PACK_FROM: u64 = 4096
+// Below this many multiplications packing costs more than it saves, unless
+// the rows of b are not contiguous.
+priv const PACK_FROM: u64 = 8192
 
 // One matrix operand after applying its transpose flag.
 @derive(Copy)
@@ -33,8 +34,9 @@ priv trait Kernel {
     fn zero() -> Self
     fn times(a: Self, b: Self) -> Self
     fn plus(a: Self, b: Self) -> Self
-    /// y += scale * x
-    fn add_row(scale: Self, x: [Self], mut y: [Self])
+    /// c += alpha * x * b for a row x of k values, `step` apart. Rows of b are `ldb` apart.
+    /// Sums stay in registers and c is written once.
+    fn row_product(alpha: Self, x: [Self], step: u64, k: u64, b: [Self], ldb: u64, mut c: [Self])
     /// c += alpha * a * b for one full tile of packed panels.
     fn tile(depth: u64, alpha: Self, a: [Self], b: [Self], mut c: [Self], ldc: u64)
 }
@@ -45,18 +47,37 @@ priv impl Kernel for f64 {
     fn times(a: f64, b: f64) -> f64 { a * b }
     fn plus(a: f64, b: f64) -> f64 { a + b }
     @overflow(wrap)
-    fn add_row(scale: f64, x: [f64], mut y: [f64]) {
-        let n = y.len()
-        let from = x[0..n]
-        let s = std.simd.f64x4.splat(scale)
-        let i: u64 = 0
-        while i + 4 <= n {
-            std.simd.f64x4.store_slice(std.simd.f64x4.fma(s, std.simd.f64x4.load_slice(from, i), std.simd.f64x4.load_slice(y, i)), mut y, i)
-            i += 4
+    fn row_product(alpha: f64, x: [f64], step: u64, k: u64, b: [f64], ldb: u64, mut c: [f64]) {
+        let n = c.len()
+        let j: u64 = 0
+        while j + 8 <= n {
+            let s = std.simd.f64x4.splat(0.0f64)
+            let t = std.simd.f64x4.splat(0.0f64)
+            for p in 0..k {
+                let scale = std.simd.f64x4.splat(x[p * step])
+                s = std.simd.f64x4.fma(scale, std.simd.f64x4.load_slice(b, p * ldb + j), s)
+                t = std.simd.f64x4.fma(scale, std.simd.f64x4.load_slice(b, p * ldb + j + 4), t)
+            }
+            let last = std.simd.f64x4.splat(alpha)
+            std.simd.f64x4.store_slice(std.simd.f64x4.fma(last, s, std.simd.f64x4.load_slice(c, j)), mut c, j)
+            std.simd.f64x4.store_slice(std.simd.f64x4.fma(last, t, std.simd.f64x4.load_slice(c, j + 4)), mut c, j + 4)
+            j += 8
         }
-        while i < n {
-            y[i] = scale.fma(from[i], y[i])
-            i += 1
+        while j + 4 <= n {
+            let s = std.simd.f64x4.splat(0.0f64)
+            for p in 0..k {
+                let scale = std.simd.f64x4.splat(x[p * step])
+                s = std.simd.f64x4.fma(scale, std.simd.f64x4.load_slice(b, p * ldb + j), s)
+            }
+            let last = std.simd.f64x4.splat(alpha)
+            std.simd.f64x4.store_slice(std.simd.f64x4.fma(last, s, std.simd.f64x4.load_slice(c, j)), mut c, j)
+            j += 4
+        }
+        while j < n {
+            let s = 0.0f64
+            for p in 0..k { s = x[p * step].fma(b[p * ldb + j], s) }
+            c[j] = alpha.fma(s, c[j])
+            j += 1
         }
     }
     @inline(never) @overflow(wrap)
@@ -127,18 +148,47 @@ priv impl Kernel for f32 {
     fn times(a: f32, b: f32) -> f32 { a * b }
     fn plus(a: f32, b: f32) -> f32 { a + b }
     @overflow(wrap)
-    fn add_row(scale: f32, x: [f32], mut y: [f32]) {
-        let n = y.len()
-        let from = x[0..n]
-        let s = std.simd.f32x8.splat(scale)
-        let i: u64 = 0
-        while i + 8 <= n {
-            std.simd.f32x8.store_slice(std.simd.f32x8.fma(s, std.simd.f32x8.load_slice(from, i), std.simd.f32x8.load_slice(y, i)), mut y, i)
-            i += 8
+    fn row_product(alpha: f32, x: [f32], step: u64, k: u64, b: [f32], ldb: u64, mut c: [f32]) {
+        let n = c.len()
+        let j: u64 = 0
+        while j + 16 <= n {
+            let s = std.simd.f32x8.splat(0.0f32)
+            let t = std.simd.f32x8.splat(0.0f32)
+            for p in 0..k {
+                let scale = std.simd.f32x8.splat(x[p * step])
+                s = std.simd.f32x8.fma(scale, std.simd.f32x8.load_slice(b, p * ldb + j), s)
+                t = std.simd.f32x8.fma(scale, std.simd.f32x8.load_slice(b, p * ldb + j + 8), t)
+            }
+            let last = std.simd.f32x8.splat(alpha)
+            std.simd.f32x8.store_slice(std.simd.f32x8.fma(last, s, std.simd.f32x8.load_slice(c, j)), mut c, j)
+            std.simd.f32x8.store_slice(std.simd.f32x8.fma(last, t, std.simd.f32x8.load_slice(c, j + 8)), mut c, j + 8)
+            j += 16
         }
-        while i < n {
-            y[i] = scale.fma(from[i], y[i])
-            i += 1
+        while j + 8 <= n {
+            let s = std.simd.f32x8.splat(0.0f32)
+            for p in 0..k {
+                let scale = std.simd.f32x8.splat(x[p * step])
+                s = std.simd.f32x8.fma(scale, std.simd.f32x8.load_slice(b, p * ldb + j), s)
+            }
+            let last = std.simd.f32x8.splat(alpha)
+            std.simd.f32x8.store_slice(std.simd.f32x8.fma(last, s, std.simd.f32x8.load_slice(c, j)), mut c, j)
+            j += 8
+        }
+        while j + 4 <= n {
+            let s = std.simd.f32x4.splat(0.0f32)
+            for p in 0..k {
+                let scale = std.simd.f32x4.splat(x[p * step])
+                s = std.simd.f32x4.fma(scale, std.simd.f32x4.load_slice(b, p * ldb + j), s)
+            }
+            let last = std.simd.f32x4.splat(alpha)
+            std.simd.f32x4.store_slice(std.simd.f32x4.fma(last, s, std.simd.f32x4.load_slice(c, j)), mut c, j)
+            j += 4
+        }
+        while j < n {
+            let s = 0.0f32
+            for p in 0..k { s = x[p * step].fma(b[p * ldb + j], s) }
+            c[j] = alpha.fma(s, c[j])
+            j += 1
         }
     }
     @inline(never) @overflow(wrap)
@@ -241,7 +291,7 @@ priv fn accumulate_product<T: Kernel + Copy + std.Storable>(
     a: Operand<T>, b: Operand<T>, m: u64, n: u64, k: u64, alpha: T, mut c: [T], ldc: u64,
 ) {
     // Vectors cannot pay for themselves on a handful of values.
-    if m <= 2 && n <= 2 && k <= 2 {
+    if m <= 3 && n <= 3 && k <= 3 {
         for i in 0..m {
             for j in 0..n {
                 let total = Kernel.zero<T>()
@@ -263,11 +313,7 @@ priv fn accumulate_large<T: Kernel + Copy + std.Storable>(
     if b.col == 1 && m.to_f64() * n.to_f64() * k.to_f64() < PACK_FROM.to_f64() {
         for i in 0..m {
             let at = i * ldc
-            for p in 0..k {
-                let scale = Kernel.times<T>(alpha, a.data[i * a.row + p * a.col])
-                let first = p * b.row
-                Kernel.add_row<T>(scale, b.data[first..first + n], mut c[at..at + n])
-            }
+            Kernel.row_product<T>(alpha, a.data[i * a.row..], a.col, k, b.data, b.row, mut c[at..at + n])
         }
         return
     }

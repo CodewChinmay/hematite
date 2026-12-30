@@ -401,4 +401,18 @@ remains mandatory.
   The digits package also exports one symbol for the browser build, which this program does not use.
 - **Migration.** `tools/migrate_v03.py` rewrites the v0.2.0 examples. Seven programs print the same bytes as under v0.2.0 and the
   migrated example tests pass.
-- Not done yet: hosted CI timings for f32, older Blood toolchains, and the v0.3.0 release.
+- Not done yet: older Blood toolchains and the v0.3.0 release.
+
+## 2026-12-30 · 23:50 · Tiny products on hosted machines
+
+- [CI on 73874c8](https://github.com/desboisGIT/hematite/actions/runs/52843844604) passed on both systems. f32
+  arithmetic took 0.32 to 0.51 of the f64 time on a Xeon 6973P-C and 0.33 to 0.58 on a virtual M1. Portable f64 products at
+  n = 512 were 47 and 28 times as fast as `blas.Ref`.
+- **Miss.** The speed limit for sizes 1 to 64 is written for the M4, where only 1 × 1 f32 misses it. On the Xeon
+  more sizes did: f64 at n = 1 and 3 (66 ns against 38), and f32 at 1 to 4 and 6. On the M1, 1 × 1 f32 did.
+- On the M1, two of 30 f64 workloads were over the 10% limit against v0.2: `add` at 1024 (1.25) and `copy_t` at 1024 (1.16).
+  The M4 and the Xeon stayed within 1.09 and 1.05. Not explained yet.
+- **Cause.** Small products loaded and stored the output row at every step. They now keep sums in registers
+  and write each row once. The simple loop covers sizes up to 3, and packing starts at 8,192 multiplications.
+  On the M4, f64 at n = 8 went from 187 to 85 ns, n = 12 from 426 to 212, and f32 at n = 16 from 394 to about 300.
+  Trying 20,000 and 40,000 as the packing limit made n = 24 and 27 slower.
