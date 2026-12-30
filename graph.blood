@@ -352,7 +352,15 @@ priv fn pull_math<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, s:
         },
         .Clip => {
             let inside = g.value(a)?.compare(.Eq, g.value(y)?)?
-            g.where(inside, s, number(mut g, 0.0))?
+            // A clipped lane must stay inactive even through a singular earlier operation.
+            let zero = number(mut g, 0.0)
+            let live = if support is .Some(n) { n } else { number(mut g, 1.0) }
+            let mask = g.masks.len()
+            g.masks.push(inside)
+            let selected = choose(mut g, mask, s, zero)?
+            let active = choose(mut g, mask, live, zero)?
+            pass_selected(mut g, a, selected, .Some(active), mut slopes)?
+            return
         },
         .Pow { exponent } => {
             // x^0 is constant even at zero, where 0 * x^-1 would be NaN.

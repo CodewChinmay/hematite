@@ -563,3 +563,40 @@ test "masked products keep active zero times infinity and exclude inactive singu
         assert g.value(mixed[1])?.as_slice() == .Some([0.0, 0.0, 0.0, 2.0])
     }
 }
+
+test "clip outside bounds blocks singular upstream derivative" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let x = g.input(Tensor.scalar<f64>(1000.0).view())
+        let y = g.clip(g.exp(x)?, -1.0, 1.0)?
+        assert g.value(y)?.get([])? == 1.0
+        let d = g.gradient(y, [x])?[0]
+        assert g.value(d)?.get([])? == 0.0
+    }
+}
+
+test "clip blocks an infinite product factor" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let a = g.input(View.from_slice<f64>([2, 1], [1.0, 1.0])?)
+        let b = g.input(View.from_slice<f64>([1, 2], [std.f64.INFINITY, 0.5])?)
+        let p = g.matmul(a, b)?
+        let y = g.sum(g.clip(p, -1.0, 1.0)?)?
+        let d = g.gradient(y, [a])?[0]
+        assert g.value(d)?.as_slice() == .Some([0.5, 0.5])
+    }
+}
+
+test "clip intersects a later choice and preserves curvature inside the bounds" {
+    provide { Portable } {
+        let g = Graph.new<f32>()
+        let x = g.input(View.from_slice<f32>([3], [0.0, 4.0, 16.0])?)
+        let y = g.clip(g.sqrt(x)?, 0.0, 3.0)?
+        let mask = Mask.from_vec([3], [false, true, true])?
+        let loss = g.sum(g.where(mask, y, g.input(Tensor.scalar<f32>(0.0).view()))?)?
+        let d = g.gradient(loss, [x])?[0]
+        assert g.value(d)?.as_slice() == .Some([0.0, 0.25, 0.0])
+        let dd = g.gradient(g.sum(d)?, [x])?[0]
+        assert g.value(dd)?.as_slice() == .Some([0.0, -0.03125, 0.0])
+    }
+}
