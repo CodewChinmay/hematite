@@ -1,0 +1,194 @@
+namespace hematite
+
+/// One value in a `Graph`. It is cheap to copy, and only means something in the graph that returned it.
+@derive(Copy)
+pub struct Node { priv at: u64 }
+
+// How a value was made. To add an operation, add a step here, list its inputs in `needs_any`
+// and write its rule in `pull`. A rule uses graph operations only, so it can be differentiated again.
+@derive(Copy)
+priv enum Step {
+    Input
+    Pair { op: Binary, a: Node, b: Node }
+    Negate { a: Node }
+    Power { a: Node, exponent: f64 }
+    SumTo { a: Node }
+    Spread { a: Node }
+}
+
+priv struct Entry<T> {
+    value: Tensor<T>
+    step: Step
+}
+
+/// Records array operations as they run, so that `gradient` can follow them backwards.
+/// It owns every value, and memory is freed when the graph is dropped.
+pub struct Graph<T> { priv entries: Vec<Entry<T>> }
+
+/// An empty graph for f32 or f64 values. Make a new one for each training step.
+pub fn Graph.new<T: Element + Copy + std.Storable>() -> Graph<T> { Graph { entries: [] } }
+
+/// Copy an array into the graph.
+pub fn Graph.input<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: View<T>) -> Node { record(mut g, x.to_tensor(), .Input) }
+
+/// The array behind a node. Fails with `UnknownNode` when the graph has no such node.
+pub fn Graph.value<T: Element + Copy + std.Storable>(g: Graph<T>, n: Node) -> View<T> fails { Error } {
+    if n.at >= g.entries.len() { fail .UnknownNode }
+    g.entries[n.at].value.view()
+}
+
+/// Elementwise a + b. Shapes broadcast.
+pub fn Graph.add<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, b: Node) -> Node fails { Error } { pair(mut g, a, .Add, b)? }
+/// Elementwise a - b. Shapes broadcast.
+pub fn Graph.sub<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, b: Node) -> Node fails { Error } { pair(mut g, a, .Sub, b)? }
+/// Elementwise a * b. Shapes broadcast.
+pub fn Graph.mul<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, b: Node) -> Node fails { Error } { pair(mut g, a, .Mul, b)? }
+/// Elementwise a / b. Shapes broadcast. Dividing by zero gives an infinity or NaN, here and in the gradient.
+pub fn Graph.div<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, b: Node) -> Node fails { Error } { pair(mut g, a, .Div, b)? }
+
+/// Each element with its sign changed.
+pub fn Graph.neg<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } {
+    let minus = Tensor.scalar<T>(Element.narrow<T>(-1.0))
+    let y = g.value(a)?.mul(minus.view())?
+    record(mut g, y, .Negate { a })
+}
+
+/// Each element raised to one fixed exponent, which has no gradient of its own.
+pub fn Graph.pow<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, exponent: T) -> Node fails { Error } {
+    let y = g.value(a)?.pow(exponent)
+    record(mut g, y, .Power { a, exponent: Element.wide<T>(exponent) })
+}
+
+/// The sum of all elements, as one value.
+pub fn Graph.sum<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } {
+    let y = Tensor.scalar<T>(g.value(a)?.sum())
+    record(mut g, y, .SumTo { a })
+}
+
+/// The gradient of `loss`, which must hold one value, for each of the `wanted` nodes. Each result has the shape
+/// of its node, and is zero where the loss does not depend on it. The results are nodes, so they can be differentiated too.
+pub fn Graph.gradient<T: Element + Copy + std.Storable>(mut g: Graph<T>, loss: Node, wanted: [Node]) -> Vec<Node> fails { Error } {
+    let size = g.value(loss)?.len()
+    if size != 1 { fail .NotOneValue { size } }
+    for n in wanted { g.value(n)? }
+    let before = g.entries.len()
+    try { backward(mut g, loss, wanted)? } catch {
+        e => {
+            g.entries.truncate(before)
+            fail e
+        }
+    }
+}
+
+priv fn record<T: Element + Copy + std.Storable>(mut g: Graph<T>, move value: Tensor<T>, step: Step) -> Node {
+    g.entries.push(Entry { value, step })
+    Node { at: g.entries.len() - 1 }
+}
+
+priv fn pair<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, op: Binary, b: Node) -> Node fails { Error } {
+    let y = combine(g.value(a)?, op, g.value(b)?)?
+    record(mut g, y, .Pair { op, a, b })
+}
+
+priv fn number<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: f64) -> Node { record(mut g, Tensor.scalar<T>(Element.narrow<T>(x)), .Input) }
+
+// Undo broadcasting by adding up the axes that `shape` does not have or has with length one.
+priv fn sum_to<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, shape: [u64]) -> Node fails { Error } {
+    if std.slice.eq(g.value(a)?.shape(), shape) { return a }
+    let y = g.value(a)?.to_tensor()
+    let extra = y.rank() - shape.len()
+    for axis in 0..y.rank() {
+        if axis < extra || shape[axis - extra] != y.dims[axis] { y = y.view().reduce_axis(axis.to_i64(), .Sum, .Keep)? }
+    }
+    y.reshape(shape)?
+    record(mut g, y, .SumTo { a })
+}
+
+priv fn widen<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, shape: [u64]) -> Node fails { Error } {
+    if std.slice.eq(g.value(a)?.shape(), shape) { return a }
+    let y = g.value(a)?.broadcast_to(shape)?.to_tensor()
+    record(mut g, y, .Spread { a })
+}
+
+priv fn needs_any(step: Step, needed: [bool]) -> bool {
+    match step {
+        .Input => false,
+        .Pair { a, b } => needed[a.at] || needed[b.at],
+        .Negate { a } => needed[a.at],
+        .Power { a } => needed[a.at],
+        .SumTo { a } => needed[a.at],
+        .Spread { a } => needed[a.at],
+    }
+}
+
+// Inputs always come before the values made from them, so one pass each way is enough.
+priv fn backward<T: Element + Copy + std.Storable>(mut g: Graph<T>, loss: Node, wanted: [Node]) -> Vec<Node> fails { Error } {
+    let count = loss.at + 1
+    let needed = Vec.filled(count, false)
+    for n in wanted { if n.at < count { needed[n.at] = true } }
+    for i in 0..count { if needs_any(g.entries[i].step, needed) { needed[i] = true } }
+    let slopes: Vec<Option<Node>> = Vec.filled(count, .None)
+    let one = g.value(loss)?.ones_like()
+    slopes[loss.at] = .Some(record(mut g, one, .Input))
+    for k in 0..count {
+        let at = loss.at - k
+        if needed[at] && slopes[at] is .Some(s) { pull(mut g, Node { at }, s, needed, mut slopes)? }
+    }
+    let out: Vec<Node> = []
+    for n in wanted {
+        if n.at < count && slopes[n.at] is .Some(s) {
+            out.push(s)
+        } else {
+            let zero = g.value(n)?.zeros_like()
+            out.push(record(mut g, zero, .Input))
+        }
+    }
+    out
+}
+
+// Pass the slope `s` of the value `y` on to the inputs of `y`.
+priv fn pull<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, s: Node, needed: [bool], mut slopes: Vec<Option<Node>>) fails { Error } {
+    match g.entries[y.at].step {
+        .Input => {},
+        .Pair { op, a, b } => {
+            if needed[a.at] {
+                let t = match op {
+                    .Add => s,
+                    .Sub => s,
+                    .Mul => g.mul(s, b)?,
+                    .Div => g.div(s, b)?,
+                }
+                give(mut g, a, t, mut slopes)?
+            }
+            if needed[b.at] {
+                let t = match op {
+                    .Add => s,
+                    .Sub => g.neg(s)?,
+                    .Mul => g.mul(s, a)?,
+                    .Div => g.neg(g.mul(g.div(s, b)?, y)?)?,
+                }
+                give(mut g, b, t, mut slopes)?
+            }
+        },
+        .Negate { a } => give(mut g, a, g.neg(s)?, mut slopes)?,
+        .Power { a, exponent } => {
+            // x^0 is one everywhere. Its slope is zero, including at zero, where 0 * x^-1 would be NaN.
+            if exponent != 0.0 {
+                let steep = g.mul(g.pow(a, Element.narrow<T>(exponent - 1.0))?, number(mut g, exponent))?
+                give(mut g, a, g.mul(s, steep)?, mut slopes)?
+            }
+        },
+        .SumTo { a } => {
+            let shape = g.value(a)?.shape().to_vec()
+            give(mut g, a, widen(mut g, s, shape)?, mut slopes)?
+        },
+        .Spread { a } => give(mut g, a, s, mut slopes)?,
+    }
+}
+
+// Add a slope to what a node already received, after undoing any broadcasting.
+priv fn give<T: Element + Copy + std.Storable>(mut g: Graph<T>, to: Node, s: Node, mut slopes: Vec<Option<Node>>) fails { Error } {
+    let shape = g.value(to)?.shape().to_vec()
+    let part = sum_to(mut g, s, shape)?
+    slopes[to.at] = if slopes[to.at] is .Some(old) { .Some(g.add(old, part)?) } else { .Some(part) }
+}

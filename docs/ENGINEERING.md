@@ -453,3 +453,15 @@ remains mandatory.
   can only forward its errors as `fails E`, and a user's function may call `matmul` when the caller provides `blas`.
 - The join prompt appears in JOIN.md, the README and the page. `make check-docs` now fails if they differ. Its link has no
   `.md`, because X shortens longer paths and a copied prompt would point nowhere.
+
+## 2026-12-30 · 23:16 · Gradients of array arithmetic
+
+- **Contract change.** Graph inputs were planned as variables and constants. `gradient` already receives the nodes it is asked for, so it can
+  work out what depends on them. One kind of input is simpler, and asking for the gradient of a constant can no longer give a
+  silent zero. `shape` is gone too, because `value(n)?.shape()` does the same.
+- **Checks.** First and second derivatives match central differences for eight broadcast patterns in both orders, for seven exponents
+  and for random formulas that reuse values. `validation/gradients.py` adds up the slopes in exact fractions for 20 shape pairs and
+  six formulas.
+- **Planted faults.** Six were each caught by at least two tests: a kept sign, the wrong factor, a missing factor in a quotient and in a power, a
+  length-one axis that is not summed, and a second use that replaces the first.
+- `x^0` needed its own case: the general rule gives 0 * x^-1, which is NaN at zero.

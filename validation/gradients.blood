@@ -1,0 +1,51 @@
+// Gradients for gradients.py to check. Writes NPY arrays, each preceded by its
+// length as eight little-endian bytes: a, b, weights, then da and db for each operation.
+namespace validation.gradients
+
+fn put<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, x: hematite.View<T>) fails { hematite.Error } {
+    let bytes = x.to_npy()?
+    out.push_u64_le(bytes.len())
+    out.push_bytes(bytes)
+}
+
+fn probe<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, left: [u64], right: [u64], mut rng: std.rand.Rng) fails { hematite.Error } {
+    let half = hematite.Tensor.scalar<T>(hematite.Element.narrow<T>(0.5))
+    let a = hematite.Tensor.normal<T>(left, mut rng)?
+    let b = hematite.Tensor.uniform<T>(right, mut rng)?.view().add(half.view())?
+    let shape = hematite.broadcast_shape(left, right)?
+    let w = hematite.Tensor.normal<T>(shape, mut rng)?
+    put(mut out, a.view())?
+    put(mut out, b.view())?
+    put(mut out, w.view())?
+    for op in 0..6 {
+        let g = hematite.Graph.new<T>()
+        let x = g.input(a.view())
+        let y = g.input(b.view())
+        let z = match op {
+            0 => g.add(x, y)?,
+            1 => g.sub(x, y)?,
+            2 => g.mul(x, y)?,
+            3 => g.div(x, y)?,
+            4 => g.add(g.neg(x)?, g.pow(y, hematite.Element.narrow<T>(-2.0))?)?,
+            _ => g.mul(g.pow(x, hematite.Element.narrow<T>(3.0))?, g.div(x, y)?)?,
+        }
+        let loss = g.sum(g.mul(z, g.input(w.view()))?)?
+        for s in g.gradient(loss, [x, y])? { put(mut out, g.value(s)?)? }
+    }
+}
+
+pub fn main() fails { std.sys.IoError, hematite.Error } {
+    provide { std.sys.Host } {
+        let rng = std.rand.seeded(20261230)
+        let out: Vec<u8> = []
+        for (left, right) in shapes() {
+            probe<f64>(mut out, left, right, mut rng)?
+            probe<f32>(mut out, left, right, mut rng)?
+        }
+        std.sys.Stdio.write_out(out)?
+    }
+}
+
+fn shapes() -> Vec<(Vec<u64>, Vec<u64>)> {
+    [([], []), ([5], []), ([], [5]), ([4, 5], [5]), ([4, 1], [5]), ([3, 1, 5], [4, 1]), ([1, 6], [7, 6]), ([1], [1]), ([0, 2], [2]), ([2, 3, 4], [2, 3, 4])]
+}
