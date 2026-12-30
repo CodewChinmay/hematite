@@ -1,4 +1,4 @@
-"""Compare gradients with exact arithmetic.
+"""Compare gradients with exact arithmetic and NumPy math functions.
 
 For each operation the loss is sum(weights * op(a, b)). Its slopes are added up
 here one output element at a time in exact fractions, so broadcasting and the
@@ -81,6 +81,35 @@ def check_products(out, worst):
             compare(db, at, total(np.matmul(qa, e) * qw), total(np.matmul(abs(qa), e) * abs(qw)), worst, ("matmul b", a.shape, b.shape))
 
 
+def check_math(out, worst):
+    for case in range(CASES):
+        a, b, w = (next(out) for _ in range(3))
+        assert a.dtype == b.dtype == w.dtype == np.dtype("f8" if case % 2 == 0 else "f4")
+        assert a.shape == b.shape == w.shape
+        x = a.astype(np.float64)
+        rules = {
+            "exp": np.exp(x), "expm1": np.exp(x), "log": 1 / x,
+            "log1p": 1 / (1 + x), "sqrt": 0.5 / np.sqrt(x),
+            "sin": np.cos(x), "cos": -np.sin(x), "tan": 1 / np.cos(x)**2,
+            "abs": np.sign(b), "clip": np.abs(b) <= 0.5,
+        }
+        for name, slope in rules.items():
+            got = next(out)
+            assert got.shape == a.shape and got.dtype == a.dtype
+            for at in np.ndindex(a.shape):
+                want = Q(float(w[at])) * Q(float(slope[at]))
+                compare(got, at, want, abs(want), worst, (name, case))
+        other, weights, dx, dy = (next(out) for _ in range(4))
+        assert weights.shape == np.broadcast_shapes(a.shape, other.shape)
+        mask = np.broadcast_to(b > 0, weights.shape)
+        for branch, got, v in [(True, dx, a), (False, dy, other)]:
+            assert got.shape == v.shape and got.dtype == v.dtype == a.dtype
+            terms = np.where(mask == branch, exact(weights), Q(0))
+            for at, e in units(v.shape):
+                part = terms * e
+                compare(got, at, total(part), total(abs(part)), worst, ("where", case, branch))
+
+
 def check_reductions(out, worst):
     seen = 0
     while (x := next(out, None)) is not None:
@@ -131,8 +160,10 @@ def main():
                 for at in np.ndindex(x.shape):
                     compare(got, at, slope[at], size[at], worst, (name, "ab"[side], a.shape, b.shape))
     check_products(out, worst)
+    check_math(out, worst)
     check_reductions(out, worst)
     print(f"gradients: {CASES} shape pairs with {len(RULES)} formulas, {PRODUCTS} products and {REDUCTIONS} reductions agree with exact fractions; "
+          f"{CASES} math and choice cases agree with NumPy; "
           + ", ".join(f"{d} error at most {e:.1e} (limit {LIMIT[d]:.0e})" for d, e in worst.items()))
 
 
