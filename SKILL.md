@@ -5,8 +5,8 @@ description: Add or use f64 arrays in Blood (.blood) code with the Hematite pack
 
 # Hematite
 
-CPU f64 arrays for Blood. Tested on Blood 0.0.28 only, so check the project's
-`toolchain` pin before adding it. Do not raise that pin without asking.
+CPU f64 arrays for Blood. CI covers Blood 0.0.28. v0.1.0 also passed local checks
+on macOS arm64 with 0.0.23, 0.0.25 and 0.0.26. Keep the project's `toolchain` pin.
 
 ## Add it to a project
 
