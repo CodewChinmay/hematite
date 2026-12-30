@@ -19,6 +19,9 @@ build:
 
 examples: | build
 	awk '/^```blood$$/{code=1; next} /^```$$/{code=0} code' README.md | diff -u examples/main.blood -
+	awk '/^```blood$$/{code=1; next} /^```$$/{code=0} code' skills/hematite/SKILL.md | sed 's/^namespace demo$$/namespace examples.predict/' | diff -u examples/predict.blood -
+	blood build --frozen examples.predict.main -o build/predict
+	./build/predict
 	blood build --frozen examples.main -o build/center
 	./build/center
 	blood build --frozen examples.views.main -o build/views

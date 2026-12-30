@@ -1,7 +1,7 @@
 # Hematite
 
 [![CI](https://github.com/desboisGIT/hematite/actions/workflows/ci.yml/badge.svg)](https://github.com/desboisGIT/hematite/actions/workflows/ci.yml)
-[API](docs/API.md) · [Cookbook](docs/COOKBOOK.md) · [Examples](examples) · [Benchmarks](benchmarks/README.md) · [Agent guide](SKILL.md) · [Engineering log](docs/ENGINEERING.md)
+[API](docs/API.md) · [Cookbook](docs/COOKBOOK.md) · [Examples](examples) · [Benchmarks](benchmarks/README.md) · [Agent skill](skills/hematite/SKILL.md) · [Engineering log](docs/ENGINEERING.md)
 
 Hematite is a CPU tensor library for [Blood](https://github.com/anomalyco/blood).
 Use it to work with double-precision arrays, take strided views of existing
@@ -32,6 +32,10 @@ blood pkg add github:desboisGIT/hematite@v0.1.0
 The core requires no host capabilities or FFI. For the matrix example below,
 also run `blood pkg add blas` so your code can name the provider directly.
 Commit the generated `package.lock`.
+
+Using a coding agent? Give it the [Hematite skill](skills/hematite/SKILL.md) with
+`npx skills add desboisGIT/hematite`. It covers installation, a complete
+program and fixes for common compiler errors.
 
 ## Center a data matrix
 
