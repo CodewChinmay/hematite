@@ -1,4 +1,4 @@
 Workspace {
-    members: [".", "examples", "validation"]
+    members: [".", "examples", "validation", "benchmarks"]
     toolchain: "0.0.28"
 }

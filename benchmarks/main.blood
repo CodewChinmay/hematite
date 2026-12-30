@@ -1,0 +1,116 @@
+namespace benchmarks
+
+@derive(Copy, std.Eq)
+priv enum Work { Add, Allocate, Row, Reverse, Sum, Matmul, Direct }
+
+priv fn work(name: str) -> Work {
+    match name {
+        "add" => .Add,
+        "allocate" => .Allocate,
+        "row" => .Row,
+        "reverse" => .Reverse,
+        "sum" => .Sum,
+        "matmul" | "reference" => .Matmul,
+        "direct" => .Direct,
+        _ => {
+            assert false
+            .Add
+        },
+    }
+}
+
+// Dyadic fractions keep every expected value exact at the measured sizes.
+priv fn input(n: u64, modulus: u64) -> hematite.Tensor fails { hematite.Error } {
+    let a = hematite.Tensor.zeros([n, n])?
+    let data = a.as_slice_mut()
+    for i in 0..data.len() {
+        data[i] = ((i % modulus).to_f64() - (modulus / 2).to_f64()) * 0.125
+    }
+    a
+}
+
+@inline(never)
+priv fn step(op: Work, x: hematite.View, y: hematite.View, mut z: hematite.Tensor) -> f64
+    needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    match op {
+        .Add | .Row | .Reverse => x.apply_into(.Add, y, mut z)?,
+        .Allocate => { z = x.add(y)? },
+        .Sum => { return x.sum().black_box() },
+        .Matmul => x.matmul_into(y, mut z)?,
+        .Direct => {
+            let n = x.shape()[0]
+            let .Some(a) = x.as_slice() else { return std.f64.NAN }
+            let .Some(b) = y.as_slice() else { return std.f64.NAN }
+            blas.Blas.dgemm(.NoTrans, .NoTrans, n, n, n, 1.0, a, n, b, n, 0.0, mut z.as_slice_mut(), n)?
+        },
+    }
+    z.as_slice()[0].black_box()
+}
+
+// Independently check the entire result once before any timed calls.
+priv fn verify(op: Work, a: [f64], b: [f64], z: [f64], n: u64, first: f64) {
+    if op == .Sum {
+        let total = 0.0
+        for x in a { total += x }
+        assert total == first
+        return
+    }
+    assert first == z[0]
+    for i in 0..n {
+        for j in 0..n {
+            let at = i * n + j
+            let expected = 0.0
+            match op {
+                .Add | .Allocate => { expected = a[at] + b[at] },
+                .Row => { expected = a[at] + b[j] },
+                .Reverse => { expected = a[i * n + n - 1 - j] + b[at] },
+                .Matmul | .Direct => {
+                    for k in 0..n { expected += a[i * n + k] * b[k * n + j] }
+                },
+                .Sum => { assert false },
+            }
+            assert z[at] == expected
+        }
+    }
+}
+
+priv fn measure(op: Work, n: u64, iterations: u64, samples: u64)
+    needs { std.sys.Stdio, blas.Blas } fails { hematite.Error, blas.Error, std.sys.IoError } {
+    let a = input(n, 17)?
+    let b = input(n, 13)?
+    let z = hematite.Tensor.zeros([n, n])?
+    let x = if op == .Reverse { a.view().slice(1, hematite.Slice { step: -1 })? } else { a.view() }
+    let y = if op == .Row { b.view().select(0, 0)? } else { b.view() }
+    let first = step(op, x, y, mut z)?
+    verify(op, a.as_slice(), b.as_slice(), z.as_slice(), n, first)
+    for i in 0..3 {
+        let _ = step(op, x, y, mut z)?
+    }
+    for sample in 0..samples {
+        let allocs = std.perf.heap_allocs()
+        let start = std.perf.now_ns()
+        for i in 0..iterations {
+            let _ = step(op, x, y, mut z)?
+        }
+        let elapsed = std.perf.now_ns() - start
+        let count = std.perf.heap_allocs() - allocs
+        std.sys.Stdio.write_out("$elapsed $count\n")?
+    }
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow, hematite.Error, blas.Error } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        assert args.len() == 4
+        let op = work(args[0])
+        let n = std.num.parse_u64(args[1])?
+        let iterations = std.num.parse_u64(args[2])?
+        let samples = std.num.parse_u64(args[3])?
+        assert n >= 1 && n <= 4096 && iterations > 0 && samples > 0
+        if args[0] == "reference" {
+            provide { blas.Ref } { measure(op, n, iterations, samples)? }
+        } else {
+            provide { blas.cblas.Sys, blas.cblas.Live } { measure(op, n, iterations, samples)? }
+        }
+    }
+}
