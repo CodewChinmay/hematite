@@ -1,0 +1,50 @@
+namespace hematite
+
+test "mask selection broadcasts three different shapes without arithmetic on either branch" {
+    let m = Mask.from_vec([2, 1, 1], [true, false])?
+    let yes = Tensor.from_vec([1, 2], [-0.0, 1.0])?
+    let no = Tensor.from_vec([3, 1], [std.f64.NAN, 4.0, 5.0])?
+    let z = m.where(yes.view(), no.view())?
+    assert z.shape().to_vec() == [2, 3, 2]
+    assert z.get([0, 0, 0])?.to_bits() == std.f64.SIGN
+    assert z.get([0, 2, 1])? == 1.0
+    assert z.get([1, 0, 1])?.is_nan()
+    assert z.get([1, 2, 0])? == 5.0
+    assert m.get([-2, 0, 0])?
+    assert (try m.get([2, 0, 0])) is .Err(.Index)
+    assert (try Mask.from_vec([2], [true])) is .Err(.Length)
+    let bad = Mask.from_vec([3], [false, true, true])?
+    assert (try bad.where(yes.view(), no.view())) is .Err(.Broadcast)
+}
+
+test "IEEE classifications and comparisons distinguish infinity and NaN" {
+    let x = Tensor.from_vec([4], [-0.0, 2.0, std.f64.INFINITY, std.f64.NAN])?
+    let a = x.view().slice(0, Slice { step: -1 })?
+    let b = Tensor.scalar(0.0)
+    assert a.is_nan().as_slice().to_vec() == [true, false, false, false]
+    assert a.is_finite().count_true() == 2
+    assert a.compare(.Eq, b.view())?.as_slice().to_vec() == [false, false, false, true]
+    assert a.compare(.Ne, a)?.count_true() == 1
+    assert !a.compare(.Lt, b.view())?.any()
+    assert a.compare(.Le, b.view())?.count_true() == 1
+    assert a.compare(.Gt, b.view())?.count_true() == 2
+    assert a.compare(.Ge, b.view())?.count_true() == 3
+    let empty = Tensor.zeros([3, 0])?
+    let m = empty.view().is_finite()
+    assert !m.any() && m.all()
+    assert m.where(b.view(), b.view())?.shape().to_vec() == [3, 0]
+    assert (try a.compare(.Gt, empty.view())) is .Err(.Broadcast)
+}
+
+test "comparison and selection are broadcast maximum on finite inputs" (seed: u64, mut t: std.Tape) {
+    let m = t.pick(9)
+    let n = t.pick(9)
+    let a = Tensor.iota([m, 1])?
+    let b = Tensor.iota([n])?
+    let mask = a.view().compare(.Ge, b.view())?
+    let out = mask.where(a.view(), b.view())?
+    assert mask.shape().to_vec() == [m, n]
+    for i in 0..m {
+        for j in 0..n { assert out.as_slice()[i * n + j] == std.num.max(i, j).to_f64() }
+    }
+}

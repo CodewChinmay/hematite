@@ -11,28 +11,8 @@ import subprocess
 
 import numpy as np
 
-
-def operand(data, order=None, span=None):
-    """Return a serialized input and the independently transformed NumPy view."""
-    base = np.asarray(data, dtype=np.float64)
-    if order is None:
-        order = list(range(base.ndim))
-    view = base.transpose(order)
-    if span is not None:
-        key = [slice(None)] * base.ndim
-        key[span["axis"]] = slice(span["start"], span["stop"], span["step"])
-        view = view[tuple(key)]
-    return dict(shape=list(base.shape), bits=base.ravel().view(np.uint64).tolist(),
-                order=order, span=span), view
-
-
-ZERO = operand(0.0)
-
-
-def case(op, a, expected, b=ZERO, *, axis=0, keep=False, check="exact"):
-    want = np.asarray(expected, dtype=np.float64)
-    spec = dict(op=op, left=a[0], right=b[0], axis=axis, keep=keep, target=list(want.shape))
-    return spec, want, check
+from oracles import case, operand
+from science import scientific_cases
 
 
 def corpus(seed, rounds):
@@ -193,16 +173,32 @@ def precision_cases():
 def validate(got, expected, check):
     if tuple(got["shape"]) != expected.shape:
         raise AssertionError(f'wrong shape {got["shape"]}, expected {expected.shape}')
-    actual = np.asarray(got["bits"], dtype=np.uint64).view(np.float64).reshape(expected.shape)
+    bits = np.asarray(got["bits"], dtype=np.uint64).reshape(expected.shape)
+    if check == "uint":
+        np.testing.assert_array_equal(bits, expected, strict=True)
+        return
+    actual = bits.view(np.float64)
     if check == "close":
         if not np.all(np.isfinite(actual)):
             raise AssertionError("unexpected nonfinite output")
         np.testing.assert_allclose(actual, expected, rtol=1e-12, atol=1e-12, equal_nan=False)
+    elif check == "ieee":
+        np.testing.assert_array_equal(np.isfinite(actual), np.isfinite(expected))
+        np.testing.assert_array_equal(np.isnan(actual), np.isnan(expected))
+        np.testing.assert_allclose(actual, expected, rtol=1e-12, atol=1e-12, equal_nan=True)
+        zeros = expected == 0
+        np.testing.assert_array_equal(actual[zeros].view(np.uint64), expected[zeros].view(np.uint64))
+    elif check == "moment":
+        if not np.all(np.isfinite(actual)):
+            raise AssertionError("unexpected nonfinite moment")
+        np.testing.assert_array_max_ulp(actual, expected, maxulp=16)
     elif check == "fsum":
         if not math.isclose(actual.item(), expected.item(), rel_tol=0.0,
                             abs_tol=2 * math.ulp(expected.item())):
             raise AssertionError(f"sum {actual} differs from math.fsum {expected}")
     else:
+        if check != "exact":
+            raise ValueError(f"unknown comparison {check}")
         # NaN payloads are unspecified. Compare all remaining bits including signed zero.
         nan = np.isnan(expected)
         np.testing.assert_array_equal(np.isnan(actual), nan)
@@ -214,28 +210,39 @@ def main():
     parser.add_argument("--binary", type=Path, default=Path("build/validate"))
     parser.add_argument("--seed", type=int, default=20261230)
     parser.add_argument("--rounds", type=int, default=128)
-    parser.add_argument("--grid", action="store_true", help="run the fixed boundary sweep")
+    kind = parser.add_mutually_exclusive_group()
+    kind.add_argument("--science", action="store_true", help="run the v0.2 cases")
+    kind.add_argument("--grid", action="store_true", help="run the fixed boundary sweep")
+    parser.add_argument("--min-distinct", type=int, default=0, help="require unique serialized cases")
     parser.add_argument("--case", type=int, help="replay a single zero-based corpus index")
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("--rounds must be positive")
-    suite = grid() if args.grid else corpus(args.seed, args.rounds)
+    generator = scientific_cases if args.science else corpus
+    suite = grid() if args.grid else generator(args.seed, args.rounds)
     replay = "--grid" if args.grid else f"--seed {args.seed} --rounds {args.rounds}"
+    if args.science:
+        replay = "--science " + replay
     cases = enumerate(suite)
     if args.case is not None:
         if args.case < 0:
             parser.error("--case must be nonnegative")
         cases = itertools.islice(cases, args.case, args.case + 1)
     print(f"NumPy {np.__version__}, {replay}")
+    distinct = set()
     counts = {"ref": collections.Counter(), "native": collections.Counter()}
     # Bound the amount of JSON held in both processes, even on long sweeps.
     for batch in itertools.batched(cases, 256):
         for provider, stats in counts.items():
             selected = [(i, s, w, c) for i, (s, w, c) in batch
-                        if provider == "ref" or s["op"] == "matmul"]
+                        if provider == "ref" or s["op"] in ("matmul", "cov_blas", "corr_blas")]
             if not selected:
                 continue
-            payload = "".join(json.dumps(s, separators=(",", ":")) + "\n" for _, s, _, _ in selected)
+            lines = [json.dumps(s, separators=(",", ":")) for _, s, _, _ in selected]
+            if provider == "ref":
+                # A collision can only undercount. Never count replays on native BLAS.
+                distinct.update(map(hash, lines))
+            payload = "\n".join(lines) + "\n"
             run = subprocess.run([args.binary.resolve(), provider], input=payload, text=True,
                                  stdout=subprocess.PIPE, timeout=120)
             rows = run.stdout.splitlines()
@@ -250,6 +257,9 @@ def main():
                 stats[check] += 1
     if not counts["ref"]:
         parser.error("--case outside the corpus")
+    print(f"Distinct input specifications: {len(distinct)}")
+    if len(distinct) < args.min_distinct:
+        raise AssertionError("too few distinct inputs for acceptance run")
     for provider, stats in counts.items():
         if stats:
             print(f"{provider}: {stats.total()} passed {dict(stats)}")

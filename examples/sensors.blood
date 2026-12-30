@@ -1,0 +1,34 @@
+namespace examples.sensors
+
+@derive(std.Json)
+priv struct Report {
+    columns: Vec<str>
+    rows: u64
+    skipped: u64
+    means: Vec<f64>
+    sample_stddev: Vec<f64>
+    peak_abs_z: Vec<f64>
+    correlation: Vec<f64>
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, csv.Error, hematite.Error, examples.table.Problem } {
+    provide { std.sys.Host } {
+        let table = examples.table.read()?
+        let x = table.values.view()
+        let means = x.reduce_axis(0, .Mean, .Keep)?
+        let sd = x.stddev_axis(0, 1, .Keep)?
+        let zero = hematite.Tensor.scalar(0.0)
+        if sd.view().compare(.Eq, zero.view())?.any() { fail examples.table.Problem.ConstantColumn }
+        let centered = x.sub(means.view())?
+        let z = centered.view().div(sd.view())?
+        if !z.view().is_finite().all() || !sd.view().is_finite().all() { fail examples.table.Problem.InvalidData }
+        let peaks = z.view().abs().view().reduce_axis(0, .Max)?
+        let report = Report {
+            columns: table.names,
+            rows: x.shape()[0], skipped: table.skipped,
+            means: means.into_vec(), sample_stddev: sd.into_vec(),
+            peak_abs_z: peaks.into_vec(), correlation: x.correlation()?.into_vec(),
+        }
+        std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
+    }
+}

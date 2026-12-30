@@ -1,0 +1,72 @@
+namespace hematite
+
+/// Dense copy of the input shape filled with a single constant.
+pub fn View.full_like(v: View, value: f64) -> Tensor {
+    Tensor { dims: v.layout.dims.clone(), data: Vec.filled(v.len(), value) }
+}
+
+pub fn View.zeros_like(v: View) -> Tensor { v.full_like(0.0) }
+pub fn View.ones_like(v: View) -> Tensor { v.full_like(1.0) }
+
+// Difference between ordered i64 endpoints, including the full u64 span.
+priv fn distance(lo: i64, hi: i64) -> u64 {
+    if lo < 0 && hi >= 0 { lo.unsigned_abs() + hi.to_u64() } else { (hi - lo).to_u64() }
+}
+
+/// Integer half-open range, converted to f64 only after stepping. Integers
+/// outside [-2^53, 2^53] may round. A step away from stop gives shape [0].
+pub fn Tensor.arange(start: i64, stop: i64, step: i64 = 1) -> Tensor fails { Error } {
+    if step == 0 { fail .ZeroStep }
+    let span: u64 = if step > 0 && stop > start {
+        distance(start, stop)
+    } else if step < 0 && start > stop {
+        distance(stop, start)
+    } else { 0 }
+    let n: u64 = if span == 0 { 0 } else { 1 + (span - 1) / step.unsigned_abs() }
+    let _ = volume([n])?
+    let data = Vec.with_capacity<f64>(n)
+    let value = start
+    for i in 0..n {
+        data.push(value.to_f64())
+        if i + 1 < n { value += step }
+    }
+    Tensor { dims: [n], data }
+}
+
+/// Evenly spaced samples between finite endpoints. A single sample is start.
+pub fn Tensor.linspace(start: f64, stop: f64, n: u64, endpoint: bool = true) -> Tensor fails { Error } {
+    if !start.is_finite() || !stop.is_finite() { fail .InvalidBounds }
+    let _ = volume([n])?
+    let data = Vec.with_capacity<f64>(n)
+    if n > 0 { data.push(start) }
+    if n > 1 {
+        let d = if endpoint { n - 1 } else { n }
+        for i in 1..d {
+            let t = i.to_f64() / d.to_f64()
+            // Avoid overflowing stop - start when signs differ.
+            if (start < 0.0) != (stop < 0.0) {
+                data.push(start * (1.0 - t) + stop * t)
+            } else {
+                data.push(start + (stop - start) * t)
+            }
+        }
+        if endpoint { data.push(stop) }
+    }
+    Tensor { dims: [n], data }
+}
+
+/// Fill in C order from a caller-owned standard Blood random stream, uniform on [0, 1).
+pub fn Tensor.uniform(shape: [u64], mut rng: std.rand.Rng) -> Tensor fails { Error } {
+    let n = volume(shape)?
+    let data = Vec.with_capacity<f64>(n)
+    for i in 0..n { data.push(rng.unit()) }
+    Tensor { dims: shape.to_vec(), data }
+}
+
+/// Standard normal draws in C order. No global or system randomness.
+pub fn Tensor.normal(shape: [u64], mut rng: std.rand.Rng) -> Tensor fails { Error } {
+    let n = volume(shape)?
+    let data = Vec.with_capacity<f64>(n)
+    for i in 0..n { data.push(rng.normal()) }
+    Tensor { dims: shape.to_vec(), data }
+}

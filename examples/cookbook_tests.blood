@@ -44,9 +44,7 @@ test "one column without copying" {
 test "differences between neighbours" {
     let x: Vec<f64> = [1.0, 4.0, 9.0, 16.0]
     let v = hematite.View.from_slice([4], x)?
-    let later = v.slice(0, hematite.Slice { start: .Some(1) })?
-    let earlier = v.slice(0, hematite.Slice { stop: .Some(-1) })?
-    assert later.sub(earlier)?.as_slice() == [3.0, 5.0, 7.0]
+    assert v.diff()?.as_slice() == [3.0, 5.0, 7.0]
 }
 
 test "reuse one output" {
@@ -55,4 +53,102 @@ test "reuse one output" {
     let out = hematite.Tensor.zeros([2, 2])?
     a.view().apply_into(.Add, b.view(), mut out)?
     assert out.as_slice() == [3.0, 3.0, 3.0, 3.0]
+}
+
+test "apply a function to every value" {
+    let x = hematite.Tensor.from_vec([3], [1.0, 4.0, 9.0])?
+    assert x.view().sqrt().as_slice() == [1.0, 2.0, 3.0]
+}
+
+test "standardize columns" {
+    let x = hematite.Tensor.from_vec([3, 2], [1.0, 10.0, 2.0, 20.0, 3.0, 30.0])?
+    let v = x.view()
+    let z = v.sub(v.reduce_axis(0, .Mean, .Keep)?.view())?.view().div(v.stddev_axis(0, 1, .Keep)?.view())?
+    assert z.as_slice() == [-1.0, -1.0, 0.0, 0.0, 1.0, 1.0]
+}
+
+test "largest position in each row" {
+    let x = hematite.Tensor.from_vec([2, 3], [1.0, 7.0, 3.0, 9.0, 2.0, 4.0])?
+    assert x.view().argmax_axis(1)?.as_slice() == [1, 0]
+}
+
+test "replace bad values" {
+    let x = hematite.Tensor.from_vec([3], [1.0, std.f64.NAN, 3.0])?
+    let zero = hematite.Tensor.scalar(0.0)
+    assert x.view().is_finite().where(x.view(), zero.view())?.as_slice() == [1.0, 0.0, 3.0]
+}
+
+test "count values above a limit" {
+    let x = hematite.Tensor.from_vec([4], [1.0, 5.0, 3.0, 8.0])?
+    let limit = hematite.Tensor.scalar(3.0)
+    assert x.view().compare(.Gt, limit.view())?.count_true() == 2
+}
+
+test "running total" {
+    let x = hematite.Tensor.from_vec([4], [1.0, 2.0, 3.0, 4.0])?
+    assert x.view().cumsum()?.as_slice() == [1.0, 3.0, 6.0, 10.0]
+}
+
+test "covariance of columns" {
+    let x = hematite.Tensor.from_vec([3, 2], [1.0, 2.0, 2.0, 4.0, 3.0, 6.0])?
+    assert x.view().covariance()?.as_slice() == [1.0, 2.0, 2.0, 4.0]
+}
+
+test "join rows" {
+    let a = hematite.Tensor.from_vec([1, 2], [1.0, 2.0])?
+    let b = hematite.Tensor.from_vec([2, 2], [3.0, 4.0, 5.0, 6.0])?
+    let c = hematite.concatenate([a.view(), b.view()])?
+    assert c.shape() == [3, 2]
+    assert c.as_slice() == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+}
+
+test "exchange a NumPy file" {
+    let x = hematite.Tensor.from_vec([2, 2], [1.0, 2.0, 3.0, 4.0])?
+    let bytes = x.view().transpose()?.to_npy()?
+    let y = hematite.Tensor.from_npy(bytes)?
+    assert y.shape() == [2, 2]
+    assert y.as_slice() == [1.0, 3.0, 2.0, 4.0]
+}
+
+test "row probabilities" {
+    let x = hematite.Tensor.from_vec([2, 2], [0.0, 0.0, 1000.0, 1000.0])?
+    let v = x.view()
+    let e = v.sub(v.reduce_axis(1, .Max, .Keep)?.view())?.view().exp()
+    let p = e.view().div(e.view().reduce_axis(1, .Sum, .Keep)?.view())?
+    assert p.as_slice() == [0.5, 0.5, 0.5, 0.5]
+}
+
+test "repeatable random start" {
+    let first = std.rand.seeded(7)
+    let second = std.rand.seeded(7)
+    let a = hematite.Tensor.normal([2, 3], mut first)?
+    let b = hematite.Tensor.normal([2, 3], mut second)?
+    assert a.as_slice() == b.as_slice()
+}
+
+// Every call in the table of skills/hematite/SKILL.md, so the skill cannot drift from the API.
+test "agent skill calls" {
+    let rng = std.rand.seeded(1)
+    let a = hematite.Tensor.normal([2, 3], mut rng)?
+    let b = hematite.Tensor.zeros([2, 3])?
+    let l = hematite.Tensor.scalar(0.0)
+    let x = a.view()
+    let y = b.view()
+    let limit = l.view()
+    let positive = x.abs()
+    let p = positive.view()
+    assert p.sqrt().shape() == [2, 3] && p.exp().shape() == [2, 3] && p.log().shape() == [2, 3]
+    assert p.pow(2.0).shape() == [2, 3] && p.clip(0.0, 1.0)?.view().reduce(.Max)? <= 1.0
+    assert x.reduce_axis(0, .Mean, .Keep)?.shape() == [1, 3]
+    assert x.stddev_axis(0, 1)?.shape() == [3] && x.variance_axis(0, 1)?.shape() == [3]
+    assert x.covariance()?.shape() == [3, 3] && x.correlation()?.shape() == [3, 3]
+    assert x.argmax()? < 6 && x.argmax_axis(1)?.shape() == [2]
+    let kept = x.compare(.Gt, limit)?.where(x, y)?
+    assert kept.view().reduce(.Min)? >= 0.0
+    assert x.is_finite().all() && x.is_finite().where(x, y)?.as_slice() == a.as_slice()
+    assert hematite.concatenate([a.view(), b.view()], 0)?.shape() == [4, 3]
+    assert hematite.stack([a.view(), b.view()], 0)?.shape() == [2, 2, 3]
+    assert hematite.Tensor.arange(0, 10)?.len() == 10 && hematite.Tensor.linspace(0.0, 1.0, 5)?.as_slice()[1] == 0.25
+    assert hematite.Tensor.from_npy(x.to_npy()?)?.as_slice() == a.as_slice()
+    assert x.abs().view().reduce(.Max)? >= 0.0
 }

@@ -14,6 +14,13 @@ pub enum Error {
     Broadcast { axis: u64, left: u64, right: u64 },
     OutputShape,
     EmptyReduction,
+    EmptyInput,
+    JoinShape { input: u64, axis: u64 },
+    NotSingleton { axis: u64, size: u64 },
+    InvalidBounds,
+    DegreesOfFreedom { count: u64, ddof: u64 },
+    InvalidNpy,
+    UnsupportedNpy,
     Contraction { left: u64, right: u64 },
 }
 

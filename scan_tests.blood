@@ -1,0 +1,51 @@
+namespace hematite
+
+test "first differences and compensated prefixes work on signed axes" {
+    let x = Tensor.iota([2, 3])?
+    let v = x.view().slice(1, Slice { step: -1 })?
+    assert v.diff()?.into_vec() == [-1.0, -1.0, -1.0, -1.0]
+    assert v.diff(0)?.into_vec() == [3.0, 3.0, 3.0]
+    assert v.cumsum()?.into_vec() == [2.0, 3.0, 3.0, 5.0, 9.0, 12.0]
+    assert v.cumsum(-2)?.into_vec() == [2.0, 1.0, 0.0, 7.0, 5.0, 3.0]
+    let a = Tensor.from_vec([3], [1e30, 1.0, -1e30])?
+    assert a.view().cumsum()?.get([-1])? == 1.0
+    let b = Tensor.zeros([2, 0, 1])?
+    assert b.view().diff()?.shape().to_vec() == [2, 0, 0]
+    assert b.view().cumsum(1)?.shape().to_vec() == [2, 0, 1]
+    assert (try b.view().diff(3)) is .Err(.Axis)
+}
+
+test "arg extrema choose first ties and first NaN in logical order" {
+    let x = Tensor.from_vec([2, 3], [1.0, -0.0, 0.0, 1.0, std.f64.NAN, std.f64.NAN])?
+    let v = x.view()
+    assert v.argmax()? == 4 && v.argmin()? == 4
+    let p = v.argmin_axis(1, .Keep)?
+    assert p.shape().to_vec() == [2, 1]
+    assert p.as_slice().to_vec() == [1, 1]
+    assert p.get([-1, 0])? == 1
+    assert v.argmax_axis(0)?.as_slice().to_vec() == [0, 1, 1]
+    assert v.transpose()?.argmin()? == 3
+    let e = Tensor.zeros([2, 0])?
+    assert (try e.view().argmax()) is .Err(.EmptyReduction)
+    assert (try e.view().argmin_axis(1)) is .Err(.EmptyReduction)
+    assert e.view().argmax_axis(0)?.as_slice().is_empty()
+    let s = Tensor.scalar(42.0)
+    assert s.view().argmin()? == 0
+    assert (try s.view().cumsum()) is .Err(.Axis)
+}
+
+test "compensated prefixes along a middle axis agree with independent sums" (seed: u64, mut t: std.Tape) {
+    let shape = [1 + t.pick(4), 1 + t.pick(5), 1 + t.pick(6)]
+    let a = Tensor.iota(shape)?
+    let v = a.view().slice(1, Slice { step: -1 })?
+    let z = v.cumsum(1)?
+    for i in 0..shape[0] {
+        for k in 0..shape[2] {
+            let total = 0.0
+            for j in 0..shape[1] {
+                total += ((i * shape[1] + shape[1] - j - 1) * shape[2] + k).to_f64()
+                assert z.get([i.to_i64(), j.to_i64(), k.to_i64()])? == total
+            }
+        }
+    }
+}

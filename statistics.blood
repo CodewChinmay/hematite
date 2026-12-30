@@ -1,0 +1,238 @@
+namespace hematite
+
+// Represent each finite sample as origin + scale * z. Subtracting a nearby
+// value before averaging preserves small spreads around large offsets.
+// Scale before squaring so stddev can remain finite even if variance overflows.
+@derive(Copy)
+priv struct Moments {
+    origin: f64
+    scale: f64
+    mean: f64
+    squares: f64
+}
+
+priv fn centered(x: f64, m: Moments) -> f64 {
+    if m.scale == 0.0 { return 0.0 }
+    (x - m.origin) / m.scale - m.mean
+}
+
+priv fn moments(v: View, s: Series) -> Moments {
+    let origin = sample(v, s, 0)
+    let scale = 0.0
+    for i in 0..s.size {
+        let x = sample(v, s, i)
+        if !x.is_finite() {
+            return Moments { origin: 0.0, scale: std.f64.NAN, mean: 0.0, squares: std.f64.NAN }
+        }
+        let d = (x - origin).abs()
+        if d.is_infinite() {
+            // Finite endpoints of opposite signs can overflow their difference.
+            // Every finite sample fits in [-MAX, MAX] about zero.
+            origin = 0.0
+            scale = std.f64.MAX
+        } else if d > scale {
+            scale = d
+        }
+    }
+    let m = Moments { origin, scale, mean: 0.0, squares: 0.0 }
+    if scale == 0.0 { return m }
+    let mean = initial(.Mean)
+    for i in 0..s.size { accumulate(mut mean, .Mean, centered(sample(v, s, i), m)) }
+    m.mean = finish(mean, .Mean, s.size)
+    let total = initial(.Sum)
+    for i in 0..s.size {
+        let z = centered(sample(v, s, i), m)
+        accumulate(mut total, .Sum, z * z)
+    }
+    m.squares = finish(total, .Sum, s.size)
+    m
+}
+
+// Four neighboring columns. If any difference overflows or is nonfinite,
+// defer the whole block to the scalar recentering and classification logic.
+priv fn four_moments(v: View, g: Groups, j: u64) -> Option<[Moments; 4]> {
+    let origin = load_columns(v, g, 0, j)
+    let zero = std.simd.f64x4.splat(0.0)
+    let scale = zero
+    for i in 0..g.size {
+        let d = std.simd.f64x4.abs(load_columns(v, g, i, j) - origin)
+        if !std.simd.boolx4.all(d <= std.simd.f64x4.splat(std.f64.MAX)) { return .None }
+        scale = std.simd.f64x4.max(scale, d)
+    }
+    let denom = std.simd.f64x4.select(scale > zero, scale, std.simd.f64x4.splat(1.0))
+    let acc = four_sums()
+    for i in 0..g.size { accept_four(mut acc, (load_columns(v, g, i, j) - origin) / denom) }
+    let mean = (acc.total + acc.correction) / std.simd.f64x4.splat(g.size.to_f64())
+    let squares = four_sums()
+    for i in 0..g.size {
+        let z = (load_columns(v, g, i, j) - origin) / denom - mean
+        accept_four(mut squares, z * z)
+    }
+    let a = std.simd.f64x4.to_array(origin)
+    let b = std.simd.f64x4.to_array(scale)
+    let c = std.simd.f64x4.to_array(mean)
+    let d = std.simd.f64x4.to_array(squares.total + squares.correction)
+    .Some([
+        Moments { origin: a[0], scale: b[0], mean: c[0], squares: d[0] },
+        Moments { origin: a[1], scale: b[1], mean: c[1], squares: d[1] },
+        Moments { origin: a[2], scale: b[2], mean: c[2], squares: d[2] },
+        Moments { origin: a[3], scale: b[3], mean: c[3], squares: d[3] },
+    ])
+}
+
+priv fn require_samples(count: u64, ddof: u64) fails { Error } {
+    if count == 0 { fail .EmptyReduction }
+    if ddof >= count { fail .DegreesOfFreedom { count, ddof } }
+}
+
+// Apply the larger scale first when multiplying by a small coefficient.
+// This avoids forming scale * scale when the intermediate would overflow.
+priv fn rescale(value: f64, a: f64, b: f64) -> f64 {
+    if (value.abs() <= 1.0) == (a >= b) { (value * a) * b } else { (value * b) * a }
+}
+
+priv fn spread(v: View, s: Series, ddof: u64, root: bool) -> f64 {
+    spread_value(moments(v, s), s.size - ddof, root)
+}
+
+priv fn spread_value(m: Moments, divisor: u64, root: bool) -> f64 {
+    let q = m.squares / divisor.to_f64()
+    if root { m.scale * q.sqrt() } else { rescale(q, m.scale, m.scale) }
+}
+
+/// Population variance by default. Set ddof to one for sample variance.
+pub fn View.variance(v: View, ddof: u64 = 0) -> f64 fails { Error } {
+    require_samples(v.len(), ddof)?
+    spread(v, whole(v), ddof, false)
+}
+
+pub fn View.stddev(v: View, ddof: u64 = 0) -> f64 fails { Error } {
+    require_samples(v.len(), ddof)?
+    spread(v, whole(v), ddof, true)
+}
+
+priv fn spread_axis(v: View, axis: i64, ddof: u64, dims: Dimensions, root: bool) -> Tensor fails { Error } {
+    let g = groups(v, axis, dims)?
+    if g.count != 0 { require_samples(g.size, ddof)? }
+    let data = Vec.with_capacity<f64>(g.count)
+    if adjacent_columns(v, g, axis) {
+        while g.count - data.len() >= 4 {
+            let .Some(ms) = four_moments(v, g, data.len()) else { break }
+            for m in ms { data.push(spread_value(m, g.size - ddof, root)) }
+        }
+    }
+    for i in data.len()..g.count { data.push(spread(v, group_at(g, v, i), ddof, root)) }
+    Tensor { data, dims: g.shape }
+}
+
+pub fn View.variance_axis(v: View, axis: i64, ddof: u64 = 0, dims: Dimensions = .Drop) -> Tensor fails { Error } {
+    spread_axis(v, axis, ddof, dims, false)?
+}
+
+pub fn View.stddev_axis(v: View, axis: i64, ddof: u64 = 0, dims: Dimensions = .Drop) -> Tensor fails { Error } {
+    spread_axis(v, axis, ddof, dims, true)?
+}
+
+// Pack each centered and scaled column once, in observation order. The
+// stack has shape [variables, observations] and holds one input's worth
+// of f64 values. The same representation serves both product kernels.
+priv struct Columns {
+    packed: Tensor
+    info: Vec<Moments>
+}
+
+priv fn prepare_columns(v: View, ddof: u64) -> Columns fails { Error } {
+    if v.rank() != 2 { fail .Rank { expected: 2, actual: v.rank() } }
+    let g = groups(v, 0, .Drop)?
+    let p = g.count
+    if p > 0 { require_samples(g.size, ddof)? }
+    let _ = volume([p, p])?
+    let info = Vec.with_capacity<Moments>(p)
+    let data = Vec.with_capacity<f64>(v.len())
+    if adjacent_columns(v, g, 0) {
+        while p - info.len() >= 4 {
+            let .Some(ms) = four_moments(v, g, info.len()) else { break }
+            for m in ms { info.push(m) }
+        }
+    }
+    for i in 0..p {
+        let s = group_at(g, v, i)
+        if i >= info.len() { info.push(moments(v, s)) }
+        for k in 0..s.size { data.push(centered(sample(v, s, k), info[i])) }
+    }
+    Columns { packed: Tensor { dims: [p, g.size], data }, info }
+}
+
+priv fn pair_value(a: Moments, b: Moments, cross: f64, divisor: u64, corr: bool, diagonal: bool) -> f64 {
+    if a.squares.is_nan() || b.squares.is_nan() { return std.f64.NAN }
+    if corr {
+        if a.scale == 0.0 || b.scale == 0.0 { return std.f64.NAN }
+        if diagonal { return 1.0 }
+        let r = cross / (a.squares * b.squares).sqrt()
+        return r.maximum(-1.0).minimum(1.0)
+    }
+    let product = if diagonal { a.squares } else { cross }
+    rescale(product / divisor.to_f64(), a.scale, b.scale)
+}
+
+// Use one triangle for exact symmetry. Diagonal values reuse the same
+// compensated sum of squares as variance_axis, regardless of provider.
+priv fn finish_pairs(cols: Columns, ddof: u64, corr: bool, mut out: Tensor) {
+    let p = cols.info.len()
+    if p == 0 { return }
+    let divisor = cols.packed.dims[1] - ddof
+    for i in 0..p {
+        for j in 0..=i {
+            let value = pair_value(cols.info[i], cols.info[j], out.data[i * p + j], divisor, corr, i == j)
+            out.data[i * p + j] = value
+            out.data[j * p + i] = value
+        }
+    }
+}
+
+priv fn pair_matrix(v: View, ddof: u64, corr: bool) -> Tensor fails { Error } {
+    let cols = prepare_columns(v, ddof)?
+    let p = cols.info.len()
+    let n = cols.packed.dims[1]
+    let out = Tensor.zeros([p, p])?
+    let data = cols.packed.as_slice()
+    for i in 0..p {
+        for j in 0..i {
+            let total = initial(.Sum)
+            for k in 0..n { accumulate(mut total, .Sum, data[i * n + k] * data[j * n + k]) }
+            out.data[i * p + j] = finish(total, .Sum, n)
+        }
+    }
+    finish_pairs(cols, ddof, corr, mut out)
+    out
+}
+
+priv fn pair_matrix_blas(v: View, ddof: u64, corr: bool) -> Tensor
+    needs { blas.Blas } fails { Error, blas.Error } {
+    let cols = prepare_columns(v, ddof)?
+    let x = cols.packed.view()
+    let out = x.matmul(x.transpose()?)?
+    finish_pairs(cols, ddof, corr, mut out)
+    out
+}
+
+/// Variables are columns, observations are rows. Default divisor is rows - 1.
+pub fn View.covariance(v: View, ddof: u64 = 1) -> Tensor fails { Error } {
+    pair_matrix(v, ddof, false)?
+}
+
+/// Pearson correlations between columns. Constant columns produce NaN.
+pub fn View.correlation(v: View) -> Tensor fails { Error } {
+    pair_matrix(v, 0, true)?
+}
+
+/// Use the caller's BLAS provider for cross products, which may round differently.
+pub fn View.covariance_blas(v: View, ddof: u64 = 1) -> Tensor
+    needs { blas.Blas } fails { Error, blas.Error } {
+    pair_matrix_blas(v, ddof, false)?
+}
+
+/// Pearson correlations using provider cross products and compensated diagonal sums.
+pub fn View.correlation_blas(v: View) -> Tensor needs { blas.Blas } fails { Error, blas.Error } {
+    pair_matrix_blas(v, 0, true)?
+}

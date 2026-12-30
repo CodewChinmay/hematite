@@ -1,0 +1,52 @@
+namespace hematite
+
+@derive(Copy)
+priv enum MathOp {
+    Abs, Sqrt, Exp, Expm1, Log, Log1p, Sin, Cos, Tan,
+    Pow { exponent: f64 },
+    Clip { low: f64, high: f64 },
+}
+
+priv fn evaluate(x: f64, op: MathOp) -> f64 {
+    match op {
+        .Abs => x.abs(),
+        .Sqrt => x.sqrt(),
+        .Exp => x.exp(),
+        .Expm1 => x.expm1(),
+        .Log => x.ln(),
+        .Log1p => x.log1p(),
+        .Sin => x.sin(),
+        .Cos => x.cos(),
+        .Tan => x.tan(),
+        .Pow { exponent } => x.pow(exponent),
+        .Clip { low, high } => if x < low { low } else if x > high { high } else { x },
+    }
+}
+
+priv fn map_math(v: View, op: MathOp) -> Tensor {
+    let data = Vec.with_capacity<f64>(v.len())
+    if v.as_slice() is .Some(xs) {
+        for x in xs { data.push(evaluate(x, op)) }
+    } else {
+        for i in 0..v.len() { data.push(evaluate(flat(v, i), op)) }
+    }
+    Tensor { data, dims: v.layout.dims.clone() }
+}
+
+pub fn View.abs(v: View) -> Tensor { map_math(v, .Abs) }
+pub fn View.sqrt(v: View) -> Tensor { map_math(v, .Sqrt) }
+pub fn View.exp(v: View) -> Tensor { map_math(v, .Exp) }
+pub fn View.expm1(v: View) -> Tensor { map_math(v, .Expm1) }
+/// Natural logarithm. Zero maps to negative infinity. Negative inputs yield NaN.
+pub fn View.log(v: View) -> Tensor { map_math(v, .Log) }
+pub fn View.log1p(v: View) -> Tensor { map_math(v, .Log1p) }
+pub fn View.sin(v: View) -> Tensor { map_math(v, .Sin) }
+pub fn View.cos(v: View) -> Tensor { map_math(v, .Cos) }
+pub fn View.tan(v: View) -> Tensor { map_math(v, .Tan) }
+pub fn View.pow(v: View, exponent: f64) -> Tensor { map_math(v, .Pow { exponent }) }
+
+/// Inclusive scalar bounds. Reject NaN or reversed bounds. Preserve NaN data.
+pub fn View.clip(v: View, low: f64, high: f64) -> Tensor fails { Error } {
+    if low.is_nan() || high.is_nan() || low > high { fail .InvalidBounds }
+    map_math(v, .Clip { low, high })
+}

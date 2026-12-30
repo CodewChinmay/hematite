@@ -1,0 +1,42 @@
+namespace hematite
+
+test "unary math evaluates the logical view in radians preserving shape" {
+    let a = Tensor.from_vec([2, 2], [0.0, 4.0, 9.0, 16.0])?
+    let v = a.view().transpose()?
+    assert v.sqrt().into_vec() == [0.0, 3.0, 2.0, 4.0]
+    assert v.pow(2.0).into_vec() == [0.0, 81.0, 16.0, 256.0]
+    assert v.clip(2.0, 9.0)?.into_vec() == [2.0, 9.0, 4.0, 9.0]
+    assert v.sin().shape().to_vec() == [2, 2]
+    assert v.sin().get([0, 0])? == 0.0
+    assert v.cos().get([0, 0])? == 1.0
+    assert v.tan().get([0, 0])? == 0.0
+    assert v.exp().get([0, 0])? == 1.0
+    let tiny = Tensor.scalar(1e-20)
+    assert tiny.view().expm1().get([])? == 1e-20
+    assert tiny.view().log1p().get([])? == 1e-20
+    let empty = Tensor.zeros([0, 3])?
+    assert empty.view().abs().shape().to_vec() == [0, 3]
+}
+
+test "math propagates domain errors and handles signed zeros" {
+    let a = Tensor.from_vec([5], [-0.0, -4.0, std.f64.NAN, std.f64.INFINITY, 0.0])?
+    let v = a.view()
+    assert v.sqrt().get([0])?.to_bits() == std.f64.SIGN
+    assert v.abs().get([0])?.to_bits() == 0
+    assert v.log().get([0])? == std.f64.NEG_INFINITY
+    assert v.sqrt().get([1])?.is_nan()
+    assert v.log().get([1])?.is_nan()
+    assert v.pow(0.5).get([1])?.is_nan()
+    assert v.clip(0.0, 2.0)?.get([2])?.is_nan()
+    assert v.clip(0.0, 2.0)?.get([0])?.to_bits() == std.f64.SIGN
+    assert v.sin().get([3])?.is_nan()
+    assert (try v.clip(1.0, 0.0)) is .Err(.InvalidBounds)
+    assert (try v.clip(0.0, std.f64.NAN)) is .Err(.InvalidBounds)
+}
+
+// Follow Blood's f64 power contract even when a host specializes x^0.5 to sqrt(x).
+test "negative infinity to a positive fractional power differs from square root" {
+    let a = Tensor.scalar(std.f64.NEG_INFINITY)
+    assert a.view().pow(0.5).get([])? == std.f64.INFINITY
+    assert a.view().sqrt().get([])?.is_nan()
+}
