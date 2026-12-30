@@ -186,3 +186,13 @@ remains mandatory.
   before allocating output. Empty joins with enormous extents return early.
 - All 40 tests passed locally in dev, release and guarded underflow runs.
   New properties cover signed limits and stacking arbitrary inner axes.
+
+## 2026-12-30 · 18:50 · Elementwise math and masks
+
+- Reuse the standard f64 implementation for elementary functions and
+  scalar powers. Typed boolean masks support IEEE comparison, explicit
+  classifications and three-way broadcast selection. Select only the
+  chosen branch's value so an unselected NaN cannot contaminate output.
+- All 45 tests passed in dev, release and guarded native runs. The new
+  generated property reconstructs a broadcast maximum by comparison and
+  selection, with empty and singleton dimensions.
