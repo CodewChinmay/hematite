@@ -130,7 +130,8 @@ def workloads():
             yield op, n, iterations
     for n, iterations in ((32, 32), (128, 1)):
         yield "cov", n, iterations
-        yield "native_cov", n, iterations
+        # One call is too short to time: v0.3 hid a 7% regression in the noise.
+        yield "native_cov", n, 20 * iterations
     for n, iterations in ((128, 50), (512, 5)):
         yield "matmul", n, iterations
         yield "direct", n, iterations
