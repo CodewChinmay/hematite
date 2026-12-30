@@ -36,4 +36,5 @@ For distances between two sets of points, see the complete
   large inputs, process the points in batches.
 - **Only f64 is supported.** Converting f32 or quantized model weights to
   f64 costs memory and gains nothing. Look at a library built for them.
-- **Check the compiler.** v0.1.0 is tested on Blood 0.0.28 only.
+- **Check the compiler.** CI covers Blood 0.0.28. v0.1.0 also passed local
+  checks on macOS arm64 with 0.0.23, 0.0.25 and 0.0.26.
