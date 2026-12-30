@@ -4,5 +4,6 @@ Package {
     deps: [
         Dep { name: "hematite" }
         Dep { name: "blas", source: .Blood }
+        Dep { name: "csv", source: .Blood }
     ]
 }

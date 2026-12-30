@@ -244,3 +244,19 @@ remains mandatory.
   Observed 32,438 and 82,456. Repeated BLAS executions are excluded.
   All 58 tests passed locally under AddressSanitizer and the underflow
   guard. All 11 generated properties passed 4,096 seeds each.
+
+## 2026-12-30 · 19:01 · Three scientific programs
+
+- The CSV dependency belongs to the examples package. Use complete
+  observations and report exclusions. The sensor fixture retained eight
+  rows and rejected two. Tested quoted headers, BOM, CRLF, constant
+  channels, missing data and malformed row lengths.
+- Fit a noisy exponential by eliminating amplitude and bisecting the
+  slope. The sample uses 25 times i/4, with Gaussian noise of standard
+  deviation 0.015 generated once using Python random.Random(42). The
+  separate two-parameter Gauss–Newton solution agreed to 1e-12. Rate
+  0.648994522 versus the underlying 0.65, RMSE 0.0102489904.
+- The explicit heat stencil's maximum error against the discrete sine
+  eigenmode was 3e-15 over all 825 cells after 40 steps. Blood required
+  transferring the temporary view by move into the padding helper.
+  Verification includes the application programs in a downstream package.

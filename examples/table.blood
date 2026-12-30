@@ -1,0 +1,46 @@
+// Shared CSV reader for the two data examples. Expect one header row.
+// Drop entire rows with missing, malformed or nonfinite measurements.
+namespace examples.table
+
+@derive(std.Show, Copy)
+pub enum Problem { MissingHeader, WrongWidth, TooFewRows, ConstantColumn, InvalidData, NoBracket }
+
+pub struct Table {
+    pub names: Vec<str>
+    pub values: hematite.Tensor
+    pub skipped: u64
+}
+
+pub fn read() -> Table needs { std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, csv.Error, hematite.Error, Problem } {
+    let bytes = std.sys.Stdio.read_all_bytes(2 * 1024 * 1024)?
+    let input = bytes.view_of()
+    let opts = csv.Options.rfc4180()
+    let cursor = csv.Cursor.new(csv.bom_len(input), 1)
+    let rec = csv.OwnedRecord.new()
+    let .Some(_) = cursor.next_record(input, opts, mut rec)? else { fail Problem.MissingHeader }
+    let width = rec.len()
+    if width == 0 || width > 64 { fail Problem.WrongWidth }
+    let names: Vec<str> = []
+    for i in 0..width { names.push(rec.field(i).to_str()?) }
+    let values: Vec<f64> = []
+    let skipped: u64 = 0
+    loop {
+        let .Some(_) = cursor.next_record(input, opts, mut rec)? else { break }
+        if rec.len() != width { fail Problem.WrongWidth }
+        let start = values.len()
+        for i in 0..width {
+            let x = std.num.parse_f64_bytes(rec.field(i)) catch { std.Malformed => std.f64.NAN }
+            if !x.is_finite() {
+                values.truncate(start)
+                skipped += 1
+                break
+            }
+            values.push(x)
+        }
+    }
+    let rows = values.len() / width
+    if rows < 2 { fail Problem.TooFewRows }
+    let tensor = hematite.Tensor.from_vec([rows, width], move values)?
+    Table { names, values: tensor, skipped }
+}
