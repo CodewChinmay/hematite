@@ -484,3 +484,16 @@ remains mandatory.
 - Six separate edits in a disposable copy failed as intended. Dropping the cosine minus sign failed a second derivative.
   Dropping the factor of two in the square root failed a first derivative. The choice tests caught a sign flip, a missing
   incoming slope, a swapped mask branch and a skipped broadcast sum (wrong gradient shape).
+
+## 2026-12-31 · Singular slopes under fixed masks
+
+- Reproduced two failures before changing the rules. An unselected square root at zero divided a zero slope by
+  zero, and both sign comparisons were false for NaN. The absolute value rule now handles NaN explicitly.
+- Track selected positions separately from the numerical slope. Only fixed choices start this tracking. Select
+  before summing broadcast lanes, combine support across uses, and record the selection for higher derivatives.
+  A selected zero still participates, so the second derivative of a square at zero remains two.
+- Mixed masks cost extra graph nodes and arrays. For a partially selected matrix product the backward pass
+  expands terms to batch × rows × inner × columns and selects before summing. This can use substantially more
+  memory and round differently from the ordinary BLAS path. Unmasked products keep that path.
+- Blood checks both precisions, nested choices, reductions, products and a forced late error after masks were
+  appended. Central differences now reject nonfinite residuals. NumPy checks special values separately.

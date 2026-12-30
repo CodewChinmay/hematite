@@ -109,6 +109,14 @@ def check_math(out, worst):
                 part = terms * e
                 compare(got, at, total(part), total(abs(part)), worst, ("where", case, branch))
 
+    for dtype in (np.float64, np.float32):
+        x = np.array([-0.0, 0.0, -1.0, 4.0, np.nan], dtype=dtype)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            expected = np.where([True, False, True, False, True], np.sign(x), 0.5 / np.sqrt(x))
+        got = next(out)
+        assert got.dtype == x.dtype
+        np.testing.assert_array_equal(got, expected)
+
 
 def check_reductions(out, worst):
     seen = 0
