@@ -341,3 +341,26 @@ remains mandatory.
   SIMD loops cost nothing measurable for f64 at 2²⁰ elements, 310 µs
   against 365 µs for the direct call including allocation. Blood has no
   default type parameters or type aliases, so public type names must change.
+
+## 2026-12-30 · 21:01–22:20 · v0.2.0 published, v0.3 started
+
+- Released v0.2.0 at 876def5 after
+  [CI](https://github.com/desboisGIT/hematite/actions/runs/52840762957) passed on both systems. An empty
+  cache installed the tag and matched NumPy. Before tagging, five commits were
+  rewritten to correct author metadata. Their files did not change.
+- Wrote the [v0.3 contract](ACCEPTANCE-v0.3.md) before any v0.3 code.
+- **Portable products.** A 6-row packed tile in Blood SIMD. On the M4 at n = 512,
+  f64 takes 4.8 to 5.0 ms against 102 to 103 ms for `blas.Ref`, and f32 2.4 to 2.6 ms against 89 to 90.
+  No f64 size from 1 to 64 is slower than `blas.Ref`. A 1 × 1 f32 product is,
+  at 6 ns against 3 ns. Accelerate remains about 8 times faster at n = 512.
+  The worst error against NumPy, scaled by the product of absolute values,
+  is 7.9e-16 for f64 and 5.3e-7 for f32 over eight shapes.
+- **Two element types.** Blood traits cannot call services, so a product moves
+  its output through a typed buffer without copying. Reductions, statistics and
+  math functions compute in f64 and round once. All v0.2 tests pass after
+  naming element types. Medians against v0.2 for 26 f64 workloads have ratios from
+  0.75 to 1.03, 18 samples each. f32 arithmetic takes 0.38 to 0.48 of the f64 time.
+- **Selection and writing.** `take`, `keep`, `select_where`, `assign` and `fill`.
+  Four deliberate faults in copies of the code were each caught by a test.
+- Not done yet: linear algebra, the two applications, hosted CI timings for f32,
+  and NumPy comparisons of f32 statistics and math.

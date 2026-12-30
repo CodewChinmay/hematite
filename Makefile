@@ -51,6 +51,8 @@ compare: | build
 	$(PYTHON) validation/compare.py --rounds $(ROUNDS)
 	$(PYTHON) validation/compare.py --grid
 	$(PYTHON) validation/compare.py --science --rounds $(ROUNDS)
+	blood build --release --frozen validation.products.main -o build/products
+	$(PYTHON) validation/products.py
 	blood build --frozen validation.files.main -o build/files
 	$(PYTHON) validation/files.py
 

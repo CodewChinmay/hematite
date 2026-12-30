@@ -1,0 +1,20 @@
+// Product probe. Reads two NPY files, the first preceded by its length as
+// eight little-endian bytes, and writes their product by the portable provider.
+namespace validation.products
+
+fn multiply<T: hematite.Element + Copy + std.Storable>(bytes: [u8]) -> Vec<u8> fails { hematite.Error, blas.Error } {
+    let split = 8 + std.bytes.load_u64_le(bytes, 0)
+    let a = hematite.Tensor.from_npy<T>(bytes[8..split])?
+    let b = hematite.Tensor.from_npy<T>(bytes[split..])?
+    provide { hematite.Portable } { a.view().matmul(b.view())?.view().to_npy()? }
+}
+
+pub fn main() fails { std.sys.IoError, hematite.Error, blas.Error } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        assert args.len() == 1
+        let bytes = std.sys.Stdio.read_all_bytes(64 * 1024 * 1024)?
+        let out = if args[0] == "f32" { multiply<f32>(bytes)? } else { multiply<f64>(bytes)? }
+        std.sys.Stdio.write_out(out)?
+    }
+}
