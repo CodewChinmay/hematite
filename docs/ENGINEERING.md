@@ -55,3 +55,35 @@ passed on macOS. Linux stopped before extraction. I copied the arm64 checksum
 into the x86-64 matrix row. The revised workflow looks up each full filename
 in a checked-in subset of the official release checksums. Verification
 remains mandatory.
+
+## 2026-12-30 · 11:51–14:01 · Profile and kernel decisions
+
+- [Second CI run](https://github.com/desboisGIT/hematite/actions/runs/52744064695)
+  passed on both systems. Baseline kernel and benchmark code at
+  52e9ed86f0b279763405b8c2d1da32a088247b17. Apple M4, requested one
+  BLAS thread, native release builds, nine samples. Times below are medians.
+- The scalar 512² preallocated addition profile reported 14.442 billion
+  instructions for 600 timed calls plus setup. The first sampler collected
+  zero samples. Assembly inspection showed integer division inside both
+  per-element address calculations. Decoding the outer axes once per row
+  and using four-lane f64 SIMD with a scalar tail reduced 1024² add from
+  3464 to 218 µs and broadcast row addition from 3473 to 180 µs in a
+  paired run. Reversed rows still cost 1085 µs against NumPy's 500 µs.
+- A single direction-aware loop cut reverse time but regressed ordinary
+  add from 223 to 603 µs. Inlining the lane load only recovered part of
+  that loss. Keeping a separate forward loop measured 230 µs against
+  224 µs for the earlier forward-only kernel and 449 µs against 1069 µs
+  for reverse. Kept the split. Widths 1 through 33 now test both directions
+  and signed-zero behavior has a bit-level oracle. Equal-shaped contiguous
+  apply_into avoids creating broadcast metadata. A zero-allocation test
+  guards the reused-output path with views prepared in advance.
+- Compensated sum on 1024² inputs took 682 µs against NumPy's 120 µs
+  in the baseline run. All 94 mapped samples were in the reduction loop.
+  Assembly showed the loop-carried additions, comparisons and subtraction
+  for compensation. Keep the numerical contract. Reassociating lanes
+  changes cancellation and overflow behavior. No general accuracy or speed
+  advantage is implied.
+- The reference provider took 124 ms at 512², versus 0.613 ms with native
+  BLAS. Its source uses three scalar loops, including a column traversal of
+  the right operand. The direct CBLAS service measured 0.618 ms. Retain the
+  existing portable reference and document the native path for heavy work.

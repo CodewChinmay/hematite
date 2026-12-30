@@ -58,3 +58,39 @@ test "arithmetic matches scalar indexing at row boundaries" (seed: u64, mut t: s
         }
     }
 }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn dense_add(a: View, b: View, mut out: Tensor) fails { Error } {
+    a.apply_into(.Add, b, mut out)?
+}
+
+test "dense reuse performs no heap allocations or buffer copies" {
+    let a = Tensor.ones([3, 5])?
+    let b = Tensor.iota([3, 5])?
+    let out = Tensor.zeros([3, 5])?
+    dense_add(a.view(), b.view(), mut out)?
+    assert out.get([-1, -1])? == 15.0
+}
+
+test "SIMD lanes and tails respect offsets and independent operand directions" {
+    for n in 1..=33 {
+        let a = Tensor.iota([n + 2])?
+        let v = a.view().slice(0, Slice { start: .Some(1), stop: .Some(-1) })?
+        let rev = v.slice(0, Slice { step: -1 })?
+        let scale = Tensor.scalar(-3.0)
+        let x = v.div(rev)?
+        let y = rev.sub(v)?
+        let z = rev.mul(rev)?
+        let w = scale.view().sub(rev)?
+        let p = rev.add(scale.view())?
+        for i in 0..n {
+            let left = (i + 1).to_f64()
+            let right = (n - i).to_f64()
+            assert x.as_slice()[i].to_bits() == (left / right).to_bits()
+            assert y.as_slice()[i] == right - left
+            assert z.as_slice()[i] == right * right
+            assert w.as_slice()[i] == -3.0 - right
+            assert p.as_slice()[i] == right - 3.0
+        }
+    }
+}

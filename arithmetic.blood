@@ -13,25 +13,97 @@ priv fn element(x: f64, op: Binary, y: f64) -> f64 {
     }
 }
 
+// A row starts at its first logical element, which may be at the high end of data.
+@derive(Copy)
+priv struct Row {
+    data: [f64]
+    base: i64
+    step: i64
+}
+
+priv fn scalar(r: Row, i: u64) -> f64 {
+    r.data[(r.base + r.step * i.to_i64()).to_u64()]
+}
+
+@inline(always)
+priv fn lanes(r: Row, i: u64) -> simd<f64, 4> {
+    let base = r.base.to_u64()
+    if r.step == 1 { return std.simd.f64x4.load_slice(r.data, base + i) }
+    if r.step == 0 { return std.simd.f64x4.splat(r.data[base]) }
+    let a = std.simd.f64x4.load_slice(r.data, base - i - 3).to_array()
+    std.simd.f64x4.from_array([a[3], a[2], a[1], a[0]])
+}
+
+priv fn apply_lanes(a: simd<f64, 4>, op: Binary, b: simd<f64, 4>) -> simd<f64, 4> {
+    match op {
+        .Add => a + b,
+        .Sub => a - b,
+        .Mul => a * b,
+        .Div => a / b,
+    }
+}
+
+priv fn row(x: Row, op: Binary, y: Row, mut dst: [f64]) {
+    let i: u64 = 0
+    // Hoist direction checks out of the hot loop for ordinary dense rows.
+    if x.step == 1 && y.step == 1 {
+        let a = x.data[x.base.to_u64()..]
+        let b = y.data[y.base.to_u64()..]
+        while dst.len() - i >= 4 {
+            let z = apply_lanes(std.simd.f64x4.load_slice(a, i), op, std.simd.f64x4.load_slice(b, i))
+            std.simd.f64x4.store_slice(z, mut dst, i)
+            i += 4
+        }
+    } else if x.step.unsigned_abs() <= 1 && y.step.unsigned_abs() <= 1 {
+        while dst.len() - i >= 4 {
+            let z = apply_lanes(lanes(x, i), op, lanes(y, i))
+            std.simd.f64x4.store_slice(z, mut dst, i)
+            i += 4
+        }
+    }
+    while i < dst.len() {
+        dst[i] = element(scalar(x, i), op, scalar(y, i))
+        i += 1
+    }
+}
+
 priv fn binary(a: View, op: Binary, b: View, mut out: Tensor) fails { Error } {
-    let x = a.broadcast_to(out.dims)?
-    let y = b.broadcast_to(out.dims)?
-    for i in 0..out.len() {
-        out.data[i] = element(flat(x, i), op, flat(y, i))
+    if out.is_empty() { return }
+    if a.len() == out.len() && b.len() == out.len() && a.is_contiguous() && b.is_contiguous() {
+        let x = Row { data: a.data, base: a.layout.base, step: 1 }
+        let y = Row { data: b.data, base: b.layout.base, step: 1 }
+        row(x, op, y, mut out.data.view_of_mut())
+        return
+    }
+    let xs = expand_steps(a.shape(), a.strides(), out.dims)?
+    let ys = expand_steps(b.shape(), b.strides(), out.dims)?
+    // Scalar outputs always took the contiguous path above.
+    let last = out.rank() - 1
+    let width = out.dims[last]
+    let outer = out.dims.view_of()[0..last]
+    for r in 0..out.len() / width {
+        let ax = offset_at(a.layout.base, outer, xs, r)
+        let by = offset_at(b.layout.base, outer, ys, r)
+        let x = Row { data: a.data, base: ax, step: xs[last] }
+        let y = Row { data: b.data, base: by, step: ys[last] }
+        let start = r * width
+        row(x, op, y, mut out.data.slice_mut(start, start + width))
     }
 }
 
 /// Write to an existing dense tensor. Its shape must be exactly the broadcast result.
 /// All shape checks happen before the first write.
 pub fn View.apply_into(a: View, op: Binary, b: View, mut out: Tensor) fails { Error } {
-    let shape = broadcast_shape(a.shape(), b.shape())?
-    if !std.slice.eq(shape, out.dims) { fail .OutputShape }
+    if !std.slice.eq(a.shape(), out.dims) || !std.slice.eq(b.shape(), out.dims) {
+        let shape = broadcast_shape(a.shape(), b.shape())?
+        if !std.slice.eq(shape, out.dims) { fail .OutputShape }
+    }
     binary(a, op, b, mut out)?
 }
 
 priv fn combine(a: View, op: Binary, b: View) -> Tensor fails { Error } {
     let shape = broadcast_shape(a.shape(), b.shape())?
-    let out = Tensor.zeros(shape)?
+    let out = Tensor { data: Vec.filled(volume(shape)?, 0.0), dims: shape }
     binary(a, op, b, mut out)?
     out
 }
