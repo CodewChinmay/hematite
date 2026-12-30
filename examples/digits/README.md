@@ -47,10 +47,10 @@ python3 benchmarks/digits.py > digits-results.json
 
 | Method | Training ms, median [Q1–Q3] | Median peak RSS | Correct |
 |---|---:|---:|---:|
-| Manual | 129.08 [128.81–129.96] | 4.25 MiB | 328/360 |
-| Graph | 161.45 [160.84–162.43] | 4.38 MiB | 328/360 |
+| Manual | 128.93 [128.30–131.19] | 4.31 MiB | 328/360 |
+| Graph | 141.52 [139.85–147.19] | 4.42 MiB | 328/360 |
 
-The median paired time ratio was 1.25×. [Raw runs and environment](../../benchmarks/results/apple-m4-digits.json)
+The median paired time ratio was 1.09×. [Raw runs and environment](../../benchmarks/results/apple-m4-digits.json)
 cover nine pairs on macOS 27.3.1 with Blood 0.0.28. Four pairs ran manual first and five ran Graph
 first. Each block began with a correctness run and three warm-ups per method. Each run starts a
 new process. Blood times initialization and training only. Peak RSS from macOS `/usr/bin/time -l`

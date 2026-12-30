@@ -526,8 +526,8 @@ the same row maximum cancels exactly in the formula and avoids exponentiating la
 
 Across all 2,410 parameters on the first batch, the largest absolute differences from the manual
 calculation were 3.73e-9 in f32 and 6.94e-18 in f64. Both methods read 328/360 held-out digits.
-On Apple M4 the median of nine paired time ratios was 1.251, below 1.5. Manual and Graph training
-took 129.08 and 161.45 ms respectively. Median process peak RSS was 4.25 and 4.38 MiB respectively.
-The largest observed peaks were 4,505,600 and 4,685,824 bytes. RSS includes loading and evaluation,
+After the masked product fix, the median of nine paired time ratios on Apple M4 was 1.094, below 1.5. Manual and Graph training
+took 128.93 and 141.52 ms respectively. Median process peak RSS was 4.31 and 4.42 MiB respectively.
+The largest observed peaks were 4,538,368 and 5,324,800 bytes. RSS includes loading and evaluation,
 so these figures cannot isolate the graph's allocations. See the [protocol](../examples/digits/README.md#training-on-apple-m4)
 and [raw samples](../benchmarks/results/apple-m4-digits.json).

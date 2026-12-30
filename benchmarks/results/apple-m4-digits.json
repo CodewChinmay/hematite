@@ -1,5 +1,6 @@
 {
-  "commit": "2ae278163e89431fcdf0b18bf0a354b46ba5a418",
+  "commit": "c540a9c008bde151e85e6d3dda2d201c54e9ab4c",
+  "tracked_changes": false,
   "build": [
     "blood",
     "build",
@@ -27,17 +28,17 @@
         "train_loss": 0.008783027,
         "train_accuracy": 0.9993041057759221,
         "held_out_accuracy": 0.9111111111111111,
-        "milliseconds": 127,
-        "nanoseconds": 127090250,
-        "peak_rss_bytes": 4456448
+        "milliseconds": 128,
+        "nanoseconds": 128300167,
+        "peak_rss_bytes": 4521984
       },
       "graph": {
         "train_loss": 0.008783025,
         "train_accuracy": 0.9993041057759221,
         "held_out_accuracy": 0.9111111111111111,
-        "milliseconds": 160,
-        "nanoseconds": 160378875,
-        "peak_rss_bytes": 4587520
+        "milliseconds": 139,
+        "nanoseconds": 139362584,
+        "peak_rss_bytes": 4571136
       }
     },
     {
@@ -46,16 +47,16 @@
         "train_accuracy": 0.9993041057759221,
         "held_out_accuracy": 0.9111111111111111,
         "milliseconds": 128,
-        "nanoseconds": 128887750,
-        "peak_rss_bytes": 4456448
+        "nanoseconds": 128335667,
+        "peak_rss_bytes": 4521984
       },
       "graph": {
         "train_loss": 0.008783025,
         "train_accuracy": 0.9993041057759221,
         "held_out_accuracy": 0.9111111111111111,
-        "milliseconds": 159,
-        "nanoseconds": 159147625,
-        "peak_rss_bytes": 4587520
+        "milliseconds": 139,
+        "nanoseconds": 139803459,
+        "peak_rss_bytes": 4636672
       }
     },
     {
@@ -64,33 +65,33 @@
         "train_accuracy": 0.9993041057759221,
         "held_out_accuracy": 0.9111111111111111,
         "milliseconds": 128,
-        "nanoseconds": 128809333,
+        "nanoseconds": 128043833,
+        "peak_rss_bytes": 4521984
+      },
+      "graph": {
+        "train_loss": 0.008783025,
+        "train_accuracy": 0.9993041057759221,
+        "held_out_accuracy": 0.9111111111111111,
+        "milliseconds": 139,
+        "nanoseconds": 139845750,
+        "peak_rss_bytes": 4636672
+      }
+    },
+    {
+      "manual": {
+        "train_loss": 0.008783027,
+        "train_accuracy": 0.9993041057759221,
+        "held_out_accuracy": 0.9111111111111111,
+        "milliseconds": 128,
+        "nanoseconds": 128023625,
         "peak_rss_bytes": 4505600
       },
       "graph": {
         "train_loss": 0.008783025,
         "train_accuracy": 0.9993041057759221,
         "held_out_accuracy": 0.9111111111111111,
-        "milliseconds": 160,
-        "nanoseconds": 160841250,
-        "peak_rss_bytes": 4685824
-      }
-    },
-    {
-      "manual": {
-        "train_loss": 0.008783027,
-        "train_accuracy": 0.9993041057759221,
-        "held_out_accuracy": 0.9111111111111111,
-        "milliseconds": 130,
-        "nanoseconds": 130287792,
-        "peak_rss_bytes": 4456448
-      },
-      "graph": {
-        "train_loss": 0.008783025,
-        "train_accuracy": 0.9993041057759221,
-        "held_out_accuracy": 0.9111111111111111,
-        "milliseconds": 172,
-        "nanoseconds": 172015584,
+        "milliseconds": 140,
+        "nanoseconds": 140058084,
         "peak_rss_bytes": 4587520
       }
     },
@@ -99,17 +100,17 @@
         "train_loss": 0.008783025,
         "train_accuracy": 0.9993041057759221,
         "held_out_accuracy": 0.9111111111111111,
-        "milliseconds": 162,
-        "nanoseconds": 162427458,
-        "peak_rss_bytes": 4587520
+        "milliseconds": 155,
+        "nanoseconds": 155433834,
+        "peak_rss_bytes": 4636672
       },
       "manual": {
         "train_loss": 0.008783027,
         "train_accuracy": 0.9993041057759221,
         "held_out_accuracy": 0.9111111111111111,
-        "milliseconds": 129,
-        "nanoseconds": 129956084,
-        "peak_rss_bytes": 4456448
+        "milliseconds": 146,
+        "nanoseconds": 146771709,
+        "peak_rss_bytes": 4538368
       }
     },
     {
@@ -117,17 +118,17 @@
         "train_loss": 0.008783025,
         "train_accuracy": 0.9993041057759221,
         "held_out_accuracy": 0.9111111111111111,
-        "milliseconds": 162,
-        "nanoseconds": 162378584,
-        "peak_rss_bytes": 4603904
+        "milliseconds": 147,
+        "nanoseconds": 147192833,
+        "peak_rss_bytes": 4636672
       },
       "manual": {
         "train_loss": 0.008783027,
         "train_accuracy": 0.9993041057759221,
         "held_out_accuracy": 0.9111111111111111,
         "milliseconds": 131,
-        "nanoseconds": 131078667,
-        "peak_rss_bytes": 4456448
+        "nanoseconds": 131189458,
+        "peak_rss_bytes": 4505600
       }
     },
     {
@@ -135,17 +136,17 @@
         "train_loss": 0.008783025,
         "train_accuracy": 0.9993041057759221,
         "held_out_accuracy": 0.9111111111111111,
-        "milliseconds": 162,
-        "nanoseconds": 162701541,
-        "peak_rss_bytes": 4587520
+        "milliseconds": 141,
+        "nanoseconds": 141889333,
+        "peak_rss_bytes": 4636672
       },
       "manual": {
         "train_loss": 0.008783027,
         "train_accuracy": 0.9993041057759221,
         "held_out_accuracy": 0.9111111111111111,
         "milliseconds": 129,
-        "nanoseconds": 129218834,
-        "peak_rss_bytes": 4456448
+        "nanoseconds": 129093208,
+        "peak_rss_bytes": 4505600
       }
     },
     {
@@ -153,35 +154,35 @@
         "train_loss": 0.008783025,
         "train_accuracy": 0.9993041057759221,
         "held_out_accuracy": 0.9111111111111111,
-        "milliseconds": 161,
-        "nanoseconds": 161449209,
-        "peak_rss_bytes": 4603904
-      },
-      "manual": {
-        "train_loss": 0.008783027,
-        "train_accuracy": 0.9993041057759221,
-        "held_out_accuracy": 0.9111111111111111,
-        "milliseconds": 129,
-        "nanoseconds": 129076875,
-        "peak_rss_bytes": 4456448
-      }
-    },
-    {
-      "graph": {
-        "train_loss": 0.008783025,
-        "train_accuracy": 0.9993041057759221,
-        "held_out_accuracy": 0.9111111111111111,
-        "milliseconds": 161,
-        "nanoseconds": 161216459,
-        "peak_rss_bytes": 4587520
+        "milliseconds": 141,
+        "nanoseconds": 141522875,
+        "peak_rss_bytes": 4620288
       },
       "manual": {
         "train_loss": 0.008783027,
         "train_accuracy": 0.9993041057759221,
         "held_out_accuracy": 0.9111111111111111,
         "milliseconds": 128,
-        "nanoseconds": 128254500,
-        "peak_rss_bytes": 4456448
+        "nanoseconds": 128930375,
+        "peak_rss_bytes": 4521984
+      }
+    },
+    {
+      "graph": {
+        "train_loss": 0.008783025,
+        "train_accuracy": 0.9993041057759221,
+        "held_out_accuracy": 0.9111111111111111,
+        "milliseconds": 157,
+        "nanoseconds": 157540667,
+        "peak_rss_bytes": 5324800
+      },
+      "manual": {
+        "train_loss": 0.008783027,
+        "train_accuracy": 0.9993041057759221,
+        "held_out_accuracy": 0.9111111111111111,
+        "milliseconds": 138,
+        "nanoseconds": 138449333,
+        "peak_rss_bytes": 4521984
       }
     }
   ],
@@ -191,13 +192,13 @@
   },
   "medians": {
     "manual": {
-      "nanoseconds": 129076875,
-      "peak_rss_bytes": 4456448
+      "nanoseconds": 128930375,
+      "peak_rss_bytes": 4521984
     },
     "graph": {
-      "nanoseconds": 161449209,
-      "peak_rss_bytes": 4587520
+      "nanoseconds": 141522875,
+      "peak_rss_bytes": 4636672
     }
   },
-  "median_paired_ratio": 1.250798866954286
+  "median_paired_ratio": 1.0940018609846425
 }
