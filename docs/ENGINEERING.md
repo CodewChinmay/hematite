@@ -157,3 +157,19 @@ remains mandatory.
 - `make compare ROUNDS=1024` passed 16,388 seeded and 15,837 fixed
   cases locally. Both providers ran the same 4,520 matrix cases. The
   changes since the release are confined to tests and documentation.
+
+## 2026-12-30 · 18:42–18:46 · v0.2 planning
+
+- Measured the unmodified public v0.1.0 consumer on an Apple M4 before
+  choosing scope. Median column centering at 1024² took 1,172 µs versus
+  NumPy's 312 µs. A transposed view took 1,753 µs versus 390 µs.
+  Each result used two blocks of nine samples, four calls per sample.
+  The reduction contracts differ. Investigate independent columns while
+  retaining compensated order within each column.
+- Defined the [v0.2 gates](ACCEPTANCE-v0.2.md) before implementation.
+  Keep CPU f64 owners and read-only views. The Blood catalog supplies
+  CSV, BLAS and seeded random streams. Use those, standard f64 math and
+  a deliberately limited byte codec following the
+  [NumPy format](https://numpy.org/doc/stable/reference/generated/numpy.lib.format.html).
+  Treat a mask or integer index result as a distinct type. No gradient
+  tape, solver or device abstraction is required by these applications.
