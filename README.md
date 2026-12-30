@@ -1,7 +1,7 @@
 # Hematite
 
 [![CI](https://github.com/desboisGIT/hematite/actions/workflows/ci.yml/badge.svg)](https://github.com/desboisGIT/hematite/actions/workflows/ci.yml)
-[API](docs/API.md) · [Examples](examples) · [Benchmarks](benchmarks/README.md) · [Agent guide](SKILL.md) · [Engineering log](docs/ENGINEERING.md)
+[API](docs/API.md) · [Cookbook](docs/COOKBOOK.md) · [Examples](examples) · [Benchmarks](benchmarks/README.md) · [Agent guide](SKILL.md) · [Engineering log](docs/ENGINEERING.md)
 
 Hematite is a CPU tensor library for [Blood](https://github.com/anomalyco/blood).
 Use it to work with double-precision arrays, take strided views of existing
@@ -79,6 +79,8 @@ blood run --release examples.main
 blood run --release examples.views.main
 blood run --release native_example.main
 ```
+
+To replace existing loops, start with the [cookbook](docs/COOKBOOK.md).
 
 The [view example](examples/views.blood) reads two interleaved channels,
 reverses time, subtracts a baseline and handles an incompatible shape.
