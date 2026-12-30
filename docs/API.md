@@ -311,12 +311,14 @@ These need no BLAS provider and fail only with `hematite.Error`.
 | `a.inverse()?`, `a.determinant()?` | For square matrices. Prefer `solve` to multiplying by an inverse. |
 | `a.qr()?` | `q` with orthonormal columns and upper triangular `r`. |
 | `a.svd()?` | `u`, `values` from largest to smallest, and `vt`, so that a = u · diag(values) · vt. |
-| `a.eigen_symmetric()?` | `values` from smallest to largest and `vectors` as columns. Reads the lower triangle only. |
-| `a.cholesky()?` | Lower triangular L with a = L Lᵀ. Reads the lower triangle only. |
+| `a.eigen_symmetric()?` | `values` from smallest to largest and `vectors` as columns. |
+| `a.cholesky()?` | Lower triangular L with a = L Lᵀ. |
 
 Factorizations return the short form: for shape `[m, n]`, k is the smaller of the two.
 Signs of vectors are not normalized and can differ from NumPy. Work happens in f64,
 and f32 results are rounded once. Input with NaN or infinity is refused.
+`cholesky` and `eigen_symmetric` read the lower triangle only, so nothing above the diagonal, NaN and
+infinity included, affects them.
 `Singular` means an exact zero pivot. A nearly singular matrix returns a result with a
 large error, so look at the singular values when that matters.
 Empty matrices are valid.

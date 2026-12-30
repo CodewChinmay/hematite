@@ -30,6 +30,24 @@ priv fn square_matrix<T: Element + Copy + std.Storable>(a: View<T>) -> Dense fai
     m
 }
 
+// The lower triangle with zeros above the diagonal, whatever `a` holds there.
+priv fn lower_triangle<T: Element + Copy + std.Storable>(a: View<T>) -> Dense fails { Error } {
+    if a.rank() != 2 { fail .Rank { expected: 2, actual: a.rank() } }
+    let n = a.shape()[0]
+    if n != a.shape()[1] { fail .NotSquare { rows: n, columns: a.shape()[1] } }
+    let data = a.convert<T, f64>().into_vec()
+    for i in 0..n {
+        for j in 0..n {
+            if j > i {
+                data[i * n + j] = 0.0
+            } else if !data[i * n + j].is_finite() {
+                fail .NotFinite
+            }
+        }
+    }
+    Dense { rows: n, columns: n, data }
+}
+
 // One column for a vector, otherwise the columns of the matrix.
 priv fn right_side<T: Element + Copy + std.Storable>(b: View<T>, rows: u64) -> Dense fails { Error } {
     if b.rank() != 1 && b.rank() != 2 { fail .Rank { expected: 2, actual: b.rank() } }
@@ -73,7 +91,7 @@ pub fn View.determinant<T: Element + Copy + std.Storable>(a: View<T>) -> T fails
 
 /// Lower triangular L with a = L Lᵀ. Reads the lower triangle of `a` only.
 pub fn View.cholesky<T: Element + Copy + std.Storable>(a: View<T>) -> Tensor<T> fails { Error } {
-    let m = square_matrix(a)?
+    let m = lower_triangle(a)?
     let x = linalg.cholesky(m.data, m.rows) catch { e => fail refusal(e) }
     rounded(a.shape(), x)?
 }
@@ -145,7 +163,7 @@ pub struct Eigen<T> {
 /// Eigenvalues and vectors of a symmetric matrix. Reads the lower triangle of `a` only,
 /// so an asymmetric matrix is treated as if its lower triangle were mirrored.
 pub fn View.eigen_symmetric<T: Element + Copy + std.Storable>(a: View<T>) -> Eigen<T> fails { Error } {
-    let m = square_matrix(a)?
+    let m = lower_triangle(a)?
     let f = linalg.eigh(m.data, m.rows) catch { e => fail refusal(e) }
     Eigen { values: rounded([m.rows], f.values)?, vectors: as_columns(f.rows, m.rows, m.rows)? }
 }

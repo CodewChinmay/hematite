@@ -20,6 +20,21 @@ priv fn identity_gap(q: View<f64>) -> f64 fails { Error, blas.Error } {
     gap(g.view(), one.view())?
 }
 
+priv fn same_bits<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) {
+    assert a.shape() == b.shape()
+    let x = a.convert<T, f64>()
+    let y = b.convert<T, f64>()
+    for i in 0..x.as_slice().len() { assert x.as_slice()[i].to_bits() == y.as_slice()[i].to_bits() }
+}
+
+priv fn same_factors<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) fails { Error } {
+    same_bits(a.cholesky()?.view(), b.cholesky()?.view())
+    let e = a.eigen_symmetric()?
+    let f = b.eigen_symmetric()?
+    same_bits(e.values.view(), f.values.view())
+    same_bits(e.vectors.view(), f.vectors.view())
+}
+
 test "solve, inverse and determinant agree on well conditioned systems" (seed: u64, mut t: std.Tape) {
     let n = 1 + t.pick(24)
     let rng = std.rand.seeded(seed)
@@ -116,11 +131,48 @@ test "unsuitable input returns a typed error" {
     assert (try bad.view().determinant()) is .Err(.NotFinite)
     assert (try bad.view().svd()) is .Err(.NotFinite)
     assert (try bad.view().qr()) is .Err(.NotFinite)
-    assert (try bad.view().eigen_symmetric()) is .Err(.NotFinite)
     assert (try wide.view().eigen_symmetric()) is .Err(.NotSquare)
     assert (try bad.view().least_squares(two.view())) is .Err(.NotFinite)
     let negative = Tensor.from_vec<f64>([2, 2], [1.0, 2.0, 2.0, 1.0])?
     assert (try negative.view().cholesky()) is .Err(.NotPositiveDefinite)
+}
+
+test "cholesky and eigen_symmetric ignore values above the diagonal" (seed: u64, mut t: std.Tape) {
+    let n = 1 + t.pick(12)
+    let rng = std.rand.seeded(seed)
+    let x = Tensor.normal<f64>([n + 4, n], mut rng)?
+    let full = times(x.view().transpose()?, x.view())?.into_vec()
+    let junk = [std.f64.NAN, std.f64.INFINITY, -std.f64.INFINITY, 7.0]
+    let clean: Vec<f64> = []
+    let dirty: Vec<f64> = []
+    for i in 0..n {
+        for j in 0..n {
+            clean.push(if j > i { 0.0 } else { full[i * n + j] })
+            dirty.push(if j > i { junk[(i + j) % 4] } else { full[i * n + j] })
+        }
+    }
+    let a = Tensor.from_vec<f64>([n, n], clean)?
+    let b = Tensor.from_vec<f64>([n, n], dirty)?
+    same_factors(a.view(), b.view())?
+    same_factors(a.view().convert<f64, f32>().view(), b.view().convert<f64, f32>().view())?
+    // The same matrix read through a strided view.
+    let turned = b.view().transpose()?.to_tensor()
+    same_factors(a.view(), turned.view().transpose()?)?
+}
+
+test "cholesky and eigen_symmetric refuse NaN and infinity in the lower triangle" {
+    for value in [std.f64.NAN, std.f64.INFINITY, -std.f64.INFINITY] {
+        for at in [0u64, 2, 3] {
+            let data: Vec<f64> = [4.0, 0.0, 2.0, 5.0]
+            data[at] = value
+            let a = Tensor.from_vec<f64>([2, 2], data)?
+            assert (try a.view().cholesky()) is .Err(.NotFinite)
+            assert (try a.view().eigen_symmetric()) is .Err(.NotFinite)
+            let b = a.view().convert<f64, f32>()
+            assert (try b.view().cholesky()) is .Err(.NotFinite)
+            assert (try b.view().eigen_symmetric()) is .Err(.NotFinite)
+        }
+    }
 }
 
 test "empty matrices keep their shapes" {
