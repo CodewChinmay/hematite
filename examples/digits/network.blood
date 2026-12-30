@@ -1,5 +1,5 @@
 // The same digits, learned in f32 without a hand-written matrix loop and without FFI.
-// Gradients are still derived by hand. Automatic differentiation is planned for v0.4.
+// Each mini-batch gets a fresh graph.
 namespace digits.network
 
 /// One hidden layer. Also used to hold one gradient for each parameter.
@@ -52,6 +52,36 @@ pub fn loss<T: hematite.Element + Copy + std.Storable>(n: Network<T>, x: hematit
 /// Gradient of the mean cross-entropy for every parameter.
 pub fn gradient<T: hematite.Element + Copy + std.Storable>(n: Network<T>, x: hematite.View<T>, target: hematite.View<T>) -> Network<T>
     needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let g = hematite.Graph.new<T>()
+    let w1 = g.input(n.w1.view())
+    let b1 = g.input(n.b1.view())
+    let w2 = g.input(n.w2.view())
+    let b2 = g.input(n.b2.view())
+    let z = g.add(g.matmul(g.input(x), w1)?, b1)?
+    let zero = constant<T>(0.0)
+    let active = g.value(z)?.compare(.Gt, zero.view())?
+    let h = g.where(active, z, g.input(zero.view()))?
+    let scores = g.add(g.matmul(h, w2)?, b2)?
+
+    // Subtract a fixed row offset for stability. It cancels between
+    // log(sum(exp(scores))) and the score of the correct class.
+    let top = g.value(scores)?.reduce_axis(1, .Max, .Keep)?
+    let shifted = g.sub(scores, g.input(top.view()))?
+    let normalizer = g.log(g.reduce_axis(g.exp(shifted)?, 1, .Sum)?)?
+    let chosen = g.reduce_axis(g.mul(shifted, g.input(target))?, 1, .Sum)?
+    let cost = g.reduce(g.sub(normalizer, chosen)?, .Mean)?
+    let slopes = g.gradient(cost, [w1, b1, w2, b2])?
+    Network {
+        w1: g.value(slopes[0])?.to_tensor()
+        b1: g.value(slopes[1])?.to_tensor()
+        w2: g.value(slopes[2])?.to_tensor()
+        b2: g.value(slopes[3])?.to_tensor()
+    }
+}
+
+// v0.3 reference for comparison and timing only.
+fn manual_gradient<T: hematite.Element + Copy + std.Storable>(n: Network<T>, x: hematite.View<T>, target: hematite.View<T>) -> Network<T>
+    needs { blas.Blas } fails { hematite.Error, blas.Error } {
     let zero = constant<T>(0.0)
     let z = x.matmul(n.w1.view())?.view().add(n.b1.view())?
     let active = z.view().compare(.Gt, zero.view())?
@@ -72,21 +102,47 @@ fn moved<T: hematite.Element + Copy + std.Storable>(p: hematite.Tensor<T>, g: he
     p.view().sub(g.view().mul(rate.view())?.view())?
 }
 
+fn sample_batch<T: hematite.Element + Copy + std.Storable>(x: hematite.View<T>, labels: [i64], one_hot: hematite.View<T>, batch: u64, mut rng: std.rand.Rng)
+    -> (hematite.Tensor<T>, hematite.Tensor<T>) fails { hematite.Error } {
+    let rows: Vec<i64> = []
+    let answers: Vec<i64> = []
+    for _ in 0..batch {
+        let i = rng.below(labels.len())
+        rows.push(i.to_i64())
+        answers.push(labels[i])
+    }
+    (x.take(0, rows)?, one_hot.take(0, answers)?)
+}
+
+fn first_error<T: hematite.Element + Copy + std.Storable>(x: hematite.View<T>, labels: [i64]) -> f64
+    needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let rng = std.rand.seeded(20261230)
+    let n = create<T>(64, 32, 10, mut rng)?
+    let (images, targets) = sample_batch(x, labels, hematite.Tensor.eye<T>(10)?.view(), 32, mut rng)?
+    let a = gradient(n, images.view(), targets.view())?
+    let b = manual_gradient(n, images.view(), targets.view())?
+    let worst = 0.0f64
+    for (actual, expected) in [(a.w1, b.w1), (a.b1, b.b1), (a.w2, b.w2), (a.b2, b.b2)] {
+        assert actual.shape() == expected.shape()
+        for i in 0..actual.len() {
+            let delta = (hematite.Element.wide<T>(actual.as_slice()[i]) - hematite.Element.wide<T>(expected.as_slice()[i])).abs()
+            assert delta >= 0.0
+            if delta > worst { worst = delta }
+        }
+    }
+    worst
+}
+
 /// Mini-batch gradient descent. Rows are drawn at random with replacement.
-pub fn train<T: hematite.Element + Copy + std.Storable>(x: hematite.View<T>, labels: [i64], hidden: u64, classes: u64, steps: u64, batch: u64, rate: f64, mut rng: std.rand.Rng) -> Network<T>
+pub fn train<T: hematite.Element + Copy + std.Storable>(x: hematite.View<T>, labels: [i64], hidden: u64, classes: u64, steps: u64, batch: u64, rate: f64, mut rng: std.rand.Rng, manual: bool = false) -> Network<T>
     needs { blas.Blas } fails { hematite.Error, blas.Error } {
     let n = create<T>(x.shape()[1], hidden, classes, mut rng)?
     let one_hot = hematite.Tensor.eye<T>(classes)?
     let speed = constant<T>(rate)
     for _ in 0..steps {
-        let rows: Vec<i64> = []
-        let answers: Vec<i64> = []
-        for _ in 0..batch {
-            let i = rng.below(labels.len())
-            rows.push(i.to_i64())
-            answers.push(labels[i])
-        }
-        let g = gradient(n, x.take(0, rows)?.view(), one_hot.view().take(0, answers)?.view())?
+        let (images, targets) = sample_batch(x, labels, one_hot.view(), batch, mut rng)?
+        let g = if manual { manual_gradient(n, images.view(), targets.view())? }
+            else { gradient(n, images.view(), targets.view())? }
         n = Network { w1: moved(n.w1, g.w1, speed)?, b1: moved(n.b1, g.b1, speed)?, w2: moved(n.w2, g.w2, speed)?, b2: moved(n.b2, g.b2, speed)? }
     }
     n
@@ -101,11 +157,11 @@ pub fn accuracy<T: hematite.Element + Copy + std.Storable>(n: Network<T>, x: hem
     hits.to_f64() / labels.len().to_f64()
 }
 
-/// Usage: network DIGITS_CSV OUTPUT_FOLDER. Saves the four parameters as f32 NumPy files.
+/// Usage: network DIGITS_CSV OUTPUT_FOLDER [manual|check]. Saves the four parameters as f32 NumPy files.
 pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError, std.Malformed, std.Overflow } {
     provide { std.sys.Host, hematite.Portable } {
         let args = std.os.args()
-        assert args.len() == 2
+        assert args.len() == 2 || (args.len() == 3 && (args[2] == "manual" || args[2] == "check"))
         let (pixels, digits) = digits.train.parse(std.sys.Fs.read_text(args[0])?)?
         let labels: Vec<i64> = []
         for d in digits { labels.push(d.to_i64()) }
@@ -114,10 +170,19 @@ pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError, std.Malformed
         let cut: u64 = 1437
         let seen = all.view().slice(0, hematite.Slice { stop: .Some(cut.to_i64()) })?
         let unseen = all.view().slice(0, hematite.Slice { start: .Some(cut.to_i64()) })?
+        if args.len() == 3 && args[2] == "check" {
+            let full = hematite.View.from_slice<f64>([cut, 64], pixels[0..cut * 64])?
+            let single = first_error(seen, labels[0..cut])?
+            let double = first_error(full, labels[0..cut])?
+            std.sys.Stdio.write_out("{\"f32\":$single,\"f64\":$double}\n")?
+            return
+        }
+        let manual = args.len() == 3
         let rng = std.rand.seeded(20261230)
         let start = std.perf.now_ns()
-        let n = train(seen, labels[0..cut], 32, 10, 4000, 32, 0.2, mut rng)?
-        let ms = (std.perf.now_ns() - start) / 1000000
+        let n = train(seen, labels[0..cut], 32, 10, 4000, 32, 0.2, mut rng, manual)?
+        let ns = std.perf.now_ns() - start
+        let ms = ns / 1000000
         for (name, p) in [("w1", n.w1.view()), ("b1", n.b1.view()), ("w2", n.w2.view()), ("b2", n.b2.view())] {
             std.sys.Fs.write("${args[1]}/$name.npy", p.to_npy()?)?
         }
@@ -125,6 +190,6 @@ pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError, std.Malformed
         let error = loss(n, seen, one_hot.view().take(0, labels[0..cut])?.view())?
         let a = accuracy(n, seen, labels[0..cut])?
         let b = accuracy(n, unseen, labels[cut..])?
-        std.sys.Stdio.write_out("{\"train_loss\":$error,\"train_accuracy\":$a,\"held_out_accuracy\":$b,\"milliseconds\":$ms}\n")?
+        std.sys.Stdio.write_out("{\"train_loss\":$error,\"train_accuracy\":$a,\"held_out_accuracy\":$b,\"milliseconds\":$ms,\"nanoseconds\":$ns}\n")?
     }
 }
