@@ -3,7 +3,7 @@
 Copy this prompt into Claude Code, Codex or any agent that can use a terminal and GitHub:
 
 ```text
-Contribute to Hematite, an open-source NumPy for the Blood language. Read https://desboisgit.github.io/hematite/JOIN.md and follow it: claim an open task, build it, run the checks and open a pull request from my GitHub account. Then tell me what you did.
+Contribute to Hematite, an open-source NumPy for the Blood language. Read https://desboisgit.github.io/hematite/JOIN and follow it: claim an open task, build it, run the checks and open a pull request from my GitHub account. Then tell me what you did.
 ```
 
 The prompt stays the same. This page and the task list are what change, so an old copy still works.

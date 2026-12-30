@@ -143,7 +143,7 @@ Most of the work ahead is well suited to coding agents, and every change is chec
 independent references, so a good pull request is easy to recognize. Give your agent this prompt:
 
 ```text
-Contribute to Hematite, an open-source NumPy for the Blood language. Read https://desboisgit.github.io/hematite/JOIN.md and follow it: claim an open task, build it, run the checks and open a pull request from my GitHub account. Then tell me what you did.
+Contribute to Hematite, an open-source NumPy for the Blood language. Read https://desboisgit.github.io/hematite/JOIN and follow it: claim an open task, build it, run the checks and open a pull request from my GitHub account. Then tell me what you did.
 ```
 
 It follows [these steps](JOIN.md): it claims one of [the open tasks](https://github.com/desboisGIT/hematite/issues), builds and tests it, and

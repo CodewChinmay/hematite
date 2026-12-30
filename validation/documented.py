@@ -34,7 +34,15 @@ def main():
     spans = re.findall(r"`([^`\n]+)`", re.sub(r"^```.*?^```", "", api, flags=re.S | re.M))
     listed = set(re.findall(r"\w+", " ".join(blocks + spans)))
 
+    # People copy the join prompt from three places, so all of them must say the same.
+    prompt = re.search(r"^```text\n(.+)\n```$", Path("JOIN.md").read_text(encoding="utf-8"), re.M).group(1)
+    page = re.search(r'<p id="prompt">(.*?)</p>', Path("index.html").read_text(encoding="utf-8")).group(1)
+
     problems = []
+    if prompt not in Path("README.md").read_text(encoding="utf-8").splitlines():
+        problems.append("README.md: use the prompt from JOIN.md")
+    if re.sub(r"<[^>]+>", "", page) != prompt:
+        problems.append("index.html: use the prompt from JOIN.md")
     for kind, name, rest in items:
         if not re.search(r"  // \S", rest):
             problems.append(f"{name}: add a /// description above this {kind}")

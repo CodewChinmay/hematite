@@ -43,6 +43,7 @@ Write a calculation once and get its exact gradient, in `f32` or `f64`.
 - Gradients through `solve` and `cholesky`, so that fitted models and statistics can be differentiated too.
 - A public gradient checker that anyone can use on their own functions.
 - Every rule is checked against finite differences in `f64`.
+- The exact criteria are in [the v0.4 contract](ACCEPTANCE-v0.4.md).
 
 [bloodspark](https://github.com/gl00mt1t4n/bloodspark), [hemera](https://github.com/aahmed-se/hemera) and
 [blood-torch](https://github.com/tribaxat/blood-torch) already train neural networks in Blood. Look at them if that is

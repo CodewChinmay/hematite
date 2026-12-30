@@ -443,3 +443,13 @@ remains mandatory.
   `blood map`, and its count must match the source, so empty output cannot pass.
 - Four deliberate omissions were each caught: no description, `//` instead of `///`, a function missing from the
   API page, and a new undocumented function.
+
+## 2026-12-30 · 23:07 · v0.4 contract
+
+- **Choice.** A gradient is recorded as ordinary nodes of the same graph, using rules written with graph operations. One set of rules
+  then gives second derivatives too. The price is memory: values made on the way back stay until the graph is dropped. The
+  contract sets a time limit against the hand-written digit reader and asks for the peak memory of both.
+- **Prototype.** Nested calls such as `g.add(g.add(a, a)?, b)?` compile although each borrows the graph mutably. A function type
+  can only forward its errors as `fails E`, and a user's function may call `matmul` when the caller provides `blas`.
+- The join prompt appears in JOIN.md, the README and the page. `make check-docs` now fails if they differ. Its link has no
+  `.md`, because X shortens longer paths and a copied prompt would point nowhere.
