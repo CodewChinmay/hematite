@@ -76,8 +76,17 @@ pub fn View.reduce(v: View, op: Reduction) -> f64 fails { Error } {
     reduce_all(v, op)
 }
 
-/// Reduce each group along a signed axis. Empty output means there are no groups.
-pub fn View.reduce_axis(v: View, axis: i64, op: Reduction, dims: Dimensions = .Drop) -> Tensor fails { Error } {
+// Logical reduction groups in output order. A kept axis has extent one,
+// so its original stride can be left in the addressing metadata.
+priv struct Groups {
+    shape: Vec<u64>
+    steps: Vec<i64>
+    count: u64
+    size: u64
+    stride: i64
+}
+
+priv fn groups(v: View, axis: i64, dims: Dimensions) -> Groups fails { Error } {
     let i = axis_index(axis, v.rank())?
     let shape = v.layout.dims.clone()
     let steps = v.layout.steps.clone()
@@ -90,11 +99,38 @@ pub fn View.reduce_axis(v: View, axis: i64, op: Reduction, dims: Dimensions = .D
         let _ = steps.remove(i) ?? 0
     }
     let count = volume(shape)?
-    if op != .Sum && n == 0 && count != 0 { fail .EmptyReduction }
-    let data = Vec.with_capacity<f64>(count)
-    for j in 0..count {
-        let base = offset_at(v.layout.base, shape, steps, j)
-        data.push(stripe(v.data, op, base, stride, n))
+    Groups { shape, steps, count, size: n, stride }
+}
+
+@derive(Copy)
+priv struct Series {
+    base: i64
+    stride: i64
+    size: u64
+    logical: bool
+}
+
+priv fn whole(v: View) -> Series {
+    Series { base: v.layout.base, stride: 1, size: v.len(), logical: !v.is_contiguous() }
+}
+
+priv fn group_at(g: Groups, v: View, index: u64) -> Series {
+    let base = offset_at(v.layout.base, g.shape, g.steps, index)
+    Series { base, stride: g.stride, size: g.size, logical: false }
+}
+
+priv fn sample(v: View, s: Series, i: u64) -> f64 {
+    if s.logical { flat(v, i) } else { v.data[(s.base + s.stride * i.to_i64()).to_u64()] }
+}
+
+/// Reduce each group along a signed axis. Empty output means there are no groups.
+pub fn View.reduce_axis(v: View, axis: i64, op: Reduction, dims: Dimensions = .Drop) -> Tensor fails { Error } {
+    let g = groups(v, axis, dims)?
+    if op != .Sum && g.size == 0 && g.count != 0 { fail .EmptyReduction }
+    let data = Vec.with_capacity<f64>(g.count)
+    for j in 0..g.count {
+        let s = group_at(g, v, j)
+        data.push(stripe(v.data, op, s.base, s.stride, s.size))
     }
-    Tensor { data, dims: shape }
+    Tensor { data, dims: g.shape }
 }

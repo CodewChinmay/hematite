@@ -1,0 +1,82 @@
+namespace hematite
+
+/// Dense integer positions, preserving indices exactly even above 2^53.
+pub struct Indices {
+    priv dims: Vec<u64>
+    priv data: Vec<u64>
+}
+
+pub fn Indices.shape(p: Indices) -> [u64] { p.dims.view_of() }
+pub fn Indices.as_slice(p: Indices) -> [u64] { p.data.view_of() }
+pub fn Indices.get(p: Indices, indices: [i64]) -> u64 fails { Error } {
+    p.data[dense_index(p.dims, indices)?]
+}
+
+priv fn extreme_index(v: View, s: Series, maximum: bool) -> u64 {
+    let at: u64 = 0
+    let best = sample(v, s, 0)
+    if best.is_nan() { return 0 }
+    for i in 1..s.size {
+        let x = sample(v, s, i)
+        if x.is_nan() { return i }
+        if (maximum && x > best) || (!maximum && x < best) {
+            at = i
+            best = x
+        }
+    }
+    at
+}
+
+/// Flat C-order position of the first minimum or the first NaN.
+pub fn View.argmin(v: View) -> u64 fails { Error } {
+    if v.is_empty() { fail .EmptyReduction }
+    extreme_index(v, whole(v), false)
+}
+
+/// Flat C-order position of the first maximum or the first NaN.
+pub fn View.argmax(v: View) -> u64 fails { Error } {
+    if v.is_empty() { fail .EmptyReduction }
+    extreme_index(v, whole(v), true)
+}
+
+priv fn positions(v: View, axis: i64, dims: Dimensions, maximum: bool) -> Indices fails { Error } {
+    let g = groups(v, axis, dims)?
+    if g.size == 0 && g.count != 0 { fail .EmptyReduction }
+    let data = Vec.with_capacity<u64>(g.count)
+    for i in 0..g.count { data.push(extreme_index(v, group_at(g, v, i), maximum)) }
+    Indices { data, dims: g.shape }
+}
+
+pub fn View.argmin_axis(v: View, axis: i64, dims: Dimensions = .Drop) -> Indices fails { Error } {
+    positions(v, axis, dims, false)?
+}
+
+pub fn View.argmax_axis(v: View, axis: i64, dims: Dimensions = .Drop) -> Indices fails { Error } {
+    positions(v, axis, dims, true)?
+}
+
+/// Adjacent forward differences on a signed axis. Extents 0 and 1 both give 0.
+pub fn View.diff(v: View, axis: i64 = -1) -> Tensor fails { Error } {
+    let right = v.slice(axis, Slice { start: .Some(1) })?
+    let left = v.slice(axis, Slice { stop: .Some(-1) })?
+    right.sub(left)?
+}
+
+/// Inclusive compensated prefix sums. Every prefix uses the same order as sum().
+pub fn View.cumsum(v: View, axis: i64 = -1) -> Tensor fails { Error } {
+    let at = axis_index(axis, v.rank())?
+    let out = v.zeros_like()
+    if v.is_empty() { return out }
+    let g = groups(v, axis, .Drop)?
+    let inner = volume(v.shape()[at + 1..])?
+    for j in 0..g.count {
+        let s = group_at(g, v, j)
+        let first = j / inner * g.size * inner + j % inner
+        let acc = initial(.Sum)
+        for i in 0..g.size {
+            accumulate(mut acc, .Sum, sample(v, s, i))
+            out.data[first + i * inner] = finish(acc, .Sum, i + 1)
+        }
+    }
+    out
+}

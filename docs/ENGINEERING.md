@@ -196,3 +196,17 @@ remains mandatory.
 - All 45 tests passed in dev, release and guarded native runs. The new
   generated property reconstructs a broadcast maximum by comparison and
   selection, with empty and singleton dimensions.
+
+## 2026-12-30 · 18:52 · Stable statistics and axis utilities
+
+- Share signed-axis validation and group address calculation among
+  reductions, prefix sums, extrema indices and column statistics.
+  Index outputs are u64. Prefixes use the existing Neumaier order.
+- Shift by an observed value, scale finite residuals, compensate both
+  passes and restore units after summing. The two samples 1e16 and
+  1e16 + 2 have variance 1 even though their mean cannot be represented.
+  For opposite extremes, recenter at zero. Report NaN for correlations
+  involving constant columns and keep unrelated columns usable.
+- Local check, lint and all 53 tests passed in dev, release and guarded
+  underflow modes. Cases include standard deviations surviving variance
+  underflow and overflow and covariances spanning very different scales.
