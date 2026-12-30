@@ -47,15 +47,15 @@ priv impl Kernel for f64 {
     @overflow(wrap)
     fn add_row(scale: f64, x: [f64], mut y: [f64]) {
         let n = y.len()
-        let x = x[0..n]
+        let from = x[0..n]
         let s = std.simd.f64x4.splat(scale)
         let i: u64 = 0
         while i + 4 <= n {
-            std.simd.f64x4.store_slice(std.simd.f64x4.fma(s, std.simd.f64x4.load_slice(x, i), std.simd.f64x4.load_slice(y, i)), mut y, i)
+            std.simd.f64x4.store_slice(std.simd.f64x4.fma(s, std.simd.f64x4.load_slice(from, i), std.simd.f64x4.load_slice(y, i)), mut y, i)
             i += 4
         }
         while i < n {
-            y[i] = scale.fma(x[i], y[i])
+            y[i] = scale.fma(from[i], y[i])
             i += 1
         }
     }
@@ -129,15 +129,15 @@ priv impl Kernel for f32 {
     @overflow(wrap)
     fn add_row(scale: f32, x: [f32], mut y: [f32]) {
         let n = y.len()
-        let x = x[0..n]
+        let from = x[0..n]
         let s = std.simd.f32x8.splat(scale)
         let i: u64 = 0
         while i + 8 <= n {
-            std.simd.f32x8.store_slice(std.simd.f32x8.fma(s, std.simd.f32x8.load_slice(x, i), std.simd.f32x8.load_slice(y, i)), mut y, i)
+            std.simd.f32x8.store_slice(std.simd.f32x8.fma(s, std.simd.f32x8.load_slice(from, i), std.simd.f32x8.load_slice(y, i)), mut y, i)
             i += 8
         }
         while i < n {
-            y[i] = scale.fma(x[i], y[i])
+            y[i] = scale.fma(from[i], y[i])
             i += 1
         }
     }
@@ -203,7 +203,8 @@ priv impl Kernel for f32 {
     }
 }
 
-// Panels of ROWS rows. Missing rows in the last panel stay zero.
+// Panels of ROWS rows. A short last panel leaves old values in its missing
+// rows. The tile that reads them discards those results.
 @overflow(wrap)
 priv fn pack_left<T: Kernel + Copy + std.Storable>(a: Operand<T>, top: u64, rows: u64, from: u64, depth: u64, mut out: [T]) {
     for i in 0..rows {
@@ -213,7 +214,7 @@ priv fn pack_left<T: Kernel + Copy + std.Storable>(a: Operand<T>, top: u64, rows
     }
 }
 
-// Panels of `width` columns. Missing columns in the last panel stay zero.
+// Panels of `width` columns, with the same rule for missing columns.
 @overflow(wrap)
 priv fn pack_right<T: Kernel + Copy + std.Storable>(b: Operand<T>, left: u64, cols: u64, from: u64, depth: u64, mut out: [T]) {
     let width = Kernel.width<T>()
@@ -235,7 +236,7 @@ priv fn pack_right<T: Kernel + Copy + std.Storable>(b: Operand<T>, left: u64, co
     }
 }
 
-@overflow(wrap)
+@inline(always) @overflow(wrap)
 priv fn accumulate_product<T: Kernel + Copy + std.Storable>(
     a: Operand<T>, b: Operand<T>, m: u64, n: u64, k: u64, alpha: T, mut c: [T], ldc: u64,
 ) {
@@ -252,6 +253,13 @@ priv fn accumulate_product<T: Kernel + Copy + std.Storable>(
         }
         return
     }
+    accumulate_large(a, b, m, n, k, alpha, mut c, ldc)
+}
+
+@inline(never) @overflow(wrap)
+priv fn accumulate_large<T: Kernel + Copy + std.Storable>(
+    a: Operand<T>, b: Operand<T>, m: u64, n: u64, k: u64, alpha: T, mut c: [T], ldc: u64,
+) {
     if b.col == 1 && m.to_f64() * n.to_f64() * k.to_f64() < PACK_FROM.to_f64() {
         for i in 0..m {
             let at = i * ldc
@@ -277,12 +285,10 @@ priv fn accumulate_product<T: Kernel + Copy + std.Storable>(
         let p0: u64 = 0
         while p0 < k {
             let depth = std.num.min(DEPTH, k - p0)
-            if cols % width != 0 { std.slice.fill(mut right, zero) }
             pack_right(b, j0, cols, p0, depth, mut right)
             let i0: u64 = 0
             while i0 < m {
                 let rows = std.num.min(HEIGHT, m - i0)
-                if rows % ROWS != 0 { std.slice.fill(mut left, zero) }
                 pack_left(a, i0, rows, p0, depth, mut left)
                 let j: u64 = 0
                 while j < cols {
