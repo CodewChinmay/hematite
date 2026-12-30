@@ -77,7 +77,7 @@ def main():
         results = probe(x)
         with np.errstate(all="ignore"):
             y = x[::-1]
-            for want in (x + y, x - y, x * y, x / y):
+            for want in (x + y, x - y, x * y, x / y, np.maximum(x, y), np.minimum(x, y)):
                 got = next(results)
                 assert np.array_equal(got.view(np.uint32), want.view(np.uint32)), "arithmetic bits"
             wide, size = x.astype(np.float64), np.abs(x.astype(np.float64))

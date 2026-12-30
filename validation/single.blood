@@ -20,6 +20,8 @@ pub fn main() fails { std.sys.IoError, hematite.Error } {
             x.apply_into(op, y, mut z)?
             put(mut out, z)?
         }
+        put(mut out, x.maximum(y)?)?
+        put(mut out, x.minimum(y)?)?
         let size = x.abs()
         put(mut out, size.view().sqrt())?
         put(mut out, x.exp())?

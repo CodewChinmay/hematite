@@ -94,3 +94,80 @@ test "SIMD lanes and tails respect offsets and independent operand directions" {
         }
     }
 }
+
+test "maximum and minimum broadcast both ways and check shapes" {
+    let a = Tensor.from_vec<f64>([2, 1], [1.0, 5.0])?
+    let b = Tensor.from_vec<f64>([3], [2.0, 4.0, 8.0])?
+    assert a.view().maximum(b.view())?.shape() == [2, 3]
+    assert a.view().maximum(b.view())?.as_slice() == [2.0, 4.0, 8.0, 5.0, 5.0, 8.0]
+    assert b.view().minimum(a.view())?.as_slice() == [1.0, 1.0, 1.0, 2.0, 4.0, 5.0]
+    let one = Tensor.scalar<f64>(3.0)
+    assert one.view().maximum(one.view())?.get([])? == 3.0
+    let none = Tensor.zeros<f64>([0, 3])?
+    assert none.view().maximum(b.view())?.shape() == [0, 3]
+    assert b.view().minimum(none.view())?.shape() == [0, 3]
+    let two = Tensor.ones<f64>([2])?
+    assert (try b.view().maximum(two.view())) is .Err(.Broadcast)
+    assert (try b.view().minimum(two.view())) is .Err(.Broadcast)
+}
+
+priv fn check_special<T: Element + Copy + std.Storable>(values: View<T>) fails { Error } {
+    // Every ordered pair. The values are listed from smallest to largest, with NaN last.
+    let n = values.len()
+    let high = values.expand_dims(1)?.maximum(values)?.view().convert<T, f64>()
+    let low = values.expand_dims(1)?.minimum(values)?.view().convert<T, f64>()
+    let wide = values.convert<T, f64>()
+    for i in 0..n {
+        for j in 0..n {
+            let x = high.as_slice()[i * n + j]
+            let y = low.as_slice()[i * n + j]
+            if i == n - 1 || j == n - 1 {
+                assert x.is_nan() && y.is_nan()
+            } else {
+                assert x.to_bits() == wide.as_slice()[std.num.max(i, j)].to_bits()
+                assert y.to_bits() == wide.as_slice()[std.num.min(i, j)].to_bits()
+            }
+        }
+    }
+}
+
+test "maximum and minimum propagate NaN and order signed zeros" {
+    let a = Tensor.from_vec<f64>([9], [std.f64.NEG_INFINITY, -1.0, -5.0e-324, -0.0, 0.0, 5.0e-324, 1.0, std.f64.INFINITY, std.f64.NAN])?
+    check_special(a.view())?
+    let b = Tensor.from_vec<f32>([9], [std.f32.NEG_INFINITY, -1.0, -1.0e-45, -0.0, 0.0, 1.0e-45, 1.0, std.f32.INFINITY, std.f32.NAN])?
+    check_special(b.view())?
+}
+
+priv fn check_pair<T: Element + Copy + std.Storable>(x: View<T>, y: View<T>) fails { Error } {
+    let high = x.maximum(y)?
+    let low = x.minimum(y)?
+    let right = y.broadcast_to(x.shape())?
+    for i in 0..x.len() {
+        let p = Element.wide<T>(flat(x, i))
+        let q = Element.wide<T>(flat(right, i))
+        assert Element.wide<T>(high.as_slice()[i]) == (if p > q { p } else { q })
+        assert Element.wide<T>(low.as_slice()[i]) == (if p < q { p } else { q })
+    }
+}
+
+// Reversed, transposed and repeated operands. `a` is [m, n] and `b` is [n, m].
+priv fn check_layouts<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) fails { Error } {
+    let turned = b.transpose()?
+    let reversed = a.slice(1, Slice { step: -1 })?
+    let row = a.slice(0, Slice { stop: .Some(1) })?
+    check_pair(a, turned)?
+    check_pair(reversed, turned)?
+    check_pair(turned, reversed)?
+    check_pair(turned, row)?
+    check_pair(a, a)?
+}
+
+test "maximum and minimum match single elements for every layout" (seed: u64, mut t: std.Tape) {
+    let m = 1 + t.pick(5)
+    let n = 1 + t.pick(33)
+    let rng = std.rand.seeded(seed)
+    let a = Tensor.normal<f64>([m, n], mut rng)?
+    let b = Tensor.normal<f64>([n, m], mut rng)?
+    check_layouts(a.view(), b.view())?
+    check_layouts(a.view().convert<f64, f32>().view(), b.view().convert<f64, f32>().view())?
+}

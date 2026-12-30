@@ -53,7 +53,8 @@ def corpus(seed, rounds):
         b = arbitrary_view(compatible(dims))
         yield case("broadcast", a, np.broadcast_to(a[1], dims))
         for op, fn in (("add", np.add), ("sub", np.subtract),
-                       ("mul", np.multiply), ("div", np.divide)):
+                       ("mul", np.multiply), ("div", np.divide),
+                       ("maximum", np.maximum), ("minimum", np.minimum)):
             yield case(op, a, fn(a[1], b[1]), b)
 
         dims = [1 + choose(5) for _ in range(1 + choose(4))]
@@ -143,7 +144,8 @@ def precision_cases():
         b = operand(np.frombuffer(rng.bytes(k * 8), dtype="<f8"))
         with np.errstate(all="ignore"):
             for op, fn in (("add", np.add), ("sub", np.subtract),
-                           ("mul", np.multiply), ("div", np.divide)):
+                           ("mul", np.multiply), ("div", np.divide),
+                           ("maximum", np.maximum), ("minimum", np.minimum)):
                 yield case(op, a, fn(a[1], b[1]), b)
 
     # NumPy's zero tie-breaking can depend on input order. Use the specified
@@ -154,6 +156,9 @@ def precision_cases():
         want = [math.nan if any(map(math.isnan, row)) else
                 fn(row, key=lambda x: (x, math.copysign(1., x))) for row in rows]
         yield case(op, operand(rows), want, axis=1)
+        pairs = [[math.nan if math.isnan(x) or math.isnan(y) else
+                  fn(x, y, key=lambda v: (v, math.copysign(1., v))) for y in special] for x in special]
+        yield case(op + "imum", operand(np.array(special)[:, None]), pairs, operand(special))
 
     # NumPy may use the same BLAS provider. Accumulate exact binary rationals
     # in Python and round only the final result to the nearest binary64.

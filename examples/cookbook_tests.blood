@@ -78,6 +78,12 @@ test "replace bad values" {
     assert x.view().is_finite().where(x.view(), zero.view())?.as_slice() == [1.0, 0.0, 3.0]
 }
 
+test "replace negative values with zero" {
+    let x = hematite.Tensor.from_vec<f64>([4], [-2.0, 0.0, 3.0, -0.5])?
+    let zero = hematite.Tensor.scalar<f64>(0.0)
+    assert x.view().maximum(zero.view())?.as_slice() == [0.0, 0.0, 3.0, 0.0]
+}
+
 test "count values above a limit" {
     let x = hematite.Tensor.from_vec<f64>([4], [1.0, 5.0, 3.0, 8.0])?
     let limit = hematite.Tensor.scalar<f64>(3.0)
