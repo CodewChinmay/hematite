@@ -2,6 +2,7 @@
 
 import argparse
 import collections
+import itertools
 import json
 import math
 from pathlib import Path
@@ -110,6 +111,45 @@ def corpus(seed, rounds):
         yield case("total", operand(data), math.fsum(data), check="fsum")
 
 
+def grid():
+    """Finite boundary cases and larger contractions independent of the random seed."""
+    shapes = [s for rank in range(4) for s in itertools.product(range(4), repeat=rank)]
+    for left, right in itertools.product(shapes, repeat=2):
+        try:
+            np.broadcast_shapes(left, right)
+        except ValueError:
+            continue
+        a = operand(np.arange(math.prod(left)).reshape(left))
+        b = operand(np.arange(math.prod(right)).reshape(right) + 1)
+        yield case("sub", a, a[1] - b[1], b)
+
+    # Include i64 extrema and distinguish Python's omitted start and stop.
+    bounds = [None, -(2**63), -10, -5, -2, -1, 0, 1, 2, 5, 10, 2**63 - 1]
+    steps = [-(2**63), -5, -2, -1, 1, 2, 5, 2**63 - 1]
+    for n, start, stop, step in itertools.product(range(10), bounds, bounds, steps):
+        a = operand(np.arange(n), span=dict(axis=-1, start=start, stop=stop, step=step))
+        yield case("copy", a, a[1])
+
+    # All four-axis permutations combined with signed axis selection.
+    for order in itertools.permutations(range(4)):
+        for axis in range(-4, 4):
+            a = operand(np.arange(120).reshape(2, 3, 4, 5), list(order),
+                        dict(axis=axis, start=None, stop=None, step=-2))
+            yield case("sum", a, a[1].sum(axis=axis), axis=axis)
+            yield case("mean", a, a[1].mean(axis=axis, keepdims=True), axis=axis, keep=True)
+
+    # Non-square matrix contractions with odd inner sizes and arbitrary strides.
+    rng = np.random.default_rng(42)
+    for m, n, k in [(17, 7, 31), (65, 33, 127), (1, 257, 129), (0, 0, 0)]:
+        for tx, ty, step in itertools.product([True, False], [True, False], [-2, -1, 1, 2]):
+            xx = (m, k * abs(step))
+            yy = (k, n)
+            x = operand(rng.random(xx[::-1] if tx else xx), [1, 0] if tx else [0, 1],
+                        dict(axis=1, start=None, stop=None, step=step))
+            y = operand(rng.random(yy[::-1] if ty else yy), [1, 0] if ty else [0, 1])
+            yield case("matmul", x, np.matmul(x[1], y[1]), y, check="close")
+
+
 def validate(got, expected, check):
     if tuple(got["shape"]) != expected.shape:
         raise AssertionError(f'wrong shape {got["shape"]}, expected {expected.shape}')
@@ -134,34 +174,45 @@ def main():
     parser.add_argument("--binary", type=Path, default=Path("build/validate"))
     parser.add_argument("--seed", type=int, default=20261230)
     parser.add_argument("--rounds", type=int, default=128)
+    parser.add_argument("--grid", action="store_true", help="run the fixed boundary sweep")
     parser.add_argument("--case", type=int, help="replay a single zero-based corpus index")
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("--rounds must be positive")
-    cases = list(enumerate(corpus(args.seed, args.rounds)))
+    suite = grid() if args.grid else corpus(args.seed, args.rounds)
+    replay = "--grid" if args.grid else f"--seed {args.seed} --rounds {args.rounds}"
+    cases = enumerate(suite)
     if args.case is not None:
-        cases = [cases[args.case]]
-    print(f"NumPy {np.__version__}, seed {args.seed}, rounds {args.rounds}")
-    for provider in ("ref", "native"):
-        selected = [(i, s, w, c) for i, (s, w, c) in cases
-                    if provider == "ref" or s["op"] == "matmul"]
-        if not selected:
-            continue
-        payload = "".join(json.dumps(s, separators=(",", ":")) + "\n" for _, s, _, _ in selected)
-        run = subprocess.run([args.binary.resolve(), provider], input=payload, text=True,
-                             stdout=subprocess.PIPE, timeout=120)
-        rows = run.stdout.splitlines()
-        if run.returncode or len(rows) != len(selected):
-            index = selected[min(len(rows), len(selected) - 1)][0]
-            raise RuntimeError(f"{provider} exit {run.returncode}, {len(rows)} responses, near case {index}")
-        for (i, spec, want, check), row in zip(selected, rows, strict=True):
-            try:
-                validate(json.loads(row), want, check)
-            except Exception as exc:
-                raise AssertionError(f"{provider} {spec['op']}, replay --seed {args.seed} "
-                                     f"--rounds {args.rounds} --case {i}") from exc
-        counts = collections.Counter(c for _, _, _, c in selected)
-        print(f"{provider}: {len(rows)} passed {dict(counts)}")
+        if args.case < 0:
+            parser.error("--case must be nonnegative")
+        cases = itertools.islice(cases, args.case, args.case + 1)
+    print(f"NumPy {np.__version__}, {replay}")
+    counts = {"ref": collections.Counter(), "native": collections.Counter()}
+    # Bound the amount of JSON held in both processes, even on long sweeps.
+    for batch in itertools.batched(cases, 256):
+        for provider, stats in counts.items():
+            selected = [(i, s, w, c) for i, (s, w, c) in batch
+                        if provider == "ref" or s["op"] == "matmul"]
+            if not selected:
+                continue
+            payload = "".join(json.dumps(s, separators=(",", ":")) + "\n" for _, s, _, _ in selected)
+            run = subprocess.run([args.binary.resolve(), provider], input=payload, text=True,
+                                 stdout=subprocess.PIPE, timeout=120)
+            rows = run.stdout.splitlines()
+            if run.returncode or len(rows) != len(selected):
+                index = selected[min(len(rows), len(selected) - 1)][0]
+                raise RuntimeError(f"{provider} exit {run.returncode}, near {replay} --case {index}")
+            for (i, spec, want, check), row in zip(selected, rows, strict=True):
+                try:
+                    validate(json.loads(row), want, check)
+                except Exception as exc:
+                    raise AssertionError(f"{provider} {spec['op']}, replay {replay} --case {i}") from exc
+                stats[check] += 1
+    if not counts["ref"]:
+        parser.error("--case outside the corpus")
+    for provider, stats in counts.items():
+        if stats:
+            print(f"{provider}: {stats.total()} passed {dict(stats)}")
 
 
 if __name__ == "__main__":

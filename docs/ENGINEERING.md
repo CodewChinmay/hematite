@@ -120,3 +120,24 @@ remains mandatory.
   of arbitrary strides, allocation of view metadata, slow portable BLAS,
   finite intermediate overflow and a pre-alpha compiler. GPU and
   differentiation remain future work.
+
+## 2026-12-30 · 18:30–18:35 · Publication and independent retest
+
+- Published [v0.1.0](https://github.com/desboisGIT/hematite/releases/tag/v0.1.0)
+  at `42c95238996f854b51265f41f30a327effb643ca`, the exact commit from
+  [passing Linux and macOS CI](https://github.com/desboisGIT/hematite/actions/runs/52809238393).
+  An empty package cache resolved the public tag to that SHA. The core
+  dependency had caps [] and allow_ffi false. The borrowing, Gram matrix
+  and native prediction examples passed in the consumer.
+- A separate clone of the tag passed check, lint, guarded native tests
+  with underflow detection and runtime scrubbing, and 1,500 VM fuzz cases
+  per property. A second 1,024-round NumPy run using seed 7919 passed.
+- A fixed sweep against the tagged implementation passed 2,479 compatible
+  ordered shape pairs, 11,520 signed slices, 384 permutation/reduction
+  combinations and 64 rectangular matrix cases. Both BLAS providers
+  passed all 64. Added the sweep and bounded JSON batches to the
+  development test harness after tagging. The Blood library is unchanged.
+- Submitted [Blood Watch #156](https://github.com/ExtraBinoss/awesome-blood/pull/156)
+  and [the bilingual index #11](https://github.com/monikalnbo/awesome-blood/pull/11).
+  Both directory validators passed locally. At submission the directory
+  workflows required maintainer approval. Listing is up to those projects.

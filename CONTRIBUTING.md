@@ -50,7 +50,13 @@ tolerance of 1e-12 each. The cancellation corpus uses two ulps against
 `math.fsum` and is limited to dyadic residuals surrounded by opposite
 large powers of two. It is an empirical test of compensation.
 
-The default seed is 20261230. For a longer run use
+The fixed sweep checks compatible shape pairs through rank three with
+extents 0–3, clipped slices with signed integer extremes, permutations,
+and rectangular products. Run it alone with
+`python3 validation/compare.py --grid`. Append `--case N` to replay
+one generated example.
+
+The default random seed is 20261230. For a longer run use
 `make compare ROUNDS=1024`. Replay with
 `python3 validation/compare.py --seed 20261230 --rounds 128 --case 0`,
 substituting the options printed on failure. For a Blood property use
