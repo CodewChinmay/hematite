@@ -1,0 +1,42 @@
+namespace hematite
+
+/// Elementwise arithmetic with IEEE f64 semantics, including division by zero.
+@derive(Copy)
+pub enum Binary { Add, Sub, Mul, Div }
+
+priv fn element(x: f64, op: Binary, y: f64) -> f64 {
+    match op {
+        .Add => x + y,
+        .Sub => x - y,
+        .Mul => x * y,
+        .Div => x / y,
+    }
+}
+
+priv fn binary(a: View, op: Binary, b: View, mut out: Tensor) fails { Error } {
+    let x = a.broadcast_to(out.dims)?
+    let y = b.broadcast_to(out.dims)?
+    for i in 0..out.len() {
+        out.data[i] = element(flat(x, i), op, flat(y, i))
+    }
+}
+
+/// Write to an existing dense tensor. Its shape must be exactly the broadcast result.
+/// All shape checks happen before the first write.
+pub fn View.apply_into(a: View, op: Binary, b: View, mut out: Tensor) fails { Error } {
+    let shape = broadcast_shape(a.shape(), b.shape())?
+    if !std.slice.eq(shape, out.dims) { fail .OutputShape }
+    binary(a, op, b, mut out)?
+}
+
+priv fn combine(a: View, op: Binary, b: View) -> Tensor fails { Error } {
+    let shape = broadcast_shape(a.shape(), b.shape())?
+    let out = Tensor.zeros(shape)?
+    binary(a, op, b, mut out)?
+    out
+}
+
+pub fn View.add(a: View, b: View) -> Tensor fails { Error } { combine(a, .Add, b)? }
+pub fn View.sub(a: View, b: View) -> Tensor fails { Error } { combine(a, .Sub, b)? }
+pub fn View.mul(a: View, b: View) -> Tensor fails { Error } { combine(a, .Mul, b)? }
+pub fn View.div(a: View, b: View) -> Tensor fails { Error } { combine(a, .Div, b)? }

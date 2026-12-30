@@ -1,0 +1,100 @@
+namespace hematite
+
+/// Sum has identity +0. Other operations fail on an empty group.
+@derive(Copy, std.Eq)
+pub enum Reduction { Sum, Mean, Min, Max }
+
+/// Keep leaves a singleton axis so that the result broadcasts against the input.
+@derive(Copy, std.Eq)
+pub enum Dimensions { Drop, Keep }
+
+@derive(Copy)
+priv struct Accumulator {
+    value: f64
+    correction: f64
+}
+
+priv fn initial(op: Reduction) -> Accumulator {
+    let value = match op {
+        .Sum | .Mean => 0.0,
+        .Min => std.f64.INFINITY,
+        .Max => std.f64.NEG_INFINITY,
+    }
+    Accumulator { value, correction: 0.0 }
+}
+
+priv fn accumulate(mut s: Accumulator, op: Reduction, x: f64) {
+    match op {
+        .Min => { s.value = s.value.minimum(x) },
+        .Max => { s.value = s.value.maximum(x) },
+        .Sum | .Mean => {
+            // Neumaier compensation. Do not manufacture NaN by correcting
+            // an infinite partial sum with (infinity - infinity).
+            let next = s.value + x
+            if next.is_finite() {
+                if s.value.abs() >= x.abs() {
+                    s.correction += (s.value - next) + x
+                } else {
+                    s.correction += (x - next) + s.value
+                }
+            }
+            s.value = next
+        },
+    }
+}
+
+priv fn finish(s: Accumulator, op: Reduction, count: u64) -> f64 {
+    match op {
+        .Sum => s.value + s.correction,
+        .Mean => (s.value + s.correction) / count.to_f64(),
+        .Min | .Max => s.value,
+    }
+}
+
+priv fn stripe(data: [f64], op: Reduction, base: i64, step: i64, count: u64) -> f64 {
+    let s = initial(op)
+    for i in 0..count {
+        let at = base + step * i.to_i64()
+        accumulate(mut s, op, data[at.to_u64()])
+    }
+    finish(s, op, count)
+}
+
+priv fn reduce_all(v: View, op: Reduction) -> f64 {
+    if v.is_contiguous() { return stripe(v.data, op, v.layout.base, 1, v.len()) }
+    let s = initial(op)
+    for i in 0..v.len() { accumulate(mut s, op, flat(v, i)) }
+    finish(s, op, v.len())
+}
+
+/// Compensated sum in logical row-major order. Empty arrays return +0.
+pub fn View.sum(v: View) -> f64 { reduce_all(v, .Sum) }
+
+/// One value across every axis. Extrema propagate NaN and order -0 before +0.
+pub fn View.reduce(v: View, op: Reduction) -> f64 fails { Error } {
+    if op != .Sum && v.is_empty() { fail .EmptyReduction }
+    reduce_all(v, op)
+}
+
+/// Reduce each group along a signed axis. Empty output means there are no groups.
+pub fn View.reduce_axis(v: View, axis: i64, op: Reduction, dims: Dimensions = .Drop) -> Tensor fails { Error } {
+    let i = axis_index(axis, v.rank())?
+    let shape = v.layout.dims.clone()
+    let steps = v.layout.steps.clone()
+    let n = shape[i]
+    let stride = steps[i]
+    if dims == .Keep {
+        shape[i] = 1
+    } else {
+        let _ = shape.remove(i) ?? 0
+        let _ = steps.remove(i) ?? 0
+    }
+    let count = volume(shape)?
+    if op != .Sum && n == 0 && count != 0 { fail .EmptyReduction }
+    let data = Vec.with_capacity<f64>(count)
+    for j in 0..count {
+        let base = offset_at(v.layout.base, shape, steps, j)
+        data.push(stripe(v.data, op, base, stride, n))
+    }
+    Tensor { data, dims: shape }
+}

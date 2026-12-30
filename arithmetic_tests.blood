@@ -1,0 +1,60 @@
+namespace hematite
+
+test "mixed rank operands align and broadcast both ways" {
+    let a = Tensor.from_vec([2, 1], [1.0, 3.0])?
+    let b = Tensor.from_vec([3], [2.0, 4.0, 8.0])?
+    let c = a.view().add(b.view())?
+    assert c.shape().to_vec() == [2, 3]
+    assert c.into_vec() == [3.0, 5.0, 9.0, 5.0, 7.0, 11.0]
+    assert b.view().sub(a.view())?.into_vec() == [1.0, 3.0, 7.0, -1.0, 1.0, 5.0]
+    assert a.view().mul(b.view())?.into_vec() == [2.0, 4.0, 8.0, 6.0, 12.0, 24.0]
+    assert a.view().div(b.view())?.into_vec() == [0.5, 0.25, 0.125, 1.5, 0.75, 0.375]
+}
+
+test "arithmetic covers zero-sized outputs and scalars" {
+    let a = Tensor.scalar(3.0)
+    let b = Tensor.zeros([0, 2])?
+    assert a.view().add(b.view())?.is_empty()
+    assert a.view().mul(a.view())?.get([])? == 9.0
+}
+
+test "IEEE values propagate through arithmetic" {
+    let a = Tensor.from_vec([5], [1.0, -1.0, 0.0, 1.0, -0.0])?
+    let b = Tensor.from_vec([5], [0.0, 0.0, 0.0, -0.0, 2.0])?
+    let q = a.view().div(b.view())?
+    assert q.get([0])? == std.f64.INFINITY
+    assert q.get([1])? == std.f64.NEG_INFINITY
+    assert q.get([2])?.is_nan()
+    assert q.get([3])? == std.f64.NEG_INFINITY
+    assert q.get([4])?.to_bits() == std.f64.SIGN
+}
+
+test "invalid shapes never partially update the destination" {
+    let a = Tensor.ones([2, 1])?
+    let b = Tensor.ones([3, 1])?
+    let out = Tensor.full([1, 2], 7.0)?
+    assert (try a.view().apply_into(.Add, b.view(), mut out)) is .Err(.Broadcast)
+    assert (try a.view().apply_into(.Mul, a.view(), mut out)) is .Err(.OutputShape)
+    assert out.into_vec() == [7.0, 7.0]
+}
+
+test "arithmetic matches scalar indexing at row boundaries" (seed: u64, mut t: std.Tape) {
+    let m = 1 + t.pick(6)
+    let n = 1 + t.pick(33)
+    let a = Tensor.iota([m, n])?
+    let b = Tensor.iota([n])?
+    let reverse = a.view().slice(1, Slice { step: -1 })?
+    let diff = reverse.sub(b.view())?
+    let out = Tensor.zeros([m, n])?
+    a.view().apply_into(.Add, b.view(), mut out)?
+    let square = out.view().mul(out.view())?
+    for i in 0..m {
+        for j in 0..n {
+            let at = i * n + j
+            let x = (at + j).to_f64()
+            assert out.as_slice()[at] == x
+            assert square.as_slice()[at] == x * x
+            assert diff.as_slice()[at] == (i * n + n - 1 - j).to_f64() - j.to_f64()
+        }
+    }
+}

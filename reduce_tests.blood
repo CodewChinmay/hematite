@@ -1,0 +1,66 @@
+namespace hematite
+
+test "compensated sums recover small terms with either sign" {
+    let a = Tensor.from_vec([2, 3], [1e30, 1.0, -1e30, -1e30, -2.0, 1e30])?
+    let v = a.view()
+    assert v.sum() == -1.0
+    assert v.reduce_axis(1, .Sum)?.into_vec() == [1.0, -2.0]
+    assert v.transpose()?.reduce_axis(0, .Sum)?.into_vec() == [1.0, -2.0]
+    assert v.reduce(.Mean)? == -1.0 / 6.0
+}
+
+test "extrema respect signed zero and NaN" {
+    let a = Tensor.from_vec([2], [-0.0, 0.0])?
+    assert a.view().reduce(.Min)?.to_bits() == std.f64.SIGN
+    assert a.view().reduce(.Max)?.to_bits() == 0
+    let b = Tensor.from_vec([2], [3.0, std.f64.NAN])?
+    assert b.view().reduce(.Max)?.is_nan()
+    assert b.view().reduce(.Min)?.is_nan()
+    assert b.view().sum().is_nan()
+}
+
+test "compensation preserves infinities and opposite infinities yield NaN" {
+    let a = Tensor.from_vec([3], [std.f64.INFINITY, 1.0, std.f64.NEG_INFINITY])?
+    assert a.view().sum().is_nan()
+    assert a.view().slice(0, Slice { stop: .Some(2) })?.sum() == std.f64.INFINITY
+    assert a.view().slice(0, Slice { start: .Some(1) })?.sum() == std.f64.NEG_INFINITY
+}
+
+test "empty reductions distinguish empty groups and zero groups" {
+    let a = Tensor.zeros([2, 0, 3])?
+    let v = a.view()
+    assert v.sum().to_bits() == 0
+    assert (try v.reduce(.Mean)) is .Err(.EmptyReduction)
+    assert (try v.reduce_axis(1, .Min)) is .Err(.EmptyReduction)
+    assert v.reduce_axis(0, .Max)?.is_empty()
+    assert v.reduce_axis(1, .Sum)?.into_vec() == Vec.filled(6, 0.0)
+    assert (try v.reduce_axis(3, .Sum)) is .Err(.Axis)
+}
+
+test "keeping a reduced axis supports centering" {
+    let a = Tensor.iota([2, 3])?
+    let means = a.view().reduce_axis(-1, .Mean, .Keep)?
+    assert means.shape().to_vec() == [2, 1]
+    let z = a.view().sub(means.view())?
+    assert z.into_vec() == [-1.0, 0.0, 1.0, -1.0, 0.0, 1.0]
+    let b = Tensor.iota([4])?
+    assert b.view().reduce_axis(0, .Max)?.get([])? == 3.0
+}
+
+test "signed stride reductions agree with independent integer totals" (seed: u64, mut t: std.Tape) {
+    let m = 1 + t.pick(7)
+    let n = 1 + t.pick(19)
+    let a = Tensor.iota([m, n])?
+    let v = a.view().slice(0, Slice { step: -1 })?
+    let columns = v.reduce_axis(0, .Sum)?
+    let min = v.reduce_axis(1, .Min)?
+    let max = v.reduce_axis(1, .Max)?
+    for j in 0..n {
+        assert columns.as_slice()[j] == (m * j + n * (m * (m - 1) / 2)).to_f64()
+    }
+    for i in 0..m {
+        assert min.as_slice()[i] == ((m - i - 1) * n).to_f64()
+        assert max.as_slice()[i] == ((m - i) * n - 1).to_f64()
+    }
+    assert v.sum() == (m * n * (m * n - 1) / 2).to_f64()
+}
