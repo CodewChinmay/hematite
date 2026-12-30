@@ -173,3 +173,16 @@ remains mandatory.
   [NumPy format](https://numpy.org/doc/stable/reference/generated/numpy.lib.format.html).
   Treat a mask or integer index result as a distinct type. No gradient
   tape, solver or device abstraction is required by these applications.
+
+## 2026-12-30 · 18:48 · Array construction and joins
+
+- A v0.1 profile of the centering, copy and reduction workload mapped
+  790 samples. Stripe reductions took 40.6% exclusive, offset decoding
+  19.6% and accumulation 11.3%. Keep this baseline for later comparisons.
+- Created signed integer ranges with an unsigned span and checked count
+  before allocating. Interpolate opposite-sign endpoints without forming
+  an overflowing difference. Reuse Blood's caller-owned seeded streams.
+  Join nonempty sequences of borrowed views and validate every input
+  before allocating output. Empty joins with enormous extents return early.
+- All 40 tests passed locally in dev, release and guarded underflow runs.
+  New properties cover signed limits and stacking arbitrary inner axes.

@@ -1,0 +1,81 @@
+namespace hematite
+
+/// Insert a singleton axis. Negative axes refer to positions in the result.
+pub fn View.expand_dims(v: View, axis: i64) -> View fails { Error } {
+    let i = axis_index(axis, v.rank() + 1)?
+    let layout = v.layout.clone()
+    layout.dims.insert(i, 1) catch { _ => fail .Axis { axis, rank: v.rank() + 1 } }
+    layout.steps.insert(i, 0) catch { _ => fail .Axis { axis, rank: v.rank() + 1 } }
+    View { data: v.data, layout }
+}
+
+/// Drop all singleton axes, preserving zero extents and element strides.
+pub fn View.squeeze(v: View) -> View {
+    let dims: Vec<u64> = []
+    let steps: Vec<i64> = []
+    for i in 0..v.rank() {
+        if v.layout.dims[i] != 1 {
+            dims.push(v.layout.dims[i])
+            steps.push(v.layout.steps[i])
+        }
+    }
+    View { data: v.data, layout: Layout { dims, steps, base: v.layout.base, count: v.len() } }
+}
+
+pub fn View.squeeze_axis(v: View, axis: i64) -> View fails { Error } {
+    let i = axis_index(axis, v.rank())?
+    let size = v.layout.dims[i]
+    if size != 1 { fail .NotSingleton { axis: i, size } }
+    v.select(axis, 0)?
+}
+
+priv fn join_views(xs: [View], axis: i64, insert: bool) -> Tensor fails { Error } {
+    if xs.is_empty() { fail .EmptyInput }
+    let rank = xs[0].rank()
+    let result_rank = if insert { rank + 1 } else { rank }
+    let at = axis_index(axis, result_rank)?
+    let dims = xs[0].shape().to_vec()
+    let width: u64 = 0
+    for i in 0..xs.len() {
+        if xs[i].rank() != rank { fail .Rank { expected: rank, actual: xs[i].rank() } }
+        for j in 0..rank {
+            if (insert || j != at) && xs[i].shape()[j] != dims[j] {
+                fail .JoinShape { input: i, axis: j }
+            }
+        }
+        if !insert {
+            let d = xs[i].shape()[at]
+            if d > std.u64.MAX - width { fail .ShapeOverflow }
+            width += d
+        }
+    }
+    if insert {
+        dims.insert(at, xs.len()) catch { _ => fail .Axis { axis, rank: result_rank } }
+    } else {
+        dims[at] = width
+    }
+    let count = volume(dims)?
+    let data = Vec.with_capacity<f64>(count)
+    // Each outer coordinate contributes one logical block from each input.
+    if count > 0 {
+        let outer = volume(dims.view_of()[0..at])?
+        for i in 0..outer {
+            for x in xs {
+                let block = x.len() / outer
+                let first = i * block
+                for j in 0..block { data.push(flat(x, first + j)) }
+            }
+        }
+    }
+    Tensor { dims, data }
+}
+
+/// Copy a nonempty sequence along an existing axis. All other axes must match.
+pub fn concatenate(xs: [View], axis: i64 = 0) -> Tensor fails { Error } {
+    join_views(xs, axis, false)?
+}
+
+/// Join identical shapes along a new axis, including scalar inputs.
+pub fn stack(xs: [View], axis: i64 = 0) -> Tensor fails { Error } {
+    join_views(xs, axis, true)?
+}
