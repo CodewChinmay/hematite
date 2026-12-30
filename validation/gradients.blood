@@ -1,6 +1,6 @@
 // Gradients for gradients.py to check. Writes NPY arrays, each preceded by its
 // length as eight little-endian bytes: a, b, weights, then da and db for each operation.
-// Products follow in the same form, then x, weights and dx for each reduction.
+// Products follow in the same form, then math, fixed choices and reductions.
 namespace validation.gradients
 
 fn put<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, x: hematite.View<T>) fails { hematite.Error } {
@@ -46,6 +46,13 @@ fn probe_product<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, le
     let loss = g.sum(g.mul(z, g.input(w.view()))?)?
     let slopes = g.gradient(loss, [x, y])?
     for v in [a.view(), b.view(), w.view(), g.value(slopes[0])?, g.value(slopes[1])?] { put(mut out, v)? }
+    let zero = hematite.Tensor.scalar<T>(hematite.Element.narrow<T>(0.0))
+    let mask = w.view().compare(.Gt, zero.view())?
+    let selected = g.where(mask, z, g.input(zero.view()))?
+    let masked = g.gradient(g.sum(g.mul(selected, g.input(w.view()))?)?, [x, y])?
+    let dx = g.gradient(g.sum(masked[1])?, [x])?[0]
+    let dy = g.gradient(g.sum(masked[0])?, [y])?[0]
+    for v in [masked[0], masked[1], dx, dy] { put(mut out, g.value(v)?)? }
 }
 
 // Small whole numbers, so that many smallest and largest elements are tied.
@@ -68,6 +75,53 @@ fn probe_reductions<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>,
     }
 }
 
+// Keep log and sqrt inputs positive. Use signed data for abs and clip.
+fn probe_math<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, left: [u64], right: [u64], mut rng: std.rand.Rng) needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let half = hematite.Element.narrow<T>(0.5)
+    let low = hematite.Element.narrow<T>(-0.5)
+    let a = hematite.Tensor.uniform<T>(left, mut rng)?.view().add(hematite.Tensor.scalar<T>(half).view())?
+    let b = hematite.Tensor.normal<T>(left, mut rng)?
+    let w = hematite.Tensor.normal<T>(left, mut rng)?
+    for v in [a.view(), b.view(), w.view()] { put(mut out, v)? }
+    for op in 0..10 {
+        let g = hematite.Graph.new<T>()
+        let x = if op < 8 { g.input(a.view()) } else { g.input(b.view()) }
+        let y = match op {
+            0 => g.exp(x)?,
+            1 => g.expm1(x)?,
+            2 => g.log(x)?,
+            3 => g.log1p(x)?,
+            4 => g.sqrt(x)?,
+            5 => g.sin(x)?,
+            6 => g.cos(x)?,
+            7 => g.tan(x)?,
+            8 => g.abs(x)?,
+            _ => g.clip(x, low, half)?,
+        }
+        let loss = g.sum(g.mul(y, g.input(w.view()))?)?
+        put(mut out, g.value(g.gradient(loss, [x])?[0])?)?
+    }
+    let g = hematite.Graph.new<T>()
+    let x = g.input(a.view())
+    let other = hematite.Tensor.normal<T>(right, mut rng)?
+    let y = g.input(other.view())
+    let weights = hematite.Tensor.normal<T>(hematite.broadcast_shape(left, right)?, mut rng)?
+    let mask = b.view().compare(.Gt, hematite.Tensor.scalar<T>(hematite.Element.narrow<T>(0.0)).view())?
+    let loss = g.sum(g.mul(g.where(mask, x, y)?, g.input(weights.view()))?)?
+    let slopes = g.gradient(loss, [x, y])?
+    for v in [other.view(), weights.view(), g.value(slopes[0])?, g.value(slopes[1])?] { put(mut out, v)? }
+}
+
+fn probe_special<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>) needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let data: Vec<T> = []
+    for v in [-0.0f64, 0.0, -1.0, 4.0, std.f64.NAN] { data.push(hematite.Element.narrow<T>(v)) }
+    let g = hematite.Graph.new<T>()
+    let x = g.input(hematite.Tensor.from_vec<T>([5], data)?.view())
+    let mask = hematite.Mask.from_vec([5], [true, false, true, false, true])?
+    let y = g.where(mask, g.abs(x)?, g.sqrt(x)?)?
+    put(mut out, g.value(g.gradient(g.sum(y)?, [x])?[0])?)?
+}
+
 pub fn main() fails { std.sys.IoError, hematite.Error, blas.Error } {
     provide { std.sys.Host, hematite.Portable } {
         let rng = std.rand.seeded(20261230)
@@ -80,6 +134,13 @@ pub fn main() fails { std.sys.IoError, hematite.Error, blas.Error } {
             probe_product<f64>(mut out, left, right, mut rng)?
             probe_product<f32>(mut out, left, right, mut rng)?
         }
+        let math_rng = std.rand.seeded(20261231)
+        for (left, right) in shapes() {
+            probe_math<f64>(mut out, left, right, mut math_rng)?
+            probe_math<f32>(mut out, left, right, mut math_rng)?
+        }
+        probe_special<f64>(mut out)?
+        probe_special<f32>(mut out)?
         let grids: Vec<Vec<u64>> = [[7], [3, 5], [2, 3, 4]]
         for shape in grids {
             probe_reductions<f64>(mut out, shape, mut rng)?

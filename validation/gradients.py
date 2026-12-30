@@ -1,4 +1,4 @@
-"""Compare gradients with exact arithmetic.
+"""Compare gradients with exact arithmetic and NumPy math functions.
 
 For each operation the loss is sum(weights * op(a, b)). Its slopes are added up
 here one output element at a time in exact fractions, so broadcasting and the
@@ -79,6 +79,57 @@ def check_products(out, worst):
             compare(da, at, total(np.matmul(e, qb) * qw), total(np.matmul(e, abs(qb)) * abs(qw)), worst, ("matmul a", a.shape, b.shape))
         for at, e in units(b.shape):
             compare(db, at, total(np.matmul(qa, e) * qw), total(np.matmul(abs(qa), e) * abs(qw)), worst, ("matmul b", a.shape, b.shape))
+        # Summing the opposite gradient substitutes ones for that operand
+        # by bilinearity. Evaluate each basis direction in exact arithmetic.
+        weights = np.where(w > 0, qw, Q(0))
+        for mixed in (False, True):
+            ma, mb = next(out), next(out)
+            assert (ma.shape, mb.shape) == (a.shape, b.shape) and ma.dtype == mb.dtype == a.dtype
+            left = np.full(a.shape, Q(1), dtype=object) if mixed else qa
+            right = np.full(b.shape, Q(1), dtype=object) if mixed else qb
+            for at, e in units(a.shape):
+                compare(ma, at, total(np.matmul(e, right) * weights),
+                        total(np.matmul(e, abs(right)) * weights), worst, ("masked a", mixed, a.shape, b.shape))
+            for at, e in units(b.shape):
+                compare(mb, at, total(np.matmul(left, e) * weights),
+                        total(np.matmul(abs(left), e) * weights), worst, ("masked b", mixed, a.shape, b.shape))
+
+
+def check_math(out, worst):
+    for case in range(CASES):
+        a, b, w = (next(out) for _ in range(3))
+        assert a.dtype == b.dtype == w.dtype == np.dtype("f8" if case % 2 == 0 else "f4")
+        assert a.shape == b.shape == w.shape
+        x = a.astype(np.float64)
+        rules = {
+            "exp": np.exp(x), "expm1": np.exp(x), "log": 1 / x,
+            "log1p": 1 / (1 + x), "sqrt": 0.5 / np.sqrt(x),
+            "sin": np.cos(x), "cos": -np.sin(x), "tan": 1 / np.cos(x)**2,
+            "abs": np.sign(b), "clip": np.abs(b) <= 0.5,
+        }
+        for name, slope in rules.items():
+            got = next(out)
+            assert got.shape == a.shape and got.dtype == a.dtype
+            for at in np.ndindex(a.shape):
+                want = Q(float(w[at])) * Q(float(slope[at]))
+                compare(got, at, want, abs(want), worst, (name, case))
+        other, weights, dx, dy = (next(out) for _ in range(4))
+        assert weights.shape == np.broadcast_shapes(a.shape, other.shape)
+        mask = np.broadcast_to(b > 0, weights.shape)
+        for branch, got, v in [(True, dx, a), (False, dy, other)]:
+            assert got.shape == v.shape and got.dtype == v.dtype == a.dtype
+            terms = np.where(mask == branch, exact(weights), Q(0))
+            for at, e in units(v.shape):
+                part = terms * e
+                compare(got, at, total(part), total(abs(part)), worst, ("where", case, branch))
+
+    for dtype in (np.float64, np.float32):
+        x = np.array([-0.0, 0.0, -1.0, 4.0, np.nan], dtype=dtype)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            expected = np.where([True, False, True, False, True], np.sign(x), 0.5 / np.sqrt(x))
+        got = next(out)
+        assert got.dtype == x.dtype
+        np.testing.assert_array_equal(got, expected)
 
 
 def check_reductions(out, worst):
@@ -131,8 +182,10 @@ def main():
                 for at in np.ndindex(x.shape):
                     compare(got, at, slope[at], size[at], worst, (name, "ab"[side], a.shape, b.shape))
     check_products(out, worst)
+    check_math(out, worst)
     check_reductions(out, worst)
-    print(f"gradients: {CASES} shape pairs with {len(RULES)} formulas, {PRODUCTS} products and {REDUCTIONS} reductions agree with exact fractions; "
+    print(f"gradients: {CASES} shape pairs with {len(RULES)} formulas, {PRODUCTS} products including masked and mixed derivatives and {REDUCTIONS} reductions agree with exact fractions; "
+          f"{CASES} math and choice cases agree with NumPy; "
           + ", ".join(f"{d} error at most {e:.1e} (limit {LIMIT[d]:.0e})" for d, e in worst.items()))
 
 

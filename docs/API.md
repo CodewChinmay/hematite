@@ -276,12 +276,23 @@ let slope = g.value(slopes[0])?
 ```
 
 `input` copies an array into the graph and returns a `Node`, a small handle. `value` borrows the array behind a node.
-`add`, `sub`, `mul`, `div`, `sum`, `reduce`, `reduce_axis` and `matmul` work like the array methods of the same name. `neg` and `pow` with a
-fixed exponent complete the set so far. `gradient` needs a `blas` provider, such as `hematite.Portable`, even when the graph has no product. [Issues in the v0.4 milestone](https://github.com/desboisGIT/hematite/milestone/1) add the rest.
+`add`, `sub`, `mul`, `div`, `sum`, `reduce`, `reduce_axis` and `matmul` work like the array methods of the same name. Use `neg(x)` to change signs and `pow(x, exponent)` for a fixed exponent.
+
+`exp`, `expm1`, `log`, `log1p`, `sqrt`, `sin`, `cos`, `tan` and `abs` each take one node and return a node of the same shape.
+Angles are in radians. `clip(x, low, high)` takes fixed scalar bounds and rejects reversed or NaN bounds.
+`where(mask, yes, no)` copies a fixed `Mask` and broadcasts it with the two nodes. Only the selected branch receives
+each slope. A singular derivative in an unselected branch contributes zero, even through nested operations.
+The graph sums over broadcast axes to recover each input shape. For a masked matrix product it contracts each
+batch first. A selected zero slope still multiplies its factor, including infinity or NaN. Unselected terms are
+excluded even when that factor is nonfinite. The graph retains matrix-sized values and selection flags for
+higher derivatives.
+
+`gradient` needs a `blas` provider, such as `hematite.Portable`, even when the graph has no product. [Issues in the v0.4 milestone](https://github.com/desboisGIT/hematite/milestone/1) add the rest.
 
 `gradient(loss, wanted)` needs a loss that holds one value. It returns one node per wanted node, with the same shape. The gradient is
 zero where the loss does not depend on the node. Because gradients are nodes, you can take the gradient of a gradient.
 
+- `abs` has slope zero at both signed zeros and NaN at NaN. `clip` passes the slope through at and between the bounds, even when they coincide. Its slope is zero outside the bounds and NaN for a NaN input.
 - Elements tied for the smallest or largest of their group share its slope equally.
 - The slope of `x^0` is zero everywhere. Other slopes that are infinite or NaN are returned as they are, such as `x^0.5` at 0.
 - A failed operation adds nothing to the graph.
