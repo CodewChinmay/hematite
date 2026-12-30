@@ -7,6 +7,11 @@
 - `Graph` and `Node`: record arithmetic, `pow`, reductions and matrix products, and get gradients of any order with `gradient`.
 - `hematite.Error` has two new variants: `UnknownNode` and `NotOneValue`.
 
+**Fixed**
+
+- `cholesky` and `eigen_symmetric` ignore NaN and infinity above the diagonal. They refused such matrices, although both read
+  the lower triangle only.
+
 ## v0.3.0 · Everyday arrays
 
 **Added**
