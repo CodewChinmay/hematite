@@ -51,8 +51,14 @@ tolerance of 1e-12 each. The cancellation corpus uses two ulps against
 large powers of two. It is an empirical test of compensation.
 
 The fixed sweep checks compatible shape pairs through rank three with
-extents 0–3, clipped slices with signed integer extremes, permutations,
-and rectangular products. Run it alone with
+extents 0–3, clipped slices with signed integer extremes, permutations
+and rectangular products. It also checks arithmetic on random binary64
+bit patterns and extrema on all triples drawn from nine special values.
+For 360 dot products, Python's `fractions.Fraction` computes the exact
+products and sum before one final conversion to f64. This keeps the
+reference independent even when NumPy and Blood use the same BLAS.
+Both providers use the finite comparison tolerances above.
+Run the sweep alone with
 `python3 validation/compare.py --grid`. Append `--case N` to replay
 one generated example.
 

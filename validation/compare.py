@@ -2,6 +2,7 @@
 
 import argparse
 import collections
+from fractions import Fraction
 import itertools
 import json
 import math
@@ -148,6 +149,45 @@ def grid():
                         dict(axis=1, start=None, stop=None, step=step))
             y = operand(rng.random(yy[::-1] if ty else yy), [1, 0] if ty else [0, 1])
             yield case("matmul", x, np.matmul(x[1], y[1]), y, check="close")
+
+    yield from precision_cases()
+
+
+def precision_cases():
+    """Exercise all binary64 exponent ranges and use a BLAS-independent dot oracle."""
+    rng = np.random.default_rng(664120)
+    for k in range(1, 258):
+        # Alternating direction covers reversed SIMD loads as well as scalar tails.
+        span = dict(axis=0, start=None, stop=None, step=-1 if k % 2 else 1)
+        a = operand(np.frombuffer(rng.bytes(k * 8), dtype="<f8"), span=span)
+        b = operand(np.frombuffer(rng.bytes(k * 8), dtype="<f8"))
+        with np.errstate(all="ignore"):
+            for op, fn in (("add", np.add), ("sub", np.subtract),
+                           ("mul", np.multiply), ("div", np.divide)):
+                yield case(op, a, fn(a[1], b[1]), b)
+
+    # NumPy's zero tie-breaking can depend on input order. Use the specified
+    # ordering -0 < +0 and explicitly propagate NaNs in every position.
+    special = [0., -0., np.inf, -np.inf, np.nan, 1., -1., 2.**-1074, -2.**-1074]
+    rows = list(itertools.product(special, repeat=3))
+    for op, fn in (("min", min), ("max", max)):
+        want = [math.nan if any(map(math.isnan, row)) else
+                fn(row, key=lambda x: (x, math.copysign(1., x))) for row in rows]
+        yield case(op, operand(rows), want, axis=1)
+
+    # NumPy may use the same BLAS provider. Accumulate exact binary rationals
+    # in Python and round only the final result to the nearest binary64.
+    lengths = [1, 3, 7, 9, 15, 16, 17, 31, 32, 33, 65, 127, 257, 511, 512]
+    for i, k in enumerate(lengths * 24):
+        a = rng.uniform(-1, 1, k)
+        b = rng.uniform(-1, 1, k)
+        if i % 4 == 0 and k > 1:
+            # Opposite products with a one-ulp perturbation of the final factor.
+            a[1::2] = -a[:k - 1:2]
+            b[1::2] = b[:k - 1:2]
+            b[-1] = np.nextafter(b[-1], 1.)
+        want = sum(Fraction(float(x)) * Fraction(float(y)) for x, y in zip(a, b, strict=True))
+        yield case("matmul", operand(a), float(want), operand(b), check="close")
 
 
 def validate(got, expected, check):

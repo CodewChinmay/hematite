@@ -141,3 +141,19 @@ remains mandatory.
   and [the bilingual index #11](https://github.com/monikalnbo/awesome-blood/pull/11).
   Both directory validators passed locally. At submission the directory
   workflows required maintainer approval. Listing is up to those projects.
+
+## 2026-12-30 · 18:37–18:40 · Independent precision audit
+
+- The [first boundary sweep in CI](https://github.com/desboisGIT/hematite/actions/runs/52814401170)
+  passed on both hosts. NumPy and Blood may share a BLAS backend. Added
+  360 dot products with exact rational references, including nearly
+  cancelling pairs, to remove this dependency from part of the oracle.
+  Maximum observed absolute errors on the local M4 were 1.954e-14 for
+  `blas.Ref` and 8.882e-15 for Accelerate. These are sample maxima.
+- The new sweep also checked 132,612 arithmetic outputs across all 2,048
+  binary64 exponent fields and 1,458 extrema of special-value triples.
+  Six deliberately corrupted validator inputs, including a sign-flipped
+  zero and a wrong shape, were all rejected.
+- `make compare ROUNDS=1024` passed 16,388 seeded and 15,837 fixed
+  cases locally. Both providers ran the same 4,520 matrix cases. The
+  changes since the release are confined to tests and documentation.
