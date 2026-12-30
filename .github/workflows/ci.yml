@@ -1,0 +1,54 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux-x86_64
+            sha256: 657610f36a2c0b04148a651f2f1308f58ef304e11f2991a4b7e0ad2207db1bce
+          - os: macos-15
+            platform: macos-arm64
+            sha256: 67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      VECLIB_MAXIMUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.13"
+      - name: Install LP64 OpenBLAS
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libopenblas-dev clang-18
+          echo "BLOOD_CC=clang-18" >> "$GITHUB_ENV"
+      - name: Verify and install Blood 0.0.28
+        run: |
+          cd "$RUNNER_TEMP"
+          archive=blood-0.0.28-${{ matrix.platform }}.tar.gz
+          curl --retry 3 -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.28/$archive" -o "$archive"
+          echo "${{ matrix.sha256 }}  $archive" | shasum -a 256 -c -
+          mkdir toolchain
+          tar -xzf "$archive" -C toolchain
+          echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
+      - name: Resolve locked dependencies
+        run: |
+          blood --version
+          blood pkg fetch
+          git diff --exit-code -- package.lock
+          python3 -m pip install --only-binary=:all: numpy==2.6.0
+      - run: make verify

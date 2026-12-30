@@ -1,0 +1,6 @@
+namespace consumer
+
+pub fn invalid() -> hematite.View fails { hematite.Error } {
+    let owner = hematite.Tensor.iota([2])?
+    owner.view().broadcast_to([4, 2])?.slice(0, hematite.Slice { step: -1 })?
+}
