@@ -81,7 +81,7 @@ application and select the providers shown in
 [batched predictions](examples/native/main.blood). This authorizes trusted
 native code. macOS uses Accelerate. Linux requires LP64 OpenBLAS, available
 as `libopenblas-dev` on Debian and Ubuntu. See
-[the BLAS contract](docs/API.md#linear-algebra) for limits and error handling.
+[the BLAS contract](docs/API.md#matrix-products) for limits and error handling.
 
 ## Try the checkout
 

@@ -45,6 +45,7 @@ examples: | build
 	blood build --frozen examples.decay.main -o build/decay
 	blood build --frozen examples.heat.main -o build/heat
 	blood build --frozen examples.regression.main -o build/regression
+	blood build --release --frozen digits.network.main -o build/network
 	$(PYTHON) validation/apps.py
 
 compare: | build
@@ -56,6 +57,9 @@ compare: | build
 	$(PYTHON) validation/products.py
 	blood build --release --frozen validation.linear.main -o build/linear
 	$(PYTHON) validation/linear.py
+	blood build --release --frozen validation.single.main -o build/single
+	$(PYTHON) validation/single.py
+	$(PYTHON) validation/migration.py
 	blood build --frozen validation.files.main -o build/files
 	$(PYTHON) validation/files.py
 

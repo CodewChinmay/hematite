@@ -1,0 +1,66 @@
+"""Migrate the v0.2.0 examples with the published script and compare their output.
+
+The old programs run against v0.2.0 and the migrated ones against this checkout.
+Both must print the same bytes. `predict` prints nothing and checks itself with
+assertions. The migrated example tests must pass too.
+"""
+
+import io
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+RELEASE = "876def53e00b59d28983531f8228aab95261c22f"
+PROGRAMS = {"main": None, "views": None, "nearest": None, "predict": None, "heat": None,
+            "sensors": "sensors.csv", "decay": "decay.csv"}
+
+
+def unpack(revision, folder):
+    archive = subprocess.check_output(["git", "archive", "--format=tar", revision])
+    with tarfile.open(fileobj=io.BytesIO(archive)) as source:
+        source.extractall(folder, filter="data")
+
+
+def outputs(folder):
+    builds = [subprocess.Popen(["blood", "build", "--release", "--frozen", f"examples.{name}.main" if name != "main" else "examples.main",
+                                "-o", f"program-{name}"], cwd=folder, stdout=subprocess.DEVNULL) for name in PROGRAMS]
+    if any([b.wait() for b in builds]):
+        raise AssertionError(f"an example does not compile in {folder}")
+    result = {}
+    for name, data in PROGRAMS.items():
+        text = (folder / "examples/data" / data).read_bytes() if data else b""
+        result[name] = subprocess.run([folder / f"program-{name}"], input=text, check=True, capture_output=True, timeout=60).stdout
+    return result
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        old, new = Path(tmp) / "old", Path(tmp) / "new"
+        old.mkdir()
+        new.mkdir()
+        unpack(RELEASE, old)
+        subprocess.run(["blood", "pkg", "fetch"], cwd=old, check=True, stdout=subprocess.DEVNULL)
+        # This checkout, with its examples replaced by those of v0.2.0.
+        for name in subprocess.check_output(["git", "ls-files"], text=True).splitlines():
+            if not name.startswith("examples/") and Path(name).is_file():
+                (new / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(name, new / name)
+        shutil.copytree(old / "examples", new / "examples")
+        sources = sorted((new / "examples").rglob("*.blood"))
+        subprocess.run([sys.executable, "tools/migrate_v03.py", *sources], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(["blood", "test", "--release", "--frozen", "examples", "digits"], cwd=new, check=True, stdout=subprocess.DEVNULL)
+        before, after = outputs(old), outputs(new)
+        for name in PROGRAMS:
+            if before[name] != after[name]:
+                raise AssertionError(f"{name} printed something else after migration")
+        if not all(before[name] for name in PROGRAMS if name != "predict"):
+            raise AssertionError("an example printed nothing, so there was nothing to compare")
+        changed = sum(p.read_bytes() != (old / p.relative_to(new)).read_bytes() for p in sources)
+    print(f"migration: {len(PROGRAMS)} v0.2.0 programs print the same bytes, {changed} of {len(sources)} files changed")
+
+
+if __name__ == "__main__":
+    main()

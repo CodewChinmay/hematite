@@ -19,7 +19,7 @@ left out on purpose. A release ships when it passes its written criteria.
 |---|---|---|
 | **v0.1** | Reliable arrays: views, broadcasting, reductions, matrix products | Released |
 | **v0.2** | Scientific computing: math, masks, statistics, random numbers, NumPy files | Released |
-| **v0.3** | Everyday arrays: `f32`, indexing, fast portable products, linear algebra | A regression from CSV and an `f32` network run with no FFI and no hand-written matrix loops |
+| **v0.3** (in development) | Everyday arrays: `f32`, indexing, fast portable products, linear algebra | A regression from CSV and an `f32` network run with no FFI and no hand-written matrix loops |
 | **v0.4** | Automatic differentiation | The digit reader trains with no hand-written gradients |
 | **v0.5** | Neural networks: layers, optimizers, saving and loading weights | A small convolutional network trains from start to finish in Blood |
 | **v0.6+** | GPU and other backends | Blood has a stable way to do it, and users ask for it |

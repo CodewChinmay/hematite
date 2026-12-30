@@ -23,6 +23,6 @@ view.blood, and broadcasting in broadcast.blood. For kernel edits
 test empty shapes, offsets, singleton and negative strides, SIMD tails,
 nonfinite values and output reuse. A SIMD path must keep the bits of the
 scalar path, with a generated test that compares them. Preserve sum
-compensation and call Blood's existing BLAS service. Follow [the release gates](docs/ACCEPTANCE-v0.2.md)
+compensation and call Blood's existing BLAS service. Follow [the release gates](docs/ACCEPTANCE-v0.3.md)
 and [measurement protocol](benchmarks/README.md). Record findings,
 including unsuccessful experiments, in [the log](docs/ENGINEERING.md).

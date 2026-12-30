@@ -1,0 +1,43 @@
+// f32 probe. Reads one f32 matrix and writes results in the order that
+// single.py expects, each preceded by its length as eight little-endian bytes.
+namespace validation.single
+
+fn put(mut out: Vec<u8>, x: hematite.Tensor<f32>) fails { hematite.Error } {
+    let bytes = x.view().to_npy()?
+    out.push_u64_le(bytes.len())
+    out.push_bytes(bytes)
+}
+
+pub fn main() fails { std.sys.IoError, hematite.Error } {
+    provide { std.sys.Host } {
+        let input = std.sys.Stdio.read_all_bytes(64 * 1024 * 1024)?
+        let a = hematite.Tensor.from_npy<f32>(input.view_of())?
+        let x = a.view()
+        let y = x.slice(0, hematite.Slice { step: -1 })?
+        let out: Vec<u8> = []
+        for op in [hematite.Binary.Add, .Sub, .Mul, .Div] {
+            let z = x.zeros_like()
+            x.apply_into(op, y, mut z)?
+            put(mut out, z)?
+        }
+        let size = x.abs()
+        put(mut out, size.view().sqrt())?
+        put(mut out, x.exp())?
+        put(mut out, x.expm1())?
+        put(mut out, size.view().log())?
+        put(mut out, size.view().log1p())?
+        put(mut out, x.sin())?
+        put(mut out, x.cos())?
+        put(mut out, x.tan())?
+        put(mut out, size.view().pow(1.7f32))?
+        for axis in [0i64, 1] {
+            put(mut out, x.reduce_axis(axis, .Sum)?)?
+            put(mut out, x.reduce_axis(axis, .Mean)?)?
+            put(mut out, x.variance_axis(axis, 1)?)?
+            put(mut out, x.stddev_axis(axis, 1)?)?
+            put(mut out, x.cumsum(axis)?)?
+        }
+        put(mut out, x.covariance()?)?
+        std.sys.Stdio.write_out(out)?
+    }
+}

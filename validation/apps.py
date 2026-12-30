@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 
 import numpy as np
 
@@ -121,8 +122,28 @@ def heat():
     print(f"heat: {x.size} cells at step {steps}, max absolute error {np.max(np.abs(x - analytic)):.3g}")
 
 
+def network():
+    """Reload the saved f32 weights and repeat the predictions in NumPy."""
+    table = np.loadtxt("examples/digits/data/digits.csv", delimiter=",")
+    x, labels = table[:, :64], table[:, 64].astype(int)
+    with tempfile.TemporaryDirectory() as tmp:
+        got = json.loads(subprocess.check_output(["build/network", "examples/digits/data/digits.csv", tmp], timeout=60))
+        w1, b1, w2, b2 = (np.load(Path(tmp) / f"{name}.npy") for name in ("w1", "b1", "w2", "b2"))
+    if [w.dtype for w in (w1, b1, w2, b2)] != [np.float32] * 4 or w1.shape != (64, 32) or w2.shape != (32, 10):
+        raise AssertionError("incorrect weights")
+    right = (np.maximum(x @ w1 + b1, 0) @ w2 + b2).argmax(axis=1) == labels
+    for name, part in (("train_accuracy", right[:1437]), ("held_out_accuracy", right[1437:])):
+        # NumPy works in f64 here, so allow one digit on the border between two classes.
+        if abs(got[name] * len(part) - part.sum()) > 1.001:
+            raise AssertionError(f"{name}: {got[name]} but NumPy finds {part.mean()}")
+    if got["held_out_accuracy"] < 0.88:
+        raise AssertionError(f"the network did not learn: {got}")
+    print(f"network: f32 weights give the same accuracy in NumPy, {right[1437:].sum()} of 360 held-out digits")
+
+
 if __name__ == "__main__":
     sensors()
     regression()
     decay()
     heat()
+    network()

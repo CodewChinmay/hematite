@@ -386,3 +386,19 @@ remains mandatory.
   dependencies of its own. Its cache takes 508 KB and the first fetch took 2.3 s here.
 - **Rule from now on.** A core dependency must be pure Blood, have no capabilities or FFI, and be pinned
   to a release.
+
+## 2026-12-30 · 22:55 · v0.3 scope complete, release checks open
+
+- **Linear algebra in the core.** Works on f32 and f64 views with `hematite.Error`. An outside project installed it from an empty
+  cache and solved an f32 system. The size of a small program did not change (202,115 bytes).
+  A project that uses blood-numerics' `linalg` itself must pin v0.3.2, because Blood allows one version.
+- **f32 against references.** Over six matrices up to 200 rows, arithmetic matches NumPy f32 bit for bit. Math functions
+  equal NumPy's f64 result rounded once. Variance, standard deviation and covariance show no error against exact
+  fractions rounded once, and sums, means and running sums are within 1 unit in the last place.
+- **f32 network.** `examples/digits/network.blood` trains 64-32-10 with library calls only. Gradients match finite
+  differences for every parameter in f64. It reads 328 of 360 held-out digits after 134 ms of training on the
+  M4. The settings were chosen before the first run and not tuned. NumPy repeats the accuracy from the saved weights.
+  The digits package also exports one symbol for the browser build, which this program does not use.
+- **Migration.** `tools/migrate_v03.py` rewrites the v0.2.0 examples. Seven programs print the same bytes as under v0.2.0 and the
+  migrated example tests pass.
+- Not done yet: hosted CI timings for f32, older Blood toolchains, and the v0.3.0 release.

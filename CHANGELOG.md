@@ -10,9 +10,9 @@
 - Linear algebra: `solve`, `least_squares`, `inverse`, `determinant`, `qr`, `svd`, `eigen_symmetric` and `cholesky`, with the
   solvers of blood-numerics v0.3.2.
 - f32 `.npy` files.
-- A fourth example program: linear regression from a CSV file.
+- Two more example programs: linear regression from a CSV file, and a digit reader that trains in f32.
 
-**Upgrading from v0.2.0**
+**Upgrading from v0.2.0** ([guide](docs/MIGRATION-v0.3.md), with a script that does most of it)
 
 - Name the element type where you create an array: `Tensor.zeros(shape)` becomes `Tensor.zeros<f64>(shape)`.
 - Name it in your own signatures: `hematite.View` becomes `hematite.View<f64>`.

@@ -17,6 +17,22 @@ Training slightly rotates, slants, stretches and moves each digit, which matters
 than for the held-out rows. The page crops a drawing, scales it and thickens thin strokes to match the
 training data.
 
+## The same task in f32
+
+[network.blood](network.blood) trains a network of the same size in f32. Every matrix step is a library call and
+products run on `hematite.Portable`, so it needs no native code. Only the gradients are derived by hand.
+
+```bash
+mkdir -p build/network-weights
+blood build --release digits.network.main -o build/network
+./build/network examples/digits/data/digits.csv build/network-weights
+```
+
+It reads 328 of 360 held-out digits (91.1%). It does not shift or stretch the training digits, which the
+model on the page does. Weights are saved as `.npy` files.
+
+## Rebuild the browser version
+
 To rebuild the browser version you need `wasm-ld` (part of LLVM's lld):
 
 ```bash
