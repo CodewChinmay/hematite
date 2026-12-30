@@ -79,6 +79,20 @@ def check_products(out, worst):
             compare(da, at, total(np.matmul(e, qb) * qw), total(np.matmul(e, abs(qb)) * abs(qw)), worst, ("matmul a", a.shape, b.shape))
         for at, e in units(b.shape):
             compare(db, at, total(np.matmul(qa, e) * qw), total(np.matmul(abs(qa), e) * abs(qw)), worst, ("matmul b", a.shape, b.shape))
+        # Summing the opposite gradient substitutes ones for that operand
+        # by bilinearity. Evaluate each basis direction in exact arithmetic.
+        weights = np.where(w > 0, qw, Q(0))
+        for mixed in (False, True):
+            ma, mb = next(out), next(out)
+            assert (ma.shape, mb.shape) == (a.shape, b.shape) and ma.dtype == mb.dtype == a.dtype
+            left = np.full(a.shape, Q(1), dtype=object) if mixed else qa
+            right = np.full(b.shape, Q(1), dtype=object) if mixed else qb
+            for at, e in units(a.shape):
+                compare(ma, at, total(np.matmul(e, right) * weights),
+                        total(np.matmul(e, abs(right)) * weights), worst, ("masked a", mixed, a.shape, b.shape))
+            for at, e in units(b.shape):
+                compare(mb, at, total(np.matmul(left, e) * weights),
+                        total(np.matmul(abs(left), e) * weights), worst, ("masked b", mixed, a.shape, b.shape))
 
 
 def check_math(out, worst):
@@ -170,7 +184,7 @@ def main():
     check_products(out, worst)
     check_math(out, worst)
     check_reductions(out, worst)
-    print(f"gradients: {CASES} shape pairs with {len(RULES)} formulas, {PRODUCTS} products and {REDUCTIONS} reductions agree with exact fractions; "
+    print(f"gradients: {CASES} shape pairs with {len(RULES)} formulas, {PRODUCTS} products including masked and mixed derivatives and {REDUCTIONS} reductions agree with exact fractions; "
           f"{CASES} math and choice cases agree with NumPy; "
           + ", ".join(f"{d} error at most {e:.1e} (limit {LIMIT[d]:.0e})" for d, e in worst.items()))
 

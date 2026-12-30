@@ -19,7 +19,7 @@ priv enum Step {
     Fold { a: Node, op: Reduction, axis: u64 }
     Shape { a: Node }
     Flip { a: Node }
-    Product { a: Node, b: Node }
+    Product { a: Slope, b: Slope }
 }
 
 priv struct Entry<T> {
@@ -100,15 +100,30 @@ pub fn Graph.clip<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, lo
 
 /// Select between two nodes with a fixed mask. All three shapes broadcast.
 pub fn Graph.where<T: Element + Copy + std.Storable>(mut g: Graph<T>, m: Mask, a: Node, b: Node) -> Node fails { Error } {
-    let y = m.where(g.value(a)?, g.value(b)?)?
+    let y = choose_values(m, g.value(a)?, g.value(b)?)?
     let mask = g.masks.len()
     g.masks.push(Mask { dims: m.dims.clone(), data: m.data.clone() })
     record(mut g, y, .Choose { mask, a, b })
 }
 
+// Graph values are dense. A full-size mask with dense or scalar branches
+// needs no per-element broadcast indexing.
+priv fn choose_values<T: Element + Copy + std.Storable>(m: Mask, a: View<T>, b: View<T>) -> Tensor<T> fails { Error } {
+    let scalar_a = a.rank() == 0
+    let scalar_b = b.rank() == 0
+    if (scalar_a || std.slice.eq(a.shape(), m.dims)) && (scalar_b || std.slice.eq(b.shape(), m.dims)) {
+        let data = Vec.with_capacity<T>(m.data.len())
+        for i in 0..m.data.len() {
+            data.push(if m.data[i] { a.data[if scalar_a { 0 } else { i }] } else { b.data[if scalar_b { 0 } else { i }] })
+        }
+        return Tensor.from_vec<T>(m.dims, data)?
+    }
+    m.where(a, b)?
+}
+
 // A derivative can share the original mask.
 priv fn choose<T: Element + Copy + std.Storable>(mut g: Graph<T>, mask: u64, a: Node, b: Node) -> Node fails { Error } {
-    let y = g.masks[mask].where(g.value(a)?, g.value(b)?)?
+    let y = choose_values(g.masks[mask], g.value(a)?, g.value(b)?)?
     record(mut g, y, .Choose { mask, a, b })
 }
 
@@ -137,7 +152,7 @@ pub fn Graph.reduce_axis<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: N
 /// Matrix product for the same shapes as `View.matmul`: vectors, matrices, and stacks of matrices that broadcast.
 pub fn Graph.matmul<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, b: Node) -> Node needs { blas.Blas } fails { Error, blas.Error } {
     let y = g.value(a)?.matmul(g.value(b)?)?
-    record(mut g, y, .Product { a, b })
+    record(mut g, y, .Product { a: Slope { value: a, support: .None }, b: Slope { value: b, support: .None } })
 }
 
 /// The gradient of `loss`, which must hold one value, for each of the `wanted` nodes. Each result has the shape
@@ -199,7 +214,7 @@ priv fn needs_any(step: Step, needed: [bool]) -> bool {
         .Fold { a } => needed[a.at],
         .Shape { a } => needed[a.at],
         .Flip { a } => needed[a.at],
-        .Product { a, b } => needed[a.at] || needed[b.at],
+        .Product { a, b } => needed[a.value.at] || needed[b.value.at],
     }
 }
 
@@ -250,7 +265,11 @@ priv fn pull<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, slope: 
                     .Mul => g.mul(s, b)?,
                     .Div => g.div(s, b)?,
                 }
-                give(mut g, a, t, support, mut slopes)?
+                if op is .Add || op is .Sub {
+                    pass_selected(mut g, a, t, support, mut slopes)?
+                } else {
+                    give(mut g, a, t, support, mut slopes)?
+                }
             }
             if needed[b.at] {
                 let t = match op {
@@ -259,7 +278,11 @@ priv fn pull<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, slope: 
                     .Mul => g.mul(s, a)?,
                     .Div => g.neg(g.mul(g.div(s, b)?, y)?)?,
                 }
-                give(mut g, b, t, support, mut slopes)?
+                if op is .Add || op is .Sub {
+                    pass_selected(mut g, b, t, support, mut slopes)?
+                } else {
+                    give(mut g, b, t, support, mut slopes)?
+                }
             }
         },
         .Negate { a } => give(mut g, a, g.neg(s)?, support, mut slopes)?,
@@ -269,15 +292,20 @@ priv fn pull<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, slope: 
         .Choose { mask, a, b } => {
             if needed[a.at] || needed[b.at] {
                 let zero = number(mut g, 0.0)
-                let live = match support {
-                    .Some(n) => n,
-                    .None => {
-                        let ones = g.value(s)?.ones_like()
-                        record(mut g, ones, .Input)
-                    },
+                let live = if support is .Some(n) { n } else if std.slice.eq(g.masks[mask].dims, g.value(s)?.shape()) {
+                    number(mut g, 1.0)
+                } else {
+                    let ones = g.value(s)?.ones_like()
+                    record(mut g, ones, .Input)
                 }
-                if needed[a.at] { give(mut g, a, s, .Some(choose(mut g, mask, live, zero)?), mut slopes)? }
-                if needed[b.at] { give(mut g, b, s, .Some(choose(mut g, mask, zero, live)?), mut slopes)? }
+                if needed[a.at] {
+                    let selected = choose(mut g, mask, s, zero)?
+                    pass_selected(mut g, a, selected, .Some(choose(mut g, mask, live, zero)?), mut slopes)?
+                }
+                if needed[b.at] {
+                    let selected = choose(mut g, mask, zero, s)?
+                    pass_selected(mut g, b, selected, .Some(choose(mut g, mask, zero, live)?), mut slopes)?
+                }
             }
         },
         .SumTo { a } => {
@@ -299,7 +327,7 @@ priv fn pull<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, slope: 
             let next: Option<Node> = if support is .Some(n) { .Some(flip(mut g, n)?) } else { .None }
             give(mut g, a, flip(mut g, s)?, next, mut slopes)?
         },
-        .Product { a, b } => pull_product(mut g, s, a, b, needed, support, mut slopes)?,
+        .Product { a, b } => pull_product(mut g, slope, a, b, needed, mut slopes)?,
     }
 }
 
@@ -388,7 +416,10 @@ priv fn flip<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node
 
 // For y = a b the slopes are s b^T and a^T s. A vector is first written as the row or
 // column that the product used. `give` adds up the broadcast stacks.
-priv fn pull_product<T: Element + Copy + std.Storable>(mut g: Graph<T>, s: Node, a: Node, b: Node, needed: [bool], support: Option<Node>, mut slopes: Vec<Option<Slope>>) needs { blas.Blas } fails { Error, blas.Error } {
+priv fn pull_product<T: Element + Copy + std.Storable>(mut g: Graph<T>, slope: Slope, lhs: Slope, rhs: Slope, needed: [bool], mut slopes: Vec<Option<Slope>>) needs { blas.Blas } fails { Error, blas.Error } {
+    let a = lhs.value
+    let b = rhs.value
+    let s = slope.value
     let left = g.value(a)?.shape().to_vec()
     let right = g.value(b)?.shape().to_vec()
     let row = left.len() == 1
@@ -400,53 +431,88 @@ priv fn pull_product<T: Element + Copy + std.Storable>(mut g: Graph<T>, s: Node,
     let shape = given[0..given.len() - own].to_vec()
     shape.push(if row { 1 } else { left[left.len() - 2] })
     shape.push(if column { 1 } else { right[right.len() - 1] })
-    if support is .Some(n) {
-        // Exclude terms before contraction: a zero in a dense product can
-        // still multiply a nonfinite value. Insert the missing axis in each
-        // operand to form [..., rows, inner, columns].
-        let outer = shape[0..shape.len() - 2].to_vec()
-        outer.push(shape[shape.len() - 2])
-        outer.push(1)
-        outer.push(shape[shape.len() - 1])
-        let weight = reshaped(mut g, s, outer)?
-        let live = reshaped(mut g, n, outer)?
-        let xd = g.value(x)?.shape().to_vec()
-        xd.push(1)
-        let zd = g.value(z)?.shape().to_vec()
-        let right_shape = zd[0..zd.len() - 2].to_vec()
-        right_shape.push(1)
-        right_shape.push(zd[zd.len() - 2])
-        right_shape.push(zd[zd.len() - 1])
-        if needed[a.at] {
-            masked_product(mut g, a, weight, live, reshaped(mut g, z, right_shape)?, xd, mut slopes)?
-        }
-        if needed[b.at] {
-            masked_product(mut g, b, weight, live, reshaped(mut g, x, xd)?, right_shape, mut slopes)?
-        }
-        return
+    let t = Slope { value: reshaped(mut g, s, shape)?, support: .None }
+    if slope.support is .Some(n) { t.support = .Some(reshaped(mut g, n, shape)?) }
+    if needed[a.at] {
+        let r = Slope { value: flip(mut g, z)?, support: .None }
+        if rhs.support is .Some(n) { r.support = .Some(flip(mut g, n)?) }
+        contract(mut g, a, t, r, false, mut slopes)?
     }
-    let t = reshaped(mut g, s, shape)?
-    if needed[a.at] { give(mut g, a, g.matmul(t, flip(mut g, z)?)?, support, mut slopes)? }
     if needed[b.at] {
-        let part = g.matmul(flip(mut g, x)?, t)?
-        if column {
-            let dims = g.value(part)?.shape().to_vec()
-            part = reshaped(mut g, part, dims[0..dims.len() - 1])?
-        }
-        give(mut g, b, part, support, mut slopes)?
+        let l = Slope { value: flip(mut g, x)?, support: .None }
+        if lhs.support is .Some(n) { l.support = .Some(flip(mut g, n)?) }
+        contract(mut g, b, l, t, column, mut slopes)?
     }
 }
 
-priv fn masked_product<T: Element + Copy + std.Storable>(mut g: Graph<T>, to: Node, weight: Node, live: Node, factor: Node, expanded: [u64], mut slopes: Vec<Option<Slope>>) fails { Error } {
-    let terms = g.mul(weight, factor)?
-    let dims = g.value(terms)?.shape().to_vec()
-    let active = widen(mut g, live, dims)?
-    let zero = number(mut g, 0.0)
-    let mask = g.value(active)?.compare(.Gt, g.value(zero)?)?
-    let part = sum_to(mut g, g.where(mask, terms, zero)?, expanded)?
-    let shape = g.value(to)?.shape().to_vec()
-    let support = reshaped(mut g, sum_to(mut g, active, expanded)?, shape)?
-    give(mut g, to, reshaped(mut g, part, shape)?, .Some(support), mut slopes)?
+priv fn dense_finite<T: Element + Copy + std.Storable>(x: View<T>) -> bool {
+    for v in x.data { if !Element.wide<T>(v).is_finite() { return false } }
+    true
+}
+
+// Inactive entries are already zero. Keep the two supports on the product
+// step so a later derivative also knows which factors may participate.
+priv fn contract<T: Element + Copy + std.Storable>(mut g: Graph<T>, to: Node, a: Slope, b: Slope, column: bool, mut slopes: Vec<Option<Slope>>) needs { blas.Blas } fails { Error, blas.Error } {
+    let x = g.value(a.value)?
+    let y = g.value(b.value)?
+    let exceptional = (a.support is .Some(_) && !dense_finite(y)) || (b.support is .Some(_) && !dense_finite(x))
+    let result = if exceptional { selected_dots(g, a, b)? } else { x.matmul(y)? }
+    let dims = result.shape().to_vec()
+    let part = record(mut g, result, .Product { a, b })
+    // With one mask, every output in a row (or column) shares support.
+    // Two masks can meet when differentiating a masked gradient again.
+    let support: Option<Node> = .None
+    if !(g.entries[to.at].step is .Input) {
+        support = product_support(mut g, a, b, dims)?
+    }
+    if column {
+        let shape = dims[0..dims.len() - 1]
+        part = reshaped(mut g, part, shape)?
+        if support is .Some(n) { support = .Some(reshaped(mut g, n, shape)?) }
+    }
+    pass_selected(mut g, to, part, support, mut slopes)?
+}
+
+priv fn product_support<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Slope, b: Slope, dims: [u64]) -> Option<Node> needs { blas.Blas } fails { Error, blas.Error } {
+    let support: Option<Node> = .None
+    match (a.support, b.support) {
+        (.Some(l), .Some(r)) => { support = .Some(g.matmul(l, r)?) },
+        (.Some(l), .None) => { support = .Some(widen(mut g, g.reduce_axis(l, -1, .Sum, .Keep)?, dims)?) },
+        (.None, .Some(r)) => { support = .Some(widen(mut g, g.reduce_axis(r, -2, .Sum, .Keep)?, dims)?) },
+        _ => {},
+    }
+    support
+}
+
+// Graph entries are dense and vectors have already been promoted. Stream
+// each exceptional dot into one accumulator without retaining its terms.
+priv fn selected_dots<T: Element + Copy + std.Storable>(g: Graph<T>, a: Slope, b: Slope) -> Tensor<T> fails { Error } {
+    let x = g.value(a.value)?
+    let y = g.value(b.value)?
+    let p = product(x, y)?
+    let out = Tensor.zeros<T>(p.shape)?
+    if out.data.len() == 0 { return out }
+    let m = p.left.rows
+    let k = p.left.cols
+    let n = p.right.cols
+    for batch in 0..out.data.len() / (m * n) {
+        let ax = offset_at(0, p.batch, p.left_steps, batch).to_u64()
+        let by = offset_at(0, p.batch, p.right_steps, batch).to_u64()
+        for i in 0..m {
+            for j in 0..n {
+                let acc = initial(.Sum)
+                for h in 0..k {
+                    let u = ax + i * k + h
+                    let v = by + h * n + j
+                    if a.support is .Some(l) && Element.wide<T>(g.entries[l.at].value.data[u]) == 0.0 { continue }
+                    if b.support is .Some(r) && Element.wide<T>(g.entries[r.at].value.data[v]) == 0.0 { continue }
+                    accumulate(mut acc, .Sum, Element.wide<T>(x.data[u]) * Element.wide<T>(y.data[v]))
+                }
+                out.data[(batch * m + i) * n + j] = Element.narrow<T>(finish(acc, .Sum, k))
+            }
+        }
+    }
+    out
 }
 
 // Add a slope to what a node already received, after undoing any broadcasting.
@@ -467,7 +533,23 @@ priv fn give<T: Element + Copy + std.Storable>(mut g: Graph<T>, to: Node, s: Nod
             next = .Some(sum_to(mut g, record(mut g, flags, .Input), shape)?)
         }
     }
-    part = sum_to(mut g, part, shape)?
+    merge_slope(mut g, to, sum_to(mut g, part, shape)?, next, mut slopes)?
+}
+
+// Choice, addition and contraction already produce zero in inactive lanes.
+// Only earlier operations need support, since inputs end the reverse walk.
+priv fn pass_selected<T: Element + Copy + std.Storable>(mut g: Graph<T>, to: Node, s: Node, support: Option<Node>, mut slopes: Vec<Option<Slope>>) fails { Error } {
+    let shape = g.value(to)?.shape().to_vec()
+    let next: Option<Node> = .None
+    if support is .Some(n) && !(g.entries[to.at].step is .Input) {
+        next = .Some(sum_to(mut g, n, shape)?)
+    }
+    merge_slope(mut g, to, sum_to(mut g, s, shape)?, next, mut slopes)?
+}
+
+priv fn merge_slope<T: Element + Copy + std.Storable>(mut g: Graph<T>, to: Node, s: Node, support: Option<Node>, mut slopes: Vec<Option<Slope>>) fails { Error } {
+    let part = s
+    let next = support
     if slopes[to.at] is .Some(old) {
         part = g.add(old.value, part)?
         let merged: Option<Node> = .None

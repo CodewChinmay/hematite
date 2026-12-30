@@ -499,3 +499,67 @@ test "gradient rolls back masks and nodes on a late pullback error" {
         assert g.masks.len() == 0
     }
 }
+
+test "masked product contracts before batch reduction to avoid overflow" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let a = g.input(Tensor.zeros<f64>([1, 1])?.view())
+        let b = g.input(View.from_slice<f64>([2, 1, 3], [1.0e308, -1.0e308, 0.0, 1.0e308, -1.0e308, 0.0])?)
+        let m = Mask.from_vec([3], [true, true, false])?
+        let p = g.matmul(a, b)?
+        let l = g.sum(g.where(m, p, g.input(Tensor.scalar<f64>(0.0).view()))?)?
+        assert g.value(l)?.get([])? == 0.0
+        assert g.value(g.gradient(l, [a])?[0])?.get([0, 0])? == 0.0
+        assert g.value(g.gradient(g.sum(p)?, [a])?[0])?.get([0, 0])? == 0.0
+    }
+}
+
+test "mixed derivatives for masked broadcast vector product" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let a = g.input(View.from_slice<f64>([2], [2.0, 3.0])?)
+        let b = g.input(View.from_slice<f64>([2, 2, 2], [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0])?)
+        let m = Mask.from_vec([2, 2], [true, false, false, true])?
+        let l = g.sum(g.where(m, g.matmul(a, b)?, g.input(Tensor.scalar<f64>(0.0).view()))?)?
+        let d = g.gradient(l, [a, b])?
+        assert g.value(d[0])?.as_slice() == .Some([7.0, 11.0])
+        assert g.value(d[1])?.as_slice() == .Some([2.0, 0.0, 3.0, 0.0, 0.0, 2.0, 0.0, 3.0])
+        let da = g.gradient(g.sum(d[0])?, [b])?
+        assert g.value(da[0])?.as_slice() == .Some([1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0])
+        let db = g.gradient(g.sum(d[1])?, [a])?
+        assert g.value(db[0])?.as_slice() == .Some([2.0, 2.0])
+    }
+}
+
+test "masked product retains small batch after cancellation" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let a = g.input(Tensor.zeros<f64>([1, 1])?.view())
+        let b = g.input(View.from_slice<f64>([2, 1, 3], [1.0e16, -1.0e16, 0.0, 1.0, 0.0, 0.0])?)
+        let m = Mask.from_vec([3], [true, true, false])?
+        let p = g.matmul(a, b)?
+        let l = g.sum(g.where(m, p, g.input(Tensor.scalar<f64>(0.0).view()))?)?
+        assert g.value(l)?.get([])? == 0.0
+        assert g.value(g.gradient(l, [a])?[0])?.get([0, 0])? == 1.0
+        assert g.value(g.gradient(g.sum(p)?, [a])?[0])?.get([0, 0])? == 1.0
+    }
+}
+
+test "masked products keep active zero times infinity and exclude inactive singular factors" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let x = g.input(View.from_slice<f64>([2, 1], [std.f64.INFINITY, 2.0])?)
+        let y = g.input(Tensor.ones<f64>([1, 2])?.view())
+        let mask = Mask.from_vec([2, 2], [true, false, false, true])?
+        let zero = number(mut g, 0.0)
+        let w = g.input(View.from_slice<f64>([2, 2], [0.0, 1.0, 1.0, 3.0])?)
+        let loss = g.sum(g.mul(g.where(mask, g.matmul(x, y)?, zero)?, w)?)?
+        let dy = g.gradient(loss, [y])?[0]
+        assert g.value(dy)?.get([0, 0])?.is_nan()
+        assert g.value(dy)?.get([0, 1])? == 6.0
+        let pick = Mask.from_vec([1, 2], [false, true])?
+        let mixed = g.gradient(g.sum(g.where(pick, dy, zero)?)?, [x, w])?
+        assert g.value(mixed[0])?.as_slice() == .Some([0.0, 3.0])
+        assert g.value(mixed[1])?.as_slice() == .Some([0.0, 0.0, 0.0, 2.0])
+    }
+}

@@ -46,6 +46,13 @@ fn probe_product<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, le
     let loss = g.sum(g.mul(z, g.input(w.view()))?)?
     let slopes = g.gradient(loss, [x, y])?
     for v in [a.view(), b.view(), w.view(), g.value(slopes[0])?, g.value(slopes[1])?] { put(mut out, v)? }
+    let zero = hematite.Tensor.scalar<T>(hematite.Element.narrow<T>(0.0))
+    let mask = w.view().compare(.Gt, zero.view())?
+    let selected = g.where(mask, z, g.input(zero.view()))?
+    let masked = g.gradient(g.sum(g.mul(selected, g.input(w.view()))?)?, [x, y])?
+    let dx = g.gradient(g.sum(masked[1])?, [x])?[0]
+    let dy = g.gradient(g.sum(masked[0])?, [y])?[0]
+    for v in [masked[0], masked[1], dx, dy] { put(mut out, g.value(v)?)? }
 }
 
 // Small whole numbers, so that many smallest and largest elements are tied.
