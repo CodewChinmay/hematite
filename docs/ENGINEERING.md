@@ -485,6 +485,38 @@ remains mandatory.
   Dropping the factor of two in the square root failed a first derivative. The choice tests caught a sign flip, a missing
   incoming slope, a swapped mask branch and a skipped broadcast sum (wrong gradient shape).
 
+## 2026-12-31 · Singular slopes under fixed masks
+
+- Reproduced two failures before changing the rules. An unselected square root at zero divided a zero slope by
+  zero, and both sign comparisons were false for NaN. The absolute value rule now handles NaN explicitly.
+- Track selected positions separately from the numerical slope. Only fixed choices start this tracking. Select
+  before summing broadcast lanes, combine support across uses, and record the selection for higher derivatives.
+  A selected zero still participates, so the second derivative of a square at zero remains two.
+- Mixed masks cost extra graph nodes and arrays. For a partially selected matrix product the backward pass
+  expands terms to batch × rows × inner × columns and selects before summing. This can use substantially more
+  memory and round differently from the ordinary BLAS path. Unmasked products keep that path.
+- Blood checks both precisions, nested choices, reductions, products and a forced late error after masks were
+  appended. Central differences now reject nonfinite residuals. NumPy checks special values separately.
+
+## 2026-12-31 · Masked product gradients
+
+- The expanded path above summed broadcast batches before contracting. Two Blood regressions failed on
+  ab951b6. Cancelling ±1e16 lost a separate batch's unit contribution, and combining two batches with
+  ±1e308 overflowed to NaN before cancellation. Three 1024³ f64 arrays alone would retain 24 GiB.
+- Contract each batch through the graph's ordinary BLAS product before undoing broadcasting. Record both
+  operand supports on that product for subsequent derivatives. A single mask propagates by row or column,
+  and two intersecting masks use a product of path counts. Inputs end the reverse walk. If an opposite
+  factor is nonfinite, stream compensated dots, skipping only structurally absent terms. This fallback
+  retains matrix-sized storage but can take cubic time. The validator uses exact basis products for
+  masked slopes and both mixed derivatives in both precisions.
+- Local M4 diagnostic with only graph.blood overlaid on an archive of 9f081fc, Blood 0.0.28 release,
+  Portable, one thread requested, four then five pairs in opposite orders after warm-ups. The earlier
+  expanded implementation was reported at 4.03–4.41 s against 129–136 ms. Restoring BLAS alone still
+  took 426.0 ms against 131.3 ms (3.25× paired median). Dense fixed masks now index graph storage
+  directly and already selected slopes pass through addition without another selection. Final medians
+  were 139.6 ms graph and 134.4 ms manual (1.032× paired), peak RSS 4,636,672 and 4,521,984 bytes.
+  Both read 328/360. First gradient maximum absolute errors were 3.73e-9 in f32 and 6.94e-18 in f64.
+
 ## 2026-12-31 · Digit training with automatic gradients
 
 The f32 reader keeps the v0.3 seed, split, Portable products and SGD settings. Each batch builds a new

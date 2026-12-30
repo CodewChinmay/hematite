@@ -46,6 +46,13 @@ fn probe_product<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, le
     let loss = g.sum(g.mul(z, g.input(w.view()))?)?
     let slopes = g.gradient(loss, [x, y])?
     for v in [a.view(), b.view(), w.view(), g.value(slopes[0])?, g.value(slopes[1])?] { put(mut out, v)? }
+    let zero = hematite.Tensor.scalar<T>(hematite.Element.narrow<T>(0.0))
+    let mask = w.view().compare(.Gt, zero.view())?
+    let selected = g.where(mask, z, g.input(zero.view()))?
+    let masked = g.gradient(g.sum(g.mul(selected, g.input(w.view()))?)?, [x, y])?
+    let dx = g.gradient(g.sum(masked[1])?, [x])?[0]
+    let dy = g.gradient(g.sum(masked[0])?, [y])?[0]
+    for v in [masked[0], masked[1], dx, dy] { put(mut out, g.value(v)?)? }
 }
 
 // Small whole numbers, so that many smallest and largest elements are tied.
@@ -105,6 +112,16 @@ fn probe_math<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, left:
     for v in [other.view(), weights.view(), g.value(slopes[0])?, g.value(slopes[1])?] { put(mut out, v)? }
 }
 
+fn probe_special<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>) needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let data: Vec<T> = []
+    for v in [-0.0f64, 0.0, -1.0, 4.0, std.f64.NAN] { data.push(hematite.Element.narrow<T>(v)) }
+    let g = hematite.Graph.new<T>()
+    let x = g.input(hematite.Tensor.from_vec<T>([5], data)?.view())
+    let mask = hematite.Mask.from_vec([5], [true, false, true, false, true])?
+    let y = g.where(mask, g.abs(x)?, g.sqrt(x)?)?
+    put(mut out, g.value(g.gradient(g.sum(y)?, [x])?[0])?)?
+}
+
 pub fn main() fails { std.sys.IoError, hematite.Error, blas.Error } {
     provide { std.sys.Host, hematite.Portable } {
         let rng = std.rand.seeded(20261230)
@@ -122,6 +139,8 @@ pub fn main() fails { std.sys.IoError, hematite.Error, blas.Error } {
             probe_math<f64>(mut out, left, right, mut math_rng)?
             probe_math<f32>(mut out, left, right, mut math_rng)?
         }
+        probe_special<f64>(mut out)?
+        probe_special<f32>(mut out)?
         let grids: Vec<Vec<u64>> = [[7], [3, 5], [2, 3, 4]]
         for shape in grids {
             probe_reductions<f64>(mut out, shape, mut rng)?

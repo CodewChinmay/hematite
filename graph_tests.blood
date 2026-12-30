@@ -52,7 +52,9 @@ priv fn mismatch(xs: [Tensor<f64>], run: |[Tensor<f64>]| -> (f64, Vec<Tensor<f64
             }
             let expected = (ends[0] - ends[1]) / (2.0 * h)
             let actual = slopes[k].as_slice()[i]
-            worst = worst.max((actual - expected).abs() / expected.abs().max(1.0))
+            let residual = (actual - expected).abs() / expected.abs().max(1.0)
+            assert residual.is_finite()
+            worst = worst.max(residual)
         }
     }
     worst
@@ -190,7 +192,7 @@ test "slopes at zero are the documented ones" {
     }
 }
 
-// 1 for a loss of two values, 2 for a node the graph does not have, 0 for no error.
+// 1 for a loss of two values, 2 for an unknown node, 3 for incompatible shapes, 0 for no error.
 priv fn gradient_error(mut g: Graph<f64>, loss: Node, wanted: [Node]) -> u64 needs { blas.Blas } fails { Error, blas.Error } {
     try {
         let _ = g.gradient(loss, wanted)?
@@ -198,6 +200,7 @@ priv fn gradient_error(mut g: Graph<f64>, loss: Node, wanted: [Node]) -> u64 nee
     } catch {
         Error.NotOneValue { size: 2 } => 1,
         Error.UnknownNode => 2,
+        Error.Broadcast => 3,
         _ => ?,
     }
 }
@@ -411,5 +414,152 @@ test "a broadcast mask can select the same reversed and transposed input twice" 
         assert g.value(z)?.as_slice() == .Some([2.0, 4.0, 1.0, 3.0, 2.0, 4.0, 1.0, 3.0])
         let d = g.gradient(g.sum(z)?, [x])?[0]
         assert g.value(d)?.as_slice() == .Some([0.5, 0.25, 1.0, 1.0 / 3.0])
+    }
+}
+
+test "where excludes a singular square root from the gradient" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let x = number(mut g, 0.0)
+        let m = Mask.from_vec([], [true])?
+        let y = g.where(m, number(mut g, 1.0), g.sqrt(x)?)?
+        assert g.value(g.gradient(y, [x])?[0])?.get([])? == 0.0
+    }
+}
+
+test "abs has NaN slope for NaN input" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let x = number(mut g, std.f64.NAN)
+        assert g.value(g.gradient(g.abs(x)?, [x])?[0])?.get([])?.is_nan()
+    }
+}
+
+test "nested choices preserve active curvature and skip singular broadcast lanes" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let x = g.input(View.from_slice<f64>([1, 3], [0.0, 4.0, -1.0])?)
+        let m = Mask.from_vec([2, 3], [false, true, false, false, false, false])?
+        let root = g.sqrt(x)?
+        let square = g.mul(x, x)?
+        let y = g.where(m, g.neg(g.mul(root, number(mut g, -2.0))?)?, square)?
+        let z = g.where(Mask.from_vec([2, 1], [false, true])?, square, y)?
+        let d = g.gradient(g.sum(z)?, [x])?[0]
+        assert g.value(d)?.as_slice() == .Some([0.0, 8.5, -4.0])
+        let dd = g.gradient(g.sum(d)?, [x])?[0]
+        assert g.value(dd)?.as_slice() == .Some([4.0, 1.9375, 4.0])
+    }
+}
+
+test "f32 where preserves active infinite and NaN slopes and both signed zeros of abs" {
+    provide { Portable } {
+        let g = Graph.new<f32>()
+        let x = g.input(View.from_slice<f32>([4], [-0.0, 0.0, -1.0, std.f32.NAN])?)
+        let m = Mask.from_vec([4], [true, false, false, true])?
+        let y = g.where(m, g.abs(x)?, g.sqrt(x)?)?
+        let d = g.gradient(g.sum(y)?, [x])?[0]
+        assert g.value(d)?.get([0])? == 0.0
+        assert g.value(d)?.get([1])? == std.f32.INFINITY
+        assert g.value(d)?.get([2])?.is_nan()
+        assert g.value(d)?.get([3])?.is_nan()
+        let a = g.gradient(g.sum(g.abs(x)?)?, [x])?[0]
+        assert g.value(a)?.get([1])? == 0.0
+    }
+}
+
+test "where excludes terms before a product or reduction mixes lanes" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let a = g.input(View.from_slice<f64>([2, 1], [0.0, 4.0])?)
+        let b = g.input(View.from_slice<f64>([1, 2], [std.f64.NAN, 3.0])?)
+        let p = g.matmul(g.sqrt(a)?, b)?
+        let m = Mask.from_vec([2, 2], [false, false, false, true])?
+        let zero = number(mut g, 0.0)
+        let d = g.gradient(g.sum(g.where(m, p, zero)?)?, [a, b])?
+        assert g.value(d[0])?.as_slice() == .Some([0.0, 0.75])
+        assert g.value(d[1])?.as_slice() == .Some([0.0, 2.0])
+        let rows = g.reduce_axis(g.sqrt(a)?, 1, .Sum)?
+        let keep = Mask.from_vec([2], [false, true])?
+        let dx = g.gradient(g.sum(g.where(keep, rows, zero)?)?, [a])?[0]
+        assert g.value(dx)?.as_slice() == .Some([0.0, 0.25])
+    }
+}
+
+test "gradient rolls back masks and nodes on a late pullback error" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let a = g.input(Tensor.ones<f64>([2])?.view())
+        let b = g.input(Tensor.ones<f64>([3])?.view())
+        // Inject an incompatible saved operand so multiplication fails after abs records masks.
+        let bad = record(mut g, Tensor.ones<f64>([2])?, .Pair { op: .Mul, a, b })
+        let loss = g.sum(g.abs(bad)?)?
+        let size = g.entries.len()
+        assert gradient_error(mut g, loss, [a])? == 3
+        assert g.entries.len() == size
+        assert g.masks.len() == 0
+    }
+}
+
+test "masked product contracts before batch reduction to avoid overflow" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let a = g.input(Tensor.zeros<f64>([1, 1])?.view())
+        let b = g.input(View.from_slice<f64>([2, 1, 3], [1.0e308, -1.0e308, 0.0, 1.0e308, -1.0e308, 0.0])?)
+        let m = Mask.from_vec([3], [true, true, false])?
+        let p = g.matmul(a, b)?
+        let l = g.sum(g.where(m, p, g.input(Tensor.scalar<f64>(0.0).view()))?)?
+        assert g.value(l)?.get([])? == 0.0
+        assert g.value(g.gradient(l, [a])?[0])?.get([0, 0])? == 0.0
+        assert g.value(g.gradient(g.sum(p)?, [a])?[0])?.get([0, 0])? == 0.0
+    }
+}
+
+test "mixed derivatives for masked broadcast vector product" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let a = g.input(View.from_slice<f64>([2], [2.0, 3.0])?)
+        let b = g.input(View.from_slice<f64>([2, 2, 2], [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0])?)
+        let m = Mask.from_vec([2, 2], [true, false, false, true])?
+        let l = g.sum(g.where(m, g.matmul(a, b)?, g.input(Tensor.scalar<f64>(0.0).view()))?)?
+        let d = g.gradient(l, [a, b])?
+        assert g.value(d[0])?.as_slice() == .Some([7.0, 11.0])
+        assert g.value(d[1])?.as_slice() == .Some([2.0, 0.0, 3.0, 0.0, 0.0, 2.0, 0.0, 3.0])
+        let da = g.gradient(g.sum(d[0])?, [b])?
+        assert g.value(da[0])?.as_slice() == .Some([1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0])
+        let db = g.gradient(g.sum(d[1])?, [a])?
+        assert g.value(db[0])?.as_slice() == .Some([2.0, 2.0])
+    }
+}
+
+test "masked product retains small batch after cancellation" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let a = g.input(Tensor.zeros<f64>([1, 1])?.view())
+        let b = g.input(View.from_slice<f64>([2, 1, 3], [1.0e16, -1.0e16, 0.0, 1.0, 0.0, 0.0])?)
+        let m = Mask.from_vec([3], [true, true, false])?
+        let p = g.matmul(a, b)?
+        let l = g.sum(g.where(m, p, g.input(Tensor.scalar<f64>(0.0).view()))?)?
+        assert g.value(l)?.get([])? == 0.0
+        assert g.value(g.gradient(l, [a])?[0])?.get([0, 0])? == 1.0
+        assert g.value(g.gradient(g.sum(p)?, [a])?[0])?.get([0, 0])? == 1.0
+    }
+}
+
+test "masked products keep active zero times infinity and exclude inactive singular factors" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let x = g.input(View.from_slice<f64>([2, 1], [std.f64.INFINITY, 2.0])?)
+        let y = g.input(Tensor.ones<f64>([1, 2])?.view())
+        let mask = Mask.from_vec([2, 2], [true, false, false, true])?
+        let zero = number(mut g, 0.0)
+        let w = g.input(View.from_slice<f64>([2, 2], [0.0, 1.0, 1.0, 3.0])?)
+        let loss = g.sum(g.mul(g.where(mask, g.matmul(x, y)?, zero)?, w)?)?
+        let dy = g.gradient(loss, [y])?[0]
+        assert g.value(dy)?.get([0, 0])?.is_nan()
+        assert g.value(dy)?.get([0, 1])? == 6.0
+        let pick = Mask.from_vec([1, 2], [false, true])?
+        let mixed = g.gradient(g.sum(g.where(pick, dy, zero)?)?, [x, w])?
+        assert g.value(mixed[0])?.as_slice() == .Some([0.0, 3.0])
+        assert g.value(mixed[1])?.as_slice() == .Some([0.0, 0.0, 0.0, 2.0])
     }
 }
