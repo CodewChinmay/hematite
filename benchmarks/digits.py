@@ -31,8 +31,10 @@ def main():
     os.environ.update(threads)
     build = ["blood", "build", "--release", "--frozen", "digits.network.main", "-o", "build/network"]
     os.makedirs("build", exist_ok=True)
+    commit = output("git", "rev-parse", "HEAD")
+    modified = bool(output("git", "status", "--porcelain", "--untracked-files=no"))
     subprocess.run(build, check=True, stdout=subprocess.DEVNULL)
-    report = dict(commit=output("git", "rev-parse", "HEAD"), build=build,
+    report = dict(commit=commit, tracked_changes=modified, build=build,
                   cpu=output("sysctl", "-n", "machdep.cpu.brand_string"),
                   system=platform.platform(), python=platform.python_version(),
                   blood=output("blood", "--version"), clang=output("clang", "--version").splitlines()[0],

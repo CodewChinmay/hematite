@@ -133,8 +133,17 @@ def network():
             if not 0 <= errors[dtype] <= limit:
                 raise AssertionError(f"first gradient differs from manual reference: {errors}")
         print(f"network: maximum absolute errors on the first batch {errors}")
-        got = json.loads(subprocess.check_output(command, timeout=60))
-        w1, b1, w2, b2 = (np.load(Path(tmp) / f"{name}.npy") for name in ("w1", "b1", "w2", "b2"))
+    for mode in ("graph", "manual"):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = ["build/network", "examples/digits/data/digits.csv", tmp]
+            if mode == "manual":
+                args.append(mode)
+            got = json.loads(subprocess.check_output(args, timeout=60))
+            check_network_weights(mode, tmp, got, x, labels)
+
+
+def check_network_weights(mode, tmp, got, x, labels):
+    w1, b1, w2, b2 = (np.load(Path(tmp) / f"{name}.npy") for name in ("w1", "b1", "w2", "b2"))
     if [w.dtype for w in (w1, b1, w2, b2)] != [np.float32] * 4 or w1.shape != (64, 32) or w2.shape != (32, 10):
         raise AssertionError("incorrect weights")
     scores = np.maximum(x @ w1 + b1, 0) @ w2 + b2
@@ -149,7 +158,7 @@ def network():
             raise AssertionError(f"{name}: {got[name]} but NumPy finds {part.mean()}")
     if not got["held_out_accuracy"] >= 325 / 360 or right[1437:].sum() < 325:
         raise AssertionError(f"the network did not learn: {got}")
-    print(f"network: f32 weights give the same loss and accuracy in NumPy, {right[1437:].sum()} of 360 held-out digits")
+    print(f"network ({mode}): f32 weights give the same loss and accuracy in NumPy, {right[1437:].sum()} of 360 held-out digits")
 
 
 if __name__ == "__main__":
