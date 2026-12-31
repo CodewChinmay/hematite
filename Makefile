@@ -138,6 +138,8 @@ compare-numerics: | build
 	$(PYTHON) validation/single.py
 	blood build --release --frozen validation.gradients.main -o build/gradients
 	$(PYTHON) validation/gradients.py
+	blood build --release --frozen validation.slopes.main -o build/slopes
+	$(PYTHON) validation/slopes.py
 	blood build --release --frozen validation.scores.main -o build/scores
 	$(PYTHON) validation/scores.py
 	blood build --release --frozen validation.images.main -o build/images

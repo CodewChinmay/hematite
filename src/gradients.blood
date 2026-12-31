@@ -1,0 +1,389 @@
+namespace hematite
+
+// Graph operations whose rules need more than a few lines: einsum, variance and deviation, running totals, and the
+// larger or smaller of two arrays. `pull` in graph.blood calls the `pull_` functions here.
+
+/// Products, sums, transposes and diagonals written with letters, as the function `einsum`, for one or two nodes.
+/// An element that no term uses, such as one beside a diagonal, has gradient zero.
+pub fn Graph.einsum<T: Element + Copy + std.Storable>(mut g: Graph<T>, subscripts: str, xs: [Node]) -> Node needs { blas.Blas } fails { Error, blas.Error } {
+    let y = einsum(subscripts, g.values(xs)?)?
+    let s = read_subscripts(subscripts)?
+    let b: Option<Slope> = if xs.len() == 2 { .Some(Slope { value: xs[1], support: .None }) } else { .None }
+    let letters = keep_letters(mut g, s)
+    record(mut g, y, .Einsum { a: Slope { value: xs[0], support: .None }, b, letters })
+}
+
+/// Variance of all elements, as `View.variance`. Divides by n - ddof.
+pub fn Graph.variance<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, ddof: u64 = 0) -> Node fails { Error } { deviate(mut g, a, ddof, false)? }
+/// Standard deviation of all elements, as `View.stddev`. Its slope is zero where all elements are equal.
+pub fn Graph.stddev<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, ddof: u64 = 0) -> Node fails { Error } { deviate(mut g, a, ddof, true)? }
+
+/// Variance of each group along an axis, as `View.variance_axis`. Divides by n - ddof.
+pub fn Graph.variance_axis<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, axis: i64, ddof: u64 = 0, dims: Dimensions = .Drop) -> Node fails { Error } {
+    deviate_axis(mut g, a, axis, ddof, dims, false)?
+}
+
+/// Standard deviation of each group along an axis, as `View.stddev_axis`. Its slope is zero for a group of equal elements.
+pub fn Graph.stddev_axis<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, axis: i64, ddof: u64 = 0, dims: Dimensions = .Drop) -> Node fails { Error } {
+    deviate_axis(mut g, a, axis, ddof, dims, true)?
+}
+
+/// Running total along an axis, as `View.cumsum`. The slope of an element is the total of the slopes from its place to the end.
+pub fn Graph.cumsum<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, axis: i64 = -1) -> Node fails { Error } {
+    let x = g.value(a)?
+    let y = x.cumsum(axis)?
+    let at = axis_index(axis, x.rank())?
+    record(mut g, y, .RunTotal { a, axis: at, back: false })
+}
+
+/// Elementwise larger value, as `View.maximum`. Shapes broadcast. Two equal elements each get half of the slope.
+pub fn Graph.maximum<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, b: Node) -> Node fails { Error } {
+    let y = g.value(a)?.maximum(g.value(b)?)?
+    record(mut g, y, .Best { a, b })
+}
+
+/// Elementwise smaller value, as `View.minimum`. Shapes broadcast. Two equal elements each get half of the slope.
+pub fn Graph.minimum<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, b: Node) -> Node fails { Error } {
+    let y = g.value(a)?.minimum(g.value(b)?)?
+    record(mut g, y, .Best { a, b })
+}
+
+// ---- The larger or smaller of two arrays ----
+
+// The loser is unselected, not only zero, so that an infinite slope further back cannot turn it into NaN.
+priv fn pull_best<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, slope: Slope, a: Node, b: Node, needed: [bool], mut slopes: Vec<Pending>) fails { Error } {
+    let invalid = g.value(y)?.is_nan()
+    let ties = g.value(a)?.compare(.Eq, g.value(b)?)?
+    let t = slope.value
+    if invalid.any() || ties.any() {
+        let weights = g.value(y)?.ones_like()
+        for i in 0..weights.data.len() {
+            if invalid.data[i] { weights.data[i] = Element.narrow<T>(std.f64.NAN) } else if ties.data[i] { weights.data[i] = Element.narrow<T>(0.5) }
+        }
+        t = g.mul(t, record(mut g, weights, .Input))?
+    }
+    let zero = number(mut g, 0.0)
+    let live = slope.support ?? number(mut g, 1.0)
+    for n in [a, b] {
+        if !needed[n.at] { continue }
+        // Zeros of both signs are equal. No element equals NaN, and then both inputs take part.
+        let won = g.value(n)?.compare(.Eq, g.value(y)?)?
+        for i in 0..won.data.len() { if invalid.data[i] { won.data[i] = true } }
+        let mask = g.masks.len()
+        g.masks.push(won)
+        let part = choose(mut g, mask, t, zero)?
+        let next = choose(mut g, mask, live, zero)?
+        // `give` also clears the NaN of a place that nothing selects.
+        if invalid.any() { give(mut g, n, part, .Some(next), mut slopes)? } else { pass_selected(mut g, n, part, .Some(next), mut slopes)? }
+    }
+}
+
+// ---- Running totals ----
+
+// Totals from the first element to each place, or from each place to the last element.
+priv fn run_total<T: Element + Copy + std.Storable>(x: View<T>, axis: u64, back: bool) -> Tensor<T> fails { Error } {
+    let along = axis.to_i64()
+    if !back { return x.cumsum(along)? }
+    let turned = x.slice(along, Slice { step: -1 })?.cumsum(along)?
+    turned.view().slice(along, Slice { step: -1 })?.to_tensor()
+}
+
+// The rule is the running total in the other direction, so it can be differentiated again.
+priv fn pull_total<T: Element + Copy + std.Storable>(mut g: Graph<T>, slope: Slope, a: Node, axis: u64, back: bool, mut slopes: Vec<Pending>) fails { Error } {
+    let t = run_total(g.value(slope.value)?, axis, !back)?
+    let part = record(mut g, t, .RunTotal { a: slope.value, axis, back: !back })
+    let next: Option<Node> = .None
+    if slope.support is .Some(_) {
+        let reached = above_zero(run_total(marks_of(g, slope)?.view(), axis, !back)?.view())
+        next = .Some(record(mut g, reached, .Input))
+    }
+    pass_selected(mut g, a, part, next, mut slopes)?
+}
+
+// ---- Variance and deviation ----
+
+priv fn deviate<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, ddof: u64, root: bool) -> Node fails { Error } {
+    let x = g.value(a)?
+    let axis = x.rank()
+    let y = Tensor.scalar<T>(if root { x.stddev(ddof)? } else { x.variance(ddof)? })
+    record(mut g, y, .Deviate { a, axis, ddof, root })
+}
+
+priv fn deviate_axis<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, axis: i64, ddof: u64, dims: Dimensions, root: bool) -> Node fails { Error } {
+    let x = g.value(a)?
+    let y = if root { x.stddev_axis(axis, ddof, dims)? } else { x.variance_axis(axis, ddof, dims)? }
+    let at = axis_index(axis, x.rank())?
+    record(mut g, y, .Deviate { a, axis: at, ddof, root })
+}
+
+// What the distances from the mean are multiplied by.
+@derive(Copy)
+priv enum Distance {
+    // One number.
+    Times(f64)
+    // One divided by (divisor times the deviation), which gives the slope of the deviation. Zero for equal elements.
+    Slope(f64)
+}
+
+// The moments of the `inner` neighbouring groups that start at `base`.
+priv fn block_moments<T: Element + Copy + std.Storable>(x: View<T>, base: u64, size: u64, inner: u64) -> Vec<Moments> fails { Error } {
+    let out = Vec.with_capacity<Moments>(inner)
+    if inner >= 4 {
+        let block = View.from_slice<T>([size, inner], x.data[base..base + size * inner])?
+        let columns = groups(block, 0, .Drop)?
+        while inner - out.len() >= 4 {
+            let .Some(ms) = four_moments(block, columns, out.len()) else { break }
+            for m in ms { out.push(m) }
+        }
+    }
+    for j in out.len()..inner {
+        out.push(moments(x, Series { base: (base + j).to_i64(), stride: inner.to_i64(), size, logical: false }))
+    }
+    // Without finite values, `mean` is the plain mean: an infinity or NaN.
+    for j in 0..inner {
+        if !out[j].squares.is_nan() { continue }
+        let mean = initial(.Mean)
+        for i in 0..size { accumulate(mut mean, .Mean, Element.wide<T>(x.data[base + i * inner + j])) }
+        out[j].mean = finish(mean, .Mean, size)
+    }
+    out
+}
+
+// Each element of a dense array minus the mean of its group, multiplied as `by` says. It is computed in f64 from scaled
+// values, so it keeps small differences between large values and overflows only if the result does.
+priv fn distances<T: Element + Copy + std.Storable>(x: View<T>, axis: u64, by: Distance) -> Tensor<T> fails { Error } {
+    let shape = x.shape()
+    let whole_array = axis == x.rank()
+    let size = if whole_array { x.len() } else { shape[axis] }
+    let inner = if whole_array { 1 } else { volume(shape[axis + 1..])? }
+    let data = Vec.with_capacity<T>(x.len())
+    for block in 0..x.len() / (size * inner) {
+        let base = block * size * inner
+        let ms = block_moments(x, base, size, inner)?
+        for i in 0..size {
+            for j in 0..inner {
+                let v = Element.wide<T>(x.data[base + i * inner + j])
+                let m = ms[j]
+                data.push(Element.narrow<T>(match by {
+                    .Times(factor) => if m.squares.is_nan() { factor * (v - m.mean) } else { rescale(centered(v, m), factor, m.scale) },
+                    // The scale of the group cancels here.
+                    .Slope(divisor) => if m.squares == 0.0 { 0.0 } else { centered(v, m) / (m.squares * divisor).sqrt() },
+                }))
+            }
+        }
+    }
+    Tensor { data, dims: shape.to_vec() }
+}
+
+// Subtracting the mean of a group is its own rule, so a slope takes the same step.
+priv fn center<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, axis: u64, factor: f64) -> Node fails { Error } {
+    let y = distances(g.value(a)?, axis, .Times(factor))?
+    record(mut g, y, .Center { a, axis, factor })
+}
+
+// One selected element of a group selects the whole group, because all of it moves the mean.
+priv fn whole_groups<T: Element + Copy + std.Storable>(mut g: Graph<T>, support: Option<Node>, axis: u64) -> Option<Node> fails { Error } {
+    let .Some(n) = support else { return .None }
+    let x = g.value(n)?
+    let total = if axis == x.rank() { Tensor.scalar<T>(x.sum()) } else { x.reduce_axis(axis.to_i64(), .Sum, .Keep)? }
+    let flags = above_zero(total.view()).view().broadcast_to(x.shape())?.to_tensor()
+    .Some(record(mut g, flags, .Input))
+}
+
+// With d the distances from the mean and k = n - ddof, the slope of the variance is 2 d / k and that of the deviation y is d / (k y).
+priv fn pull_deviate<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, slope: Slope, a: Node, axis: u64, ddof: u64, root: bool, mut slopes: Vec<Pending>) fails { Error } {
+    let divisor = (g.value(a)?.len() / g.value(y)?.len() - ddof).to_f64()
+    let next: Option<Node> = if slope.support is .Some(n) { .Some(unfold(mut g, n, a, axis)?) } else { .None }
+    let wide = unfold(mut g, slope.value, a, axis)?
+    let steep = if root {
+        let u = distances(g.value(a)?, axis, .Slope(divisor))?
+        record(mut g, u, .Direction { a, deviation: y, axis, divisor })
+    } else { center(mut g, a, axis, 2.0 / divisor)? }
+    give(mut g, a, g.mul(wide, steep)?, next, mut slopes)?
+}
+
+// The slope u = d / (k y) of a deviation y has the symmetric derivative t -> (center(t) / k - u sum(u t)) / y.
+priv fn pull_direction<T: Element + Copy + std.Storable>(mut g: Graph<T>, u: Node, slope: Slope, a: Node, deviation: Node, axis: u64, divisor: f64, mut slopes: Vec<Pending>) fails { Error } {
+    let shape = g.value(a)?.shape().to_vec()
+    let y = reshaped(mut g, deviation, kept(shape, axis))?
+    let product = g.mul(u, slope.value)?
+    let along = if axis == shape.len() { g.sum(product)? } else { g.reduce_axis(product, axis.to_i64(), .Sum, .Keep)? }
+    let t = g.div(g.sub(center(mut g, slope.value, axis, 1.0 / divisor)?, g.mul(u, along)?)?, y)?
+    let zero = number(mut g, 0.0)
+    let equal = g.value(y)?.compare(.Eq, g.value(zero)?)?
+    if equal.any() { t = g.where(equal, zero, t)? }
+    give(mut g, a, t, whole_groups(mut g, slope.support, axis)?, mut slopes)?
+}
+
+// ---- Einsum ----
+
+// Save the letters of both inputs and of the output in three lists.
+priv fn keep_letters<T: Element + Copy + std.Storable>(mut g: Graph<T>, s: Subscripts) -> u64 {
+    let at = keep_list(mut g, s.inputs[0].clone())
+    keep_list(mut g, if s.inputs.len() == 2 { s.inputs[1].clone() } else { [] })
+    keep_list(mut g, s.output.clone())
+    at
+}
+
+// The slope of an input is again an einsum, of the slope of the result and the other input.
+priv fn pull_einsum<T: Element + Copy + std.Storable>(mut g: Graph<T>, slope: Slope, a: Slope, b: Option<Slope>, letters: u64, needed: [bool], mut slopes: Vec<Pending>) needs { blas.Blas } fails { Error, blas.Error } {
+    // The result can hold elements while an input is empty. Then every sum is empty, and nothing takes part.
+    if g.value(a.value)?.is_empty() { return }
+    if b is .Some(r) && g.value(r.value)?.is_empty() { return }
+    let first = g.lists[letters].clone()
+    let second = g.lists[letters + 1].clone()
+    let output = g.lists[letters + 2].clone()
+    if needed[a.value.at] { pull_letters(mut g, a.value, first, slope, output, b, second, mut slopes)? }
+    if b is .Some(r) && needed[r.value.at] { pull_letters(mut g, r.value, second, slope, output, .Some(a), first, mut slopes)? }
+}
+
+priv fn pull_letters<T: Element + Copy + std.Storable>(mut g: Graph<T>, to: Node, own: [u64], slope: Slope, output: [u64], other: Option<Slope>, theirs: [u64], mut slopes: Vec<Pending>) needs { blas.Blas } fails { Error, blas.Error } {
+    let shape = g.value(to)?.shape().to_vec()
+    // The letters of this input, each once. `part` leaves out those that only this input has.
+    let letters: Vec<u64> = []
+    let sizes: Vec<u64> = []
+    let part: Vec<u64> = []
+    let spread: Vec<u64> = []
+    for i in 0..own.len() {
+        if has_letter(letters, own[i]) { continue }
+        letters.push(own[i])
+        sizes.push(shape[i])
+        let shared = has_letter(output, own[i]) || has_letter(theirs, own[i])
+        if shared { part.push(own[i]) }
+        spread.push(if shared { shape[i] } else { 1 })
+    }
+    let t = slope
+    if other is .Some(r) {
+        t = contract_letters(mut g, slope, output, r, theirs, part, !(g.entries[to.at].step is .Input))?
+    } else if !std.slice.eq(part, output) {
+        let order: Vec<u64> = []
+        for k in part { for i in 0..output.len() { if output[i] == k { order.push(i) } } }
+        let list = keep_list(mut g, order)
+        t.value = permuted(mut g, t.value, list)?
+        if t.support is .Some(n) { t.support = .Some(permuted(mut g, n, list)?) }
+    }
+    // Every element along a letter that was only summed has the same slope.
+    if part.len() < letters.len() {
+        t.value = widen(mut g, reshaped(mut g, t.value, spread)?, sizes)?
+        if t.support is .Some(n) { t.support = .Some(widen(mut g, reshaped(mut g, n, spread)?, sizes)?) }
+    }
+    if letters.len() < own.len() { t = on_diagonal(mut g, t, own, letters, sizes, shape)? }
+    pass_selected(mut g, to, t.value, t.support, mut slopes)?
+}
+
+// Put a slope with one axis for each letter on the diagonal of zeros. Elements beside the diagonal take no part.
+priv fn on_diagonal<T: Element + Copy + std.Storable>(mut g: Graph<T>, t: Slope, own: [u64], letters: [u64], sizes: [u64], shape: [u64]) -> Slope fails { Error } {
+    let steps: Vec<i64> = Vec.filled(letters.len(), 0)
+    let step: i64 = 1
+    for k in 0..own.len() {
+        let i = own.len() - 1 - k
+        for j in 0..letters.len() { if letters[j] == own[i] { steps[j] += step } }
+        step *= shape[i].to_i64()
+    }
+    let size = volume(shape)?
+    let count = volume(sizes)?
+    let positions = Vec.with_capacity<u64>(count)
+    for i in 0..count { positions.push(offset_at(0, sizes, steps, i).to_u64()) }
+    let list = keep_list(mut g, positions)
+    let out = t
+    if t.support is .None && count < size {
+        let ones = g.value(t.value)?.ones_like()
+        out.support = .Some(record(mut g, ones, .Input))
+    }
+    if out.support is .Some(n) { out.support = .Some(reshaped(mut g, put(mut g, reshaped(mut g, n, [count])?, 0, list, size)?, shape)?) }
+    out.value = reshaped(mut g, put(mut g, reshaped(mut g, t.value, [count])?, 0, list, size)?, shape)?
+    out
+}
+
+// Number the letters in the order of their use, as `read_subscripts` does.
+priv fn renumber(inputs: [Vec<u64>], output: [u64]) -> Subscripts {
+    let known: Vec<u64> = []
+    let lists: Vec<Vec<u64>> = []
+    for xs in inputs { lists.push(letter_places(mut known, xs)) }
+    let last = letter_places(mut known, output)
+    // Only the number of letters is read.
+    Subscripts { letters: Vec.filled(known.len(), 'a'), inputs: lists, output: last }
+}
+
+priv fn letter_places(mut known: Vec<u64>, letters: [u64]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for x in letters {
+        if !has_letter(known, x) { known.push(x) }
+        for i in 0..known.len() { if known[i] == x { out.push(i) } }
+    }
+    out
+}
+
+// An einsum of two slopes. Like `contract`, it keeps both supports on its step and leaves out terms that no support selects.
+priv fn contract_letters<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Slope, first: [u64], b: Slope, second: [u64], output: [u64], track: bool) -> Slope needs { blas.Blas } fails { Error, blas.Error } {
+    let s = renumber([first.to_vec(), second.to_vec()], output)
+    let y = letter_einsum(s, [g.value(a.value)?, g.value(b.value)?])?
+    let masked = a.support is .Some(_) || b.support is .Some(_)
+    // An unselected value is zero, so it can only do harm next to a factor, or a sum of factors, that is not finite. That gives NaN.
+    if masked && !dense_finite(y.view()) { y = selected_letters(g, s, a, b)? }
+    let support: Option<Node> = .None
+    if masked && track {
+        let flags = letter_support(g, s, a, b)?
+        support = .Some(record(mut g, flags, .Input))
+    }
+    let letters = keep_letters(mut g, s)
+    Slope { value: record(mut g, y, .Einsum { a, b: .Some(b), letters }), support }
+}
+
+// One where at least one term has two selected factors.
+priv fn letter_support<T: Element + Copy + std.Storable>(g: Graph<T>, s: Subscripts, a: Slope, b: Slope) -> Tensor<T> needs { blas.Blas } fails { Error, blas.Error } {
+    if a.support is .Some(_) && b.support is .Some(_) {
+        return above_zero(letter_einsum(s, [marks_of(g, a)?.view(), marks_of(g, b)?.view()])?.view())
+    }
+    // All of the other input is selected, so its letters only repeat the flags.
+    let k: u64 = if a.support is .Some(_) { 0 } else { 1 }
+    let marks = marks_of(g, if k == 0 { a } else { b })?
+    let sizes = letter_sizes(g, s, a, b)?
+    let shared: Vec<u64> = []
+    let shape: Vec<u64> = []
+    for x in s.output {
+        let has = has_letter(s.inputs[k], x)
+        if has { shared.push(x) }
+        shape.push(if has { sizes[x] } else { 1 })
+    }
+    let hits = above_zero(letter_einsum(renumber([s.inputs[k].clone()], shared), [marks.view()])?.view())
+    hits.view().reshape(shape)?.broadcast_to(sizes_of(sizes, s.output))?.to_tensor()
+}
+
+priv fn letter_sizes<T: Element + Copy + std.Storable>(g: Graph<T>, s: Subscripts, a: Slope, b: Slope) -> Vec<u64> fails { Error } {
+    let sizes: Vec<u64> = Vec.filled(s.letters.len(), 0)
+    for (n, k) in [(a.value, 0u64), (b.value, 1)] {
+        for i in 0..s.inputs[k].len() { sizes[s.inputs[k][i]] = g.value(n)?.shape()[i] }
+    }
+    sizes
+}
+
+// One term after the other, without those that have an unselected factor. No array here is empty.
+priv fn selected_letters<T: Element + Copy + std.Storable>(g: Graph<T>, s: Subscripts, a: Slope, b: Slope) -> Tensor<T> fails { Error } {
+    let count = s.letters.len()
+    let sizes = letter_sizes(g, s, a, b)?
+    let x = lettered(g.value(a.value)?, s.inputs[0], count)
+    let y = lettered(g.value(b.value)?, s.inputs[1], count)
+    // Values and their flags are dense and have one shape, so they share their offsets.
+    let left = marks_of(g, a)?
+    let right = marks_of(g, b)?
+    let summed: Vec<u64> = []
+    for k in 0..count { if !s.output.contains(k) { summed.push(k) } }
+    let index: Vec<u64> = Vec.filled(count, 0)
+    let data: Vec<T> = []
+    let at = (0i64, 0i64)
+    loop {
+        let acc = initial(.Sum)
+        loop {
+            let u = at.0.to_u64()
+            let v = at.1.to_u64()
+            if Element.wide<T>(left.data[u]) > 0.0 && Element.wide<T>(right.data[v]) > 0.0 {
+                accumulate(mut acc, .Sum, Element.wide<T>(x.data[u]) * Element.wide<T>(y.data[v]))
+            }
+            if !advance(mut index, sizes, summed, x.steps, y.steps, mut at) { break }
+        }
+        data.push(Element.narrow<T>(finish(acc, .Sum, 1)))
+        if !advance(mut index, sizes, s.output, x.steps, y.steps, mut at) { break }
+    }
+    Tensor { data, dims: sizes_of(sizes, s.output) }
+}

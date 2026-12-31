@@ -850,6 +850,41 @@ a square gets its whole gradient. Of equal pixels the first in reading order get
 NaN it goes to the first NaN. This differs from `reduce_axis`, where equal elements share the gradient. A mean gives each pixel an
 equal part. Pixels that lost or were dropped have gradient zero, even behind an infinite or NaN slope.
 
+`einsum(text, nodes)` gives the same bits and errors as [the function](#einsum), for one or two nodes. This is the core of attention:
+
+```blood
+let scores = g.scale(g.einsum("bqd,bkd->bqk", [q, k])?, 1.0 / width.sqrt())?
+let mixed = g.einsum("bqk,bkd->bqd", [g.exp(g.log_softmax(scores)?)?, v])?
+```
+
+- The slope of each input is another `einsum`, so it uses the same matrix products.
+- An element that no kept term uses has gradient zero, even behind an infinite or NaN slope. That holds for elements beside a diagonal, as in
+  `ii->i`, and for all elements if a letter of size zero makes every sum empty.
+- A term that a `where` leaves out does not count, even if its other factor is infinite or NaN. If a masked slope comes out infinite or NaN, its
+  terms are added again one by one, which is slow.
+
+`variance(x, ddof)`, `stddev(x, ddof)`, `variance_axis(x, axis, ddof, dims)` and `stddev_axis(x, axis, ddof, dims)` give the same bits and errors as
+the array methods.
+
+- The slopes use the distances from the mean, computed in f64 and rounded once. So a small spread around a large value keeps its digits, and a
+  slope can be right even where the variance itself overflows.
+- **Equal elements:** the slope of `stddev` at zero spread is 0, as in PyTorch. The mathematical slope does not exist there, and the formula alone gives NaN.
+  Its second derivative is 0 there too. The slope of `variance` is 0 by its formula.
+- These zeros are slopes of elements that take part. Behind an infinite slope they give NaN, as for `abs` at 0.
+- **NaN and infinity:** a NaN makes all slopes of its group NaN. An infinity makes those of `stddev` NaN. For `variance` it gives an infinite slope to the finite
+  elements of the group and NaN to itself. Other groups do not change.
+- One kept result uses its whole group. A group without a kept result has gradient zero, even behind an infinite or NaN slope.
+
+`cumsum(x, axis)` gives the same bits and errors as the array method. The slope of an element is the running total of the slopes from the end back to its
+place. Elements after the last total that is kept have gradient zero, even behind an infinite or NaN slope.
+
+`maximum(a, b)` and `minimum(a, b)` give the same bits and errors as the array methods, and broadcast.
+
+- The element that wins gets the slope. The other one has gradient zero, even behind an infinite or NaN slope.
+- Two equal elements get half of it each, as tied elements do in `reduce_axis`. Zeros of both signs are equal here.
+- Where the result is NaN, both slopes are NaN, as in `reduce_axis`. A choice that leaves this result out makes them zero.
+- `maximum` with zero gives a slope of one half at zero, where `relu` gives zero.
+
 `layer_norm(x, axes, epsilon)` and `dropout(x, rate, mut rng)` are described in [layers for training](#layers-for-training).
 
 `reshape(x, shape)`, `permute(x, order)`, `transpose(x)`, `broadcast_to(x, shape)`, `slice(x, axis, s)` and
@@ -890,7 +925,8 @@ let white = g.solve(l, g.sub(y, mean)?)?
   behind an infinite or NaN slope can then get NaN instead of zero.
 
 `gradient` needs a `blas` provider, such as `hematite.Portable`, even when the graph has no product. QR, SVD,
-eigenvalues, cumulative sums and statistics have no gradient yet.
+eigenvalues, products of elements, quantiles, covariances, weighted averages, Fourier transforms and the functions that skip NaN
+have no gradient yet.
 
 `gradient(loss, wanted)` needs a loss that holds one value. It returns one node per wanted node, with the same shape. The gradient is
 zero where the loss does not depend on the node. Because gradients are nodes, you can take the gradient of a gradient.

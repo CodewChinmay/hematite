@@ -498,7 +498,10 @@ priv fn letter_pairs<T: Element + Copy + std.Storable>(x: Lettered<T>, y: Letter
 /// are summed, as in `einsum("ij,jk->ik", [a.view(), b.view()])?` for a matrix product. A letter used twice in one input
 /// takes the diagonal: `"ii->"` is the trace. Equal letters need equal sizes. No `...`, and `->` is required.
 pub fn einsum<T: Element + Copy + std.Storable>(subscripts: str, xs: [View<T>]) -> Tensor<T> needs { blas.Blas } fails { Error, blas.Error } {
-    let s = read_subscripts(subscripts)?
+    letter_einsum(read_subscripts(subscripts)?, xs)?
+}
+
+priv fn letter_einsum<T: Element + Copy + std.Storable>(s: Subscripts, xs: [View<T>]) -> Tensor<T> needs { blas.Blas } fails { Error, blas.Error } {
     if xs.len() != s.inputs.len() { fail Error.EinsumInputs { expected: s.inputs.len(), actual: xs.len() } }
     let letters = s.letters.len()
     let sizes: Vec<u64> = Vec.filled(letters, 0)

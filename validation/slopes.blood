@@ -1,0 +1,67 @@
+// Runs the graph operations that slopes.py names, and writes the value, the slopes of sum(w y), and the slopes of the sum of
+// v times those slopes. Each is an NPY array, preceded by its length as eight little-endian bytes.
+namespace validation.slopes
+
+fn put<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, x: hematite.View<T>) fails { hematite.Error } {
+    let bytes = x.to_npy()?
+    out.push_u64_le(bytes.len())
+    out.push_bytes(bytes)
+}
+
+fn read<T: hematite.Element + Copy + std.Storable>(bytes: [u8], mut at: u64) -> hematite.Tensor<T> fails { hematite.Error } {
+    let size = std.bytes.load_u64_le(bytes, at)
+    let x = hematite.Tensor.from_npy<T>(bytes[at + 8..at + 8 + size])?
+    at += 8 + size
+    x
+}
+
+// E and a text for einsum. V or S, ddof, an axis or 9 for the whole array, and 1 to keep the axis. C and an axis for a running
+// total. X or N for the larger or smaller of two arrays.
+fn apply<T: hematite.Element + Copy + std.Storable>(mut g: hematite.Graph<T>, text: str, xs: [hematite.Node]) -> hematite.Node needs { blas.Blas } fails { hematite.Error, blas.Error, std.Malformed } {
+    let op = std.bytes.of_str(text)
+    if op[0] == 'E' { return g.einsum(op[1..].to_str()?, xs)? }
+    if op[0] == 'X' { return g.maximum(xs[0], xs[1])? }
+    if op[0] == 'N' { return g.minimum(xs[0], xs[1])? }
+    let digit = (op[1] - '0').to_u64()
+    if op[0] == 'C' { return g.cumsum(xs[0], digit.to_i64())? }
+    let axis = (op[2] - '0').to_i64()
+    if axis == 9 { return if op[0] == 'S' { g.stddev(xs[0], digit)? } else { g.variance(xs[0], digit)? } }
+    let dims = if op[3] == '1' { hematite.Dimensions.Keep } else { hematite.Dimensions.Drop }
+    if op[0] == 'S' { g.stddev_axis(xs[0], axis, digit, dims)? } else { g.variance_axis(xs[0], axis, digit, dims)? }
+}
+
+fn run<T: hematite.Element + Copy + std.Storable>(text: str, bytes: [u8], mut at: u64, mut out: Vec<u8>) needs { blas.Blas } fails { hematite.Error, blas.Error, std.Malformed } {
+    let count = bytes[at].to_u64()
+    at += 1
+    let g = hematite.Graph.new<T>()
+    let xs: Vec<hematite.Node> = []
+    for _ in 0..count { xs.push(g.input(read<T>(bytes, mut at)?.view())) }
+    let y = apply(mut g, text, xs)?
+    put(mut out, g.value(y)?)?
+    let w = g.input(read<T>(bytes, mut at)?.view())
+    let slopes = g.gradient(g.sum(g.mul(y, w)?)?, xs)?
+    let loss = g.input(hematite.Tensor.scalar<T>(hematite.Element.narrow<T>(0.0)).view())
+    for s in slopes {
+        put(mut out, g.value(s)?)?
+        let v = g.input(read<T>(bytes, mut at)?.view())
+        loss = g.add(loss, g.sum(g.mul(s, v)?)?)?
+    }
+    for s in g.gradient(loss, xs)? { put(mut out, g.value(s)?)? }
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, hematite.Error, blas.Error } {
+    provide { std.sys.Host, hematite.Portable } {
+        let bytes = std.sys.Stdio.read_all_bytes(256 * 1024 * 1024)?.into_vec()
+        let out: Vec<u8> = []
+        let at: u64 = 0
+        while at < bytes.len() {
+            // Four or eight bytes for each value, then the length of the text and the text.
+            let single = bytes[at] == 4
+            let end = at + 2 + bytes[at + 1].to_u64()
+            let text = bytes.view_of()[at + 2..end].to_str()?
+            at = end
+            if single { run<f32>(text, bytes, mut at, mut out)? } else { run<f64>(text, bytes, mut at, mut out)? }
+        }
+        std.sys.Stdio.write_out(out)?
+    }
+}

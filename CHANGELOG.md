@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- New: `Graph.einsum`, `Graph.variance`, `Graph.stddev`, `Graph.variance_axis`, `Graph.stddev_axis`, `Graph.cumsum`, `Graph.maximum` and `Graph.minimum`,
+  with gradients of any order and the same values as the array functions. The slope of a deviation is 0 where all elements are equal. Two equal elements of
+  `maximum` or `minimum` share the slope. On an Apple M4, a training step of an attention layer takes about a fifth to a quarter less time with `einsum` than
+  with `matmul` and `permute`. See [the API](docs/API.md#gradients).
 - New: `hematite.permutation(n, mut rng)?` gives a random order for `take`, for example to shuffle the rows before each round of training. `hematite.choice` and
   `hematite.weighted_choice` pick positions at random, with or without repeats. `Tensor.integers`, `exponential`, `gamma`, `poisson` and `binomial` draw from more
   distributions. The same seed gives the same bits on every system. On an Apple M4, for 1,000,000 values, most take less time than NumPy, and none takes more than one and a half
