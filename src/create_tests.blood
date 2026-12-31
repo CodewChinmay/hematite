@@ -125,3 +125,24 @@ test "starting weights repeat with their seed and check their shape" {
     assert Tensor.he_normal<f32>([4, 0, 3, 3], mut a)?.shape().to_vec() == [4, 0, 3, 3]
     assert a == b
 }
+
+priv fn check_normal<T: Element + Copy + std.Storable>(n: u64, seed: u64) fails { Error } {
+    let a = std.rand.seeded(seed)
+    let b = std.rand.seeded(seed)
+    let x = Tensor.normal<T>([n], mut a)?
+    assert x.len() == n
+    for i in 0..n { assert same_value<T>(x.as_slice()[i], Element.narrow<T>(b.normal())) }
+    assert a == b
+    let y = Tensor.he_normal<T>([3, n], mut a)?
+    for i in 0..3 * n { assert same_value<T>(y.as_slice()[i], Element.narrow<T>(b.normal() * (2.0f64 / 3.0).sqrt())) }
+    assert a == b
+}
+
+test "normal draws have the bits of the standard stream at every length" {
+    for n in 0..131 {
+        check_normal<f64>(n, n * 977)?
+        check_normal<f32>(n, n * 977)?
+    }
+    check_normal<f64>(5000, 3)?
+    check_normal<f32>(5000, 4)?
+}

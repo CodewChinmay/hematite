@@ -1,0 +1,72 @@
+namespace hematite
+
+// u * sqrt(-2 ln(s) / s) for 0 < s < 1. These are the steps of `std.f64.ln` in the same order and without fused
+// operations, so every result has the bits of `std.rand.Rng.normal`.
+@inline(always)
+priv fn polar(u: simd<f64, 4>, s: simd<f64, 4>) -> simd<f64, 4> {
+    let one = wide_constant(1.0)
+    // s = 2^k m with m from sqrt(1/2) to sqrt(2). Here s is at least 2^-104, so it is never subnormal.
+    let a = s.to_array()
+    let ms: [f64; 4] = [0.0; 4]
+    let ks: [f64; 4] = [0.0; 4]
+    for j in 0..4u64 {
+        let bits = a[j].to_bits()
+        let moved = bits.wrapping_add(0x00095f619980c432)
+        ms[j] = std.f64.from_bits(bits.wrapping_sub(moved.wrapping_sub(0x3ff0000000000000) & 0xfff0000000000000))
+        ks[j] = (moved >> 52).to_f64()
+    }
+    let k = std.simd.f64x4.from_array(ks) - wide_constant(1023.0)
+    let m = std.simd.f64x4.from_array(ms)
+    let f = m - one
+    let half = wide_constant(0.5) * f * f
+    let t = f / (m + one)
+    let z = t * t
+    let z2 = z * z
+    let z4 = z2 * z2
+    let q0 = wide_constant(0.3333333333333333) + z * wide_constant(0.2)
+    let q1 = wide_constant(0.14285714285714285) + z * wide_constant(0.1111111111111111)
+    let q2 = wide_constant(0.09090909090909091) + z * wide_constant(0.07692307692307693)
+    let q3 = wide_constant(0.06666666666666667) + z * wide_constant(0.058823529411764705)
+    let q4 = wide_constant(0.05263157894736842) + z * wide_constant(0.047619047619047616)
+    let p = (q0 + z2 * q1) + z4 * ((q2 + z2 * q3) + z4 * q4)
+    let r = t * (half + wide_constant(2.0) * z * p)
+    let top = (f - half).to_array()
+    for j in 0..4u64 { top[j] = std.f64.from_bits(top[j].to_bits() & 0xffffffff00000000) }
+    let hi = std.simd.f64x4.from_array(top)
+    let lo = (f - hi) - half + r
+    let ln = (k * wide_constant(0.693147175014019)) + ((k * wide_constant(5.545926273775592e-9) + k * wide_constant(2.3190468138462996e-17)) + (lo + hi))
+    u * std.simd.f64x4.sqrt(wide_constant(-2.0) * ln / s)
+}
+
+// n values of `rng.normal() * factor`, which also leave the generator in the same state.
+priv fn normals<T: Element + Copy + std.Storable>(n: u64, factor: f64, mut rng: std.rand.Rng) -> Vec<T> {
+    let out = Vec.with_capacity<T>(n)
+    let us: [f64; 64] = [0.0; 64]
+    let ss: [f64; 64] = [0.5; 64]
+    let z: [T; 64] = [Element.narrow<T>(0.0); 64]
+    while out.len() < n {
+        let want = std.num.min(n - out.len(), 64)
+        // A refused pair is overwritten by the next one. This has no branch to predict.
+        let kept: u64 = 0
+        while kept < want {
+            let u = 2.0 * rng.unit() - 1.0
+            let v = 2.0 * rng.unit() - 1.0
+            let s = u * u + v * v
+            us[kept] = u
+            ss[kept] = s
+            kept += if s > 0.0 && s < 1.0 { 1 } else { 0 }
+        }
+        let i: u64 = 0
+        while i < want {
+            let y = (polar(std.simd.f64x4.load_slice(us, i), std.simd.f64x4.load_slice(ss, i)) * wide_constant(factor)).to_array()
+            for j in 0..4u64 { z[i + j] = Element.narrow<T>(y[j]) }
+            i += 4
+        }
+        if want == 64 {
+            out.items.copy_from_slice(out.len(), z, 0, 64)
+        } else {
+            for j in 0..want { out.push(z[j]) }
+        }
+    }
+    out
+}

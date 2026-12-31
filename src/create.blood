@@ -70,9 +70,7 @@ pub fn Tensor.uniform<T: Element + Copy + std.Storable>(shape: [u64], mut rng: s
 /// Standard normal draws in C order. No global or system randomness.
 pub fn Tensor.normal<T: Element + Copy + std.Storable>(shape: [u64], mut rng: std.rand.Rng) -> Tensor<T> fails { Error } {
     let n = volume(shape)?
-    let data = Vec.with_capacity<T>(n)
-    for i in 0..n { data.push(Element.narrow<T>(rng.normal())) }
-    Tensor { dims: shape.to_vec(), data }
+    Tensor { dims: shape.to_vec(), data: normals<T>(n, 1.0, mut rng) }
 }
 
 // Inputs and outputs of each unit. A filter counts once for every pixel it covers.
@@ -92,9 +90,7 @@ pub fn Tensor.he_normal<T: Element + Copy + std.Storable>(shape: [u64], mut rng:
     if n == 0 && shape.len() > 1 { return Tensor { dims: shape.to_vec(), data: [] } }
     let (inputs, _) = connections(shape)?
     let deviation = (2.0 / inputs.to_f64()).sqrt()
-    let data = Vec.with_capacity<T>(n)
-    for i in 0..n { data.push(Element.narrow<T>(rng.normal() * deviation)) }
-    Tensor { dims: shape.to_vec(), data }
+    Tensor { dims: shape.to_vec(), data: normals<T>(n, deviation, mut rng) }
 }
 
 /// Xavier starting weights, for layers followed by tanh or sigmoid: uniform between plus and minus sqrt(6 / (inputs + outputs)).

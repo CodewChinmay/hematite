@@ -102,3 +102,67 @@ test "repeated clipping matches independent forward enumeration" (seed: u64, mut
     expected.reverse()
     assert v.slice(0, Slice { step: -1 })?.to_tensor().into_vec() == expected
 }
+
+// One value in eight is a NaN with a random payload, quiet or signaling.
+priv fn random_bits<T: Element + Copy + std.Storable>(shape: [u64], mut t: std.Tape) -> Tensor<T> fails { Error } {
+    let rng = std.rand.seeded(t.pick(1 << 32))
+    let data: Vec<T> = []
+    for i in 0..volume(shape)? {
+        let bytes: Vec<u8> = []
+        let nan = rng.below(8) == 0
+        if Element.size<T>() == 8 {
+            bytes.push_u64_le(if nan { rng.next() | 0x7ff0000000000000 } else { rng.next() })
+        } else {
+            bytes.push_u32_le(((if nan { rng.next() | 0x7f800000 } else { rng.next() }) & 0xffffffff).to_u32())
+        }
+        data.push(Element.load<T>(bytes, 0))
+    }
+    Tensor.from_vec<T>(shape, move data)?
+}
+
+// Rank 0 to 6 with a random order of axes, offset, step and direction. The last axis is long enough for blocks and tails.
+priv fn random_view<T: Element + Copy + std.Storable>(a: Tensor<T>, mut t: std.Tape) -> View<T> from { a } fails { Error } {
+    let v = a.view()
+    let n = v.rank()
+    let order: Vec<u64> = []
+    for i in 0..n { order.push(i) }
+    if t.pick(2) == 0 { for i in 0..n { order.swap(i, t.pick(n)) } }
+    v = v.permute(order)?
+    for i in 0..n {
+        let step = [1i64, 1, 1, 2, 2, -1, -2, 3, -5][t.pick(9)]
+        let edge = t.pick(4)
+        let start: Option<i64> = if edge == 3 { .None } else if step > 0 { .Some(edge.to_i64()) } else { .Some(-1 - edge.to_i64()) }
+        v = v.slice(i.to_i64(), Slice { start, step })?
+    }
+    v
+}
+
+priv fn random_shape(mut t: std.Tape) -> Vec<u64> {
+    let rank = t.pick(7)
+    let shape: Vec<u64> = []
+    for i in 0..rank { shape.push(if t.pick(16) == 0 { 0 } else { 1 + t.pick(4) }) }
+    // One long axis, anywhere, so that its stride is not always 1.
+    if rank > 0 { shape[t.pick(rank)] = t.pick(110) }
+    shape
+}
+
+priv fn same_value<T: Element + Copy + std.Storable>(x: T, y: T) -> bool {
+    let a: Vec<u8> = []
+    let b: Vec<u8> = []
+    Element.store<T>(x, mut a)
+    Element.store<T>(y, mut b)
+    a == b
+}
+
+priv fn check_copies<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    for round in 0..8 {
+        let a = random_bits<T>(random_shape(mut t), mut t)?
+        let v = random_view(a, mut t)?
+        let b = v.to_tensor()
+        assert b.shape() == v.shape() && b.len() == v.len()
+        for i in 0..v.len() { assert same_value<T>(b.as_slice()[i], flat(v, i)) }
+    }
+}
+
+test "copies keep every bit of any f64 view" (seed: u64, mut t: std.Tape) { check_copies<f64>(mut t)? }
+test "copies keep every bit of any f32 view" (seed: u64, mut t: std.Tape) { check_copies<f32>(mut t)? }

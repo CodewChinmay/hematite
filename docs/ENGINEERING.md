@@ -1984,3 +1984,53 @@ So the new storage does not cost this time, but a program can gain or lose it wi
 A generated test makes a view of rank 0 to 6 and shows the same values with five or six more axes of size one, which always takes the Vec. It then applies the
 same eight random operations to both, and compares shapes, strides, values, sums and results of `add` after each one. Other tests move a view over the limit
 and back at every axis, check errors at ranks 2 to 6, and allow no allocation for views of up to four axes. All 17 faults we planted made a test fail.
+
+## Normal draws four at a time, and copies in blocks
+
+`Tensor.normal` called `rng.normal()` for each value. That function draws pairs of uniform numbers until one lies in the unit circle, then computes
+one logarithm, one division and one square root. Now `src/normal.blood` first collects 64 accepted pairs, and then does this math for four values at a time.
+
+- **The bits are the same.** The logarithm repeats the steps of `std.f64.ln` in Blood 0.0.28, in the same order and without fused operations. This was
+  possible because the input is always between 2^-104 and 1, so there are no special cases. The values of 30 million draws were identical.
+- **The generator** draws one pair at a time and stops after the last accepted one, so it ends in the same state.
+- **`he_normal`** uses the same code with its factor.
+- **A new Blood version** could change `std.f64.ln`. Then `Tensor.normal` keeps its old values, and the test that compares it with `rng.normal()` fails.
+
+`to_tensor` read a view one value at a time. Now a row with step 1 is copied as one block. Other rows of at least 16 values are gathered in a
+local array of 16, which is appended as in "Results written once". Step 2 has its own loop, because the compiler can use vectors when it knows the step.
+A view whose last axis has size one is copied as one long row. `take` copies what one position holds as one block if it is dense and has at least 12 values,
+also when it has several axes.
+
+### Times
+
+Median µs per call on an Apple M4 with Blood 0.0.28 and one thread. Hematite: 28 samples in four alternating runs of both versions. NumPy 2.6.0: seven samples.
+The program is the one of `benchmarks/survey.py` with fewer functions and three more copies. The load average was 3.0.
+
+| Function | Type | 128 × 128: before | New | NumPy | 1024 × 1024: before | New | NumPy |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `normal` | f32 | 184.5 | 72.2 | 39.5 | 11,773 | 4,604 | 2,605 |
+| `normal` | f64 | 182.5 | 72.1 | 59.7 | 11,606 | 4,600 | 3,795 |
+| `take` of rows | f32 | 5.2 | 1.1 | 2.1 | 280 | 61 | 92 |
+| `take` of rows | f64 | 5.3 | 1.7 | 4.2 | 295 | 127 | 185 |
+| copy every second column | f32 | 5.6 | 1.6 | 2.3 | 343 | 74 | 133 |
+| copy every second column | f64 | 5.6 | 2.0 | 2.4 | 342 | 112 | 134 |
+| copy transposed | f32 | 11.7 | 7.2 | 5.3 | 859 | 831 | 830 |
+| copy transposed | f64 | 11.6 | 8.0 | 6.2 | 1,075 | 913 | 873 |
+| copy reversed rows | f32 | 11.8 | 7.2 | 5.3 | 675 | 439 | 276 |
+| copy reversed rows | f64 | 11.6 | 7.2 | 5.4 | 687 | 452 | 278 |
+| copy all but the first column | f32 | 11.7 | 1.3 | 1.7 | 672 | 86 | 85 |
+| copy all but the first column | f64 | 11.3 | 2.8 | 3.0 | 684 | 184 | 156 |
+
+For 8 × 8 values `normal` takes 0.34 µs instead of 0.77 in f32. The other rows there stayed within 6% or got faster.
+
+### What did not work
+
+- **Blocks for short rows.** The first version used them for every dense row. For 1,000 rows of three f32 values, `take` then took 3.2 µs instead of 2.1.
+  Short rows now keep the loop over single values.
+
+### Tests
+
+Generated tests copy views of rank 0 to 6, and take positions along every axis. The views have random orders of axes, offsets, steps from -5 to 3, sizes of zero and one
+and an axis of up to 109 values. One value in eight is a NaN with a random payload. Every result is compared bit for bit with one value read at a time. Another test
+compares `normal` and `he_normal` with the standard stream at every length from 0 to 130 and at 5,000, with the state of the generator. We planted 12 faults, and 11 made a
+test fail. The other one moved the limit between two ranges of the logarithm by one unit in the last place, which random draws almost never reach.
