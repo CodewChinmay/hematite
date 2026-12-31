@@ -1,0 +1,55 @@
+// Interpolation, convolution, weighted averages and areas of the arrays that samples.py sends. Reads NPY files, each preceded by
+// its length as eight little-endian bytes, and writes results the same way.
+namespace validation.samples
+
+fn put<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, x: hematite.Tensor<T>) fails { hematite.Error } {
+    let bytes = x.view().to_npy()?
+    out.push_u64_le(bytes.len())
+    out.push_bytes(bytes)
+}
+
+fn next(input: [u8], mut at: u64) -> [u8] from { input } {
+    let start = at + 8
+    at = start + std.bytes.load_u64_le(input, at)
+    input[start..at]
+}
+
+// Each case is a, b, x, positions, values, table, weights, line for axis 0 and line for axis 1. Vectors arrive reversed, and tables transposed.
+fn answer<T: hematite.Element + Copy + std.Storable>(input: [u8], mut at: u64, mut out: Vec<u8>) fails { hematite.Error } {
+    let raw: Vec<hematite.Tensor<T>> = []
+    for _ in 0..9 { raw.push(hematite.Tensor.from_npy<T>(next(input, mut at))?) }
+    let back = hematite.Slice { step: -1 }
+    let a = raw[0].view().slice(0, back)?
+    let b = raw[1].view().slice(0, back)?
+    for mode in [hematite.Overlap.Full, hematite.Overlap.Same, hematite.Overlap.Valid] {
+        put(mut out, a.convolve(b, mode)?)?
+        put(mut out, a.correlate(b, mode)?)?
+    }
+    put(mut out, raw[2].view().transpose()?.interp(raw[3].view().slice(0, back)?, raw[4].view().slice(0, back)?)?)?
+    let table = raw[5].view().transpose()?
+    let weights = raw[6].view().transpose()?
+    let lines = [raw[7].view().slice(0, back)?, raw[8].view().slice(0, back)?]
+    put(mut out, hematite.Tensor.scalar(table.average(weights)?))?
+    for i in 0..2u64 {
+        let axis = i.to_i64()
+        put(mut out, table.average_axis(axis, lines[i])?)?
+        put(mut out, table.average_axis(axis, weights, .Keep)?)?
+        put(mut out, table.trapezoid_axis(axis, hematite.Element.narrow<T>(0.3))?)?
+        put(mut out, table.trapezoid_axis_at(axis, lines[i], .Keep)?)?
+        put(mut out, table.trapezoid_axis_at(axis, weights)?)?
+    }
+}
+
+pub fn main() fails { std.sys.IoError, hematite.Error } {
+    provide { std.sys.Host } {
+        let bytes = std.sys.Stdio.read_all_bytes(256 * 1024 * 1024)?
+        let input: [u8] = bytes.view_of()
+        let out: Vec<u8> = []
+        let at: u64 = 0
+        while at < input.len() {
+            answer<f64>(input, mut at, mut out)?
+            answer<f32>(input, mut at, mut out)?
+        }
+        std.sys.Stdio.write_out(out)?
+    }
+}

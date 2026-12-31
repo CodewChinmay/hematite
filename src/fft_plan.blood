@@ -33,15 +33,15 @@ priv struct Chirp {
 }
 
 // Lines side by side: value j of line q is at j * s + q. The second pair of buffers holds the next pass.
-priv struct Lines {
+priv struct WorkLines {
     re: Vec<f64>
     im: Vec<f64>
     next_re: Vec<f64>
     next_im: Vec<f64>
 }
 
-priv fn line_buffers(n: u64) -> Lines {
-    Lines { re: Vec.filled(n, 0.0f64), im: Vec.filled(n, 0.0f64), next_re: Vec.filled(n, 0.0f64), next_im: Vec.filled(n, 0.0f64) }
+priv fn line_buffers(n: u64) -> WorkLines {
+    WorkLines { re: Vec.filled(n, 0.0f64), im: Vec.filled(n, 0.0f64), next_re: Vec.filled(n, 0.0f64), next_im: Vec.filled(n, 0.0f64) }
 }
 
 // Cosine and sine of pi u / (4 n), for four whole numbers u from 0 to n.
@@ -191,7 +191,7 @@ priv fn plan(size: u64, every: u64) -> Plan {
 }
 
 // Transform `s` lines. The inverse without its division is the same with the real and imaginary parts exchanged.
-priv fn run_passes(p: Passes, re: [f64], im: [f64], mut w: Lines, s: u64, inverse: bool) {
+priv fn run_passes(p: Passes, re: [f64], im: [f64], mut w: WorkLines, s: u64, inverse: bool) {
     let done = s
     let left = p.size
     for r in p.radices {
@@ -239,7 +239,7 @@ priv fn turn_lines(mut re: [f64], mut im: [f64], s: u64, by_re: [f64], by_im: [f
 }
 
 // Transform `s` lines, one or a multiple of four, in place. The inverse isn't divided by the length.
-priv fn transform(p: Plan, mut w: Lines, s: u64, inverse: bool) {
+priv fn transform(p: Plan, mut w: WorkLines, s: u64, inverse: bool) {
     let .Some(c) = p.chirp else {
         run_passes(p.passes, p.re, p.im, mut w, s, inverse)
         return

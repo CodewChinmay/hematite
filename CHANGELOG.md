@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- New: `x.interp(positions, values)?` reads values between known points, like `np.interp`. `a.convolve(v)?` and `a.correlate(v)?` slide one vector over another, with
+  the modes `.Full`, `.Same` and `.Valid`. `average` and `average_axis` take weights, and `trapezoid_axis` and `trapezoid_axis_at` give the area under measured
+  points. On an Apple M4 all of them take less than twice NumPy's time, and most take less than NumPy. See [the API](docs/API.md#interpolation-and-convolution).
+  `hematite.Error` has a new variant, `ZeroWeight`.
 - New: `len()` on `Indices` and `Mask`, as on tensors and views.
 - New: `Tensor.from_text<f64>(text)?` reads a table of numbers such as a CSV file into a matrix, like `np.loadtxt`, and `v.to_text()?` writes one, like
   `np.savetxt`. You choose the separator and the number of lines to skip. Written numbers read back to the same bits. Errors name the line and the
