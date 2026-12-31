@@ -72,27 +72,27 @@ priv fn as_columns<T: Element + Copy + std.Storable>(rows: [f64], count: u64, si
 pub fn View.solve<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } {
     let m = square_matrix(a)?
     let rhs = right_side(b, m.rows)?
-    let x = linalg.solve(m.data, rhs.data, m.rows, rhs.columns) catch { e => fail refusal(e) }
+    let x = factor_solve(move m.data, move rhs.data, m.rows, rhs.columns) catch { e => fail refusal(e) }
     rounded(b.shape(), x)?
 }
 
 /// Inverse of a square matrix. Prefer `solve` when you only need a product with the inverse.
 pub fn View.inverse<T: Element + Copy + std.Storable>(a: View<T>) -> Tensor<T> fails { Error } {
     let m = square_matrix(a)?
-    let x = linalg.inv(m.data, m.rows) catch { e => fail refusal(e) }
+    let x = factor_inverse(move m.data, m.rows) catch { e => fail refusal(e) }
     rounded(a.shape(), x)?
 }
 
 /// Can overflow or underflow for large matrices. The empty matrix has determinant 1.
 pub fn View.determinant<T: Element + Copy + std.Storable>(a: View<T>) -> T fails { Error } {
     let m = square_matrix(a)?
-    Element.narrow<T>(linalg.det(m.data, m.rows))
+    Element.narrow<T>(factor_determinant(move m.data, m.rows))
 }
 
 /// Lower triangular L with a = L Lᵀ. Reads the lower triangle of `a` only.
 pub fn View.cholesky<T: Element + Copy + std.Storable>(a: View<T>) -> Tensor<T> fails { Error } {
     let m = lower_triangle(a)?
-    let x = linalg.cholesky(m.data, m.rows) catch { e => fail refusal(e) }
+    let x = factor_cholesky(move m.data, m.rows) catch { e => fail refusal(e) }
     rounded(a.shape(), x)?
 }
 
