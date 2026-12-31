@@ -5,6 +5,7 @@ priv enum MathOp {
     Abs, Sqrt, Exp, Expm1, Log, Log1p, Sin, Cos, Tan,
     Pow { exponent: f64 },
     Clip { low: f64, high: f64 },
+    Floor, Ceil, Round, Sign,
 }
 
 // The functions that `map_math` computes one value at a time.
@@ -13,6 +14,20 @@ priv fn evaluate(x: f64, op: MathOp) -> f64 {
         .Abs => x.abs(),
         .Sqrt => x.sqrt(),
         .Expm1 => x.expm1(),
+        .Floor => std.f64.floor(x),
+        .Ceil => std.f64.ceil(x),
+        .Round => std.f64.round_ties_even(x),
+        .Sign => {
+            if std.f64.is_nan(x) {
+                std.f64.NAN
+            } else if x > 0.0 {
+                1.0
+            } else if x < 0.0 {
+                -1.0
+            } else {
+                0.0
+            }
+        },
         .Clip { low, high } => if x < low { low } else if x > high { high } else { x },
         _ => x,
     }
@@ -41,6 +56,14 @@ priv fn map_math<T: Element + Copy + std.Storable>(v: View<T>, op: MathOp) -> Te
 
 /// Absolute value of each element.
 pub fn View.abs<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Abs) }
+/// Floor of each element, rounding toward negative infinity.
+pub fn View.floor<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Floor) }
+/// Ceiling of each element, rounding toward positive infinity.
+pub fn View.ceil<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Ceil) }
+/// Round each element to the nearest integer, with halfway values rounded to even.
+pub fn View.round<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Round) }
+/// Return -1 for negative values, 0 for zero, 1 for positive values, and NaN for NaN.
+pub fn View.sign<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Sign) }
 /// Square root of each element. Negative inputs yield NaN.
 pub fn View.sqrt<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Sqrt) }
 /// e raised to each element, within one unit in the last place.

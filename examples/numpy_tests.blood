@@ -446,6 +446,38 @@ test "numpy cos" {
     close(got.as_slice(), [-0.6536436208636, 0.5403023058681, 0.5403023058681, -0.9899924966004])
 }
 
+test "numpy ceil" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let a = t.view()
+    let got = a.ceil()
+    assert got.shape() == [2, 2]
+    close(got.as_slice(), [4.0, 1.0, 1.0, 3.0])
+}
+
+test "numpy round" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let a = t.view()
+    let got = a.round()
+    assert got.shape() == [2, 2]
+    close(got.as_slice(), [4.0, 1.0, 1.0, 3.0])
+}
+
+test "numpy floor" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let a = t.view()
+    let got = a.floor()
+    assert got.shape() == [2, 2]
+    close(got.as_slice(), [4.0, 1.0, 1.0, 3.0])
+}
+
+test "numpy sign" {
+    let p = hematite.Tensor.from_vec<f64>([2], [-2.0, 1.0])?
+    let x = p.view()
+    let got = x.sign()
+    assert got.shape() == [2]
+    close(got.as_slice(), [-1.0, 1.0])
+}
+
 test "numpy deg2rad" {
     let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
     let a = t.view()
@@ -470,6 +502,16 @@ test "numpy log10" {
     let got = a.log().view().scale(1.0 / 10.0f64.ln())?
     assert got.shape() == [2, 2]
     close(got.as_slice(), [0.602059991328, 0.0, 0.0, 0.4771212547197])
+}
+
+test "numpy hypot" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let u = hematite.Tensor.from_vec<f64>([2, 2], [2.0, 3.0, 4.0, 5.0])?
+    let a = t.view()
+    let b = u.view()
+    let got = a.hypot(b)?
+    assert got.shape() == [2, 2]
+    close(got.as_slice(), [4.472135955, 3.162277660168, 4.123105625618, 5.830951894845])
 }
 
 test "numpy divide" {

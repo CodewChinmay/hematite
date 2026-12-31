@@ -110,14 +110,14 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 | 39 | `np.sin(a)` | `a.sin()` | Radians. Computes in f64. |
 | 42 | `np.power(a, 3.)` | `a.pow(3.0)` | One scalar exponent for the array. |
 | 50 | `np.cos(a)` | `a.cos()` | Radians. Computes in f64. |
-| 56 | `np.ceil(a)` | [#105](https://github.com/desboisGIT/hematite/issues/105) | No elementwise ceiling. |
-| 73 | `np.round(a)` | [#105](https://github.com/desboisGIT/hematite/issues/105) | No array rounding to decimal places. |
-| 74 | `np.floor(a)` | [#105](https://github.com/desboisGIT/hematite/issues/105) | No elementwise floor. |
-| 76 | `np.sign(x)` | [#105](https://github.com/desboisGIT/hematite/issues/105) | No array sign function. |
+| 56 | `np.ceil(a)` | `a.ceil()` | Rounds toward positive infinity. |
+| 73 | `np.round(a)` | `a.round()` | Halfway values round to even. |
+| 74 | `np.floor(a)` | `a.floor()` | Rounds toward negative infinity. |
+| 76 | `np.sign(x)` | `x.sign()` | Returns -1, 0 or 1; NaN stays NaN. |
 | 79 | `np.deg2rad(a)` | `a.scale(std.f64.PI / 180.0)?` | Scale degrees by a scalar. Rounding can differ. |
 | 84 | `np.minimum(a, b)` | `a.minimum(b)?` | Propagates NaN. Prefers -0 over +0. |
 | 89 | `np.log10(a)` | `a.log().view().scale(1.0 / 10.0f64.ln())?` | Two passes. Rounding can differ. |
-| 90 | `np.hypot(a, b)` | [#105](https://github.com/desboisGIT/hematite/issues/105) | No scaled pairwise length. |
+| 90 | `np.hypot(a, b)` | `a.hypot(b)?` | Shapes broadcast. Uses scaled computation to avoid intermediate overflow. |
 | 97 | `np.divide(a, b)` | `a.div(b)?` | Same element type. Division by zero gives infinity or NaN without a warning. |
 | 99 | `np.square(a)` | `a.mul(a)?` | Multiplies in the input type. |
 

@@ -108,6 +108,9 @@ with `hematite.broadcast_shape(left, right)?`.
   in f32.
 - `x.maximum(y)?` and `x.minimum(y)?` take the larger or smaller value of each pair.
   NaN in either input gives NaN, and −0 counts as smaller than +0.
+- `x.hypot(y)?` computes the elementwise hypotenuse, `sqrt(x*x + y*y)`,
+  with broadcasting. It uses a scaled calculation to avoid intermediate
+  overflow when the result is representable. `hypot(infinity, NaN)` is infinity.
 - `x.apply_into(.Add, y, mut out)?` writes to existing, independent storage.
   The available operations are `.Add`, `.Sub`, `.Mul` and `.Div`.
   The output shape must match the broadcast result exactly. Validation
@@ -134,12 +137,19 @@ and need at least one. Check every input before allocating the result.
 
 ## Elementwise math
 
-`abs`, `sqrt`, `exp`, `expm1`, `log`, `log1p`, `sin`, `cos`, `tan` and
-`pow(exponent)` return a new tensor of the same shape and cannot fail.
-Invalid inputs follow IEEE
-rules. The square root or logarithm of a negative number is NaN, and the
-logarithm of zero is negative infinity. `pow` with an exponent of 0.5
-maps negative infinity to positive infinity, while `sqrt` gives NaN.
+`abs`, `sqrt`, `exp`, `expm1`, `log`, `log1p`, `sin`, `cos`, `tan`,
+`floor`, `ceil`, `round`, `sign` and `pow(exponent)` return a new tensor
+of the same shape and cannot fail.
+
+`floor` rounds toward negative infinity. `ceil` rounds toward positive
+infinity. `round` rounds to the nearest integer, with halfway values
+rounded to even. `sign` returns −1, 0 or 1 for negative, zero or positive
+inputs, and NaN for NaN.
+
+Invalid inputs follow IEEE rules. The square root or logarithm of a negative
+number is NaN, and the logarithm of zero is negative infinity. `pow` with
+an exponent of 0.5 maps negative infinity to positive infinity, while
+`sqrt` gives NaN.
 
 `exp`, `log`, `log1p`, `sin`, `cos`, `tan` and `pow` have an error limit of one
 unit in the last place for finite results, also in graphs. The unit is the
