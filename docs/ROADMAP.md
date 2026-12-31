@@ -65,7 +65,7 @@ Train small and medium networks on the CPU. [The guide](TRAINING.md) shows how.
 
 Already done:
 
-- A SIMD `exp` with a stated error limit.
+- SIMD versions of `exp`, `log`, `sin` and `cos` with stated error limits, released in v0.5.1.
 - Arithmetic that updates an array in place, with `Tensor.apply`.
 - Gradients of many slices of one array, without a full copy for each slice.
 - The full checks on Linux on ARM.
@@ -75,7 +75,7 @@ Already done:
 Still to do:
 
 - Large reductions on several threads, chosen by the program and never by surprise.
-- SIMD versions of `log`, `sin`, `cos` and `tan` with stated error limits.
+- A SIMD version of `tan` with a stated error limit.
 - Fewer allocations for small arrays.
 
 ### v0.7 More kinds of data

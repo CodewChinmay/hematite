@@ -2,9 +2,16 @@
 
 ## Unreleased
 
+## v0.5.1 · Faster math
+
+No public name changed. Programs that work with v0.5.0 need no edits. Results of these functions can differ in the last digit.
+
 - `sin` and `cos` now compute four values at a time within one unit in the last place, including in graphs.
 - `log` and `Graph.log` compute four values at a time with an error limit of one unit in the last place.
 - `log_softmax` and `cross_entropy` take about a third less time on wide rows, for arrays and graphs. The last digit of a result can change.
+- `exp` takes about 8% less time.
+- In f64 on an Apple M4, `exp`, `log`, `sin` and `cos` take less time than NumPy 2.6.0. In f32 only `exp` does.
+  See [the measurements](benchmarks/README.md#exp-log-sin-and-cos).
 
 ## v0.5.0 · Neural networks
 
