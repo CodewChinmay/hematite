@@ -97,6 +97,12 @@ with `hematite.broadcast_shape(left, right)?`.
 - `x.add(y)?`, `x.sub(y)?`, `x.mul(y)?` and `x.div(y)?` allocate results.
   Use a scalar view to apply one value to every element. Division follows
   IEEE floating-point rules, including signed infinities and NaN.
+- `x.scale(by)?` multiplies every element by one plain number and
+  `x.shift(by)?` adds one plain number to every element. Both allocate a
+  result of the same shape, with the same bits as `mul` or `add` with a
+  scalar tensor. For f32 the number is first rounded to the nearest f32,
+  exactly as a scalar tensor would hold it, and the arithmetic then stays
+  in f32.
 - `x.maximum(y)?` and `x.minimum(y)?` take the larger or smaller value of each pair.
   NaN in either input gives NaN, and −0 counts as smaller than +0.
 - `x.apply_into(.Add, y, mut out)?` writes to existing, independent storage.
@@ -395,6 +401,8 @@ let slope = g.value(slopes[0])?
 
 `input` copies an array into the graph and returns a `Node`, a small handle. `value` borrows the array behind a node.
 `add`, `sub`, `mul`, `div`, `sum`, `reduce`, `reduce_axis` and `matmul` work like the array methods of the same name. Use `neg(x)` to change signs and `pow(x, exponent)` for a fixed exponent.
+`scale(x, by)` and `shift(x, by)` multiply or add one plain number, as the array methods do; the number has no
+gradient of its own, and for f32 it is first rounded to the nearest f32.
 
 `exp`, `expm1`, `log`, `log1p`, `sqrt`, `sin`, `cos`, `tan` and `abs` each take one node and return a node of the same shape.
 Angles are in radians. `clip(x, low, high)` takes fixed scalar bounds and rejects reversed or NaN bounds.

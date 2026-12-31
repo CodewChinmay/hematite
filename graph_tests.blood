@@ -1514,3 +1514,18 @@ test "many slices on different axes pass the gradient check twice" {
         }
     }
 }
+
+test "graph scale and shift pass the gradient check" {
+    provide { Portable } {
+        let data = Tensor.from_vec<f64>([2, 2], [0.5, -1.0, 2.0, 0.25])?
+        let report = check_gradient(data.view(), |mut g, x| {
+            let y = g.shift(g.scale(x, -1.5)?, 0.75)?
+            g.sum(g.mul(y, y)?)?
+        })?
+        assert report.error < 1.0e-4
+        let g = Graph.new<f64>()
+        let x = g.input(data.view())
+        assert g.value(g.scale(x, 2.0)?)?.as_slice() == .Some([1.0, -2.0, 4.0, 0.5])
+        assert g.value(g.shift(x, 0.5)?)?.as_slice() == .Some([1.0, -0.5, 2.5, 0.75])
+    }
+}
