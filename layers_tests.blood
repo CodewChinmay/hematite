@@ -1,0 +1,333 @@
+namespace hematite
+
+priv fn layer_table<T: Element + Copy + std.Storable>(shape: [u64], xs: [f64]) -> Tensor<T> fails { Error } {
+    View.from_slice<f64>(shape, xs)?.convert<f64, T>()
+}
+
+// Layer normalization of an array, through a graph.
+priv fn normalized<T: Element + Copy + std.Storable>(x: View<T>, axes: u64 = 1, epsilon: f64 = 1.0e-5) -> Tensor<T> fails { Error } {
+    let g = Graph.new<T>()
+    let n = g.input(x)
+    g.value(g.layer_norm(n, axes, epsilon)?)?.to_tensor()
+}
+
+priv fn dropped_out<T: Element + Copy + std.Storable>(x: View<T>, rate: f64, mut rng: std.rand.Rng) -> Tensor<T> fails { Error } {
+    let g = Graph.new<T>()
+    let n = g.input(x)
+    g.value(g.dropout(n, rate, mut rng)?)?.to_tensor()
+}
+
+priv fn layer_distance<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> f64 {
+    if !std.slice.eq(a.shape(), b.shape()) { return std.f64.INFINITY }
+    let worst = 0.0f64
+    for i in 0..a.len() {
+        let d = (Element.wide<T>(flat(a, i)) - Element.wide<T>(flat(b, i))).abs()
+        if !(d <= worst) { worst = if d.is_nan() { std.f64.INFINITY } else { d } }
+    }
+    worst
+}
+
+priv fn dropout_rules<T: Element + Copy + std.Storable>() needs { blas.Blas } fails { Error, blas.Error } {
+    let rng = std.rand.seeded(41)
+    let x = Tensor.normal<T>([200, 300], mut rng)?
+    for rate in [0.1f64, 0.5, 0.9] {
+        let first = std.rand.seeded(7)
+        let again = std.rand.seeded(7)
+        let g = Graph.new<T>()
+        let n = g.input(x.view())
+        let y = g.dropout(n, rate, mut first)?
+        assert same_scores(g.value(y)?, dropped_out(x.view(), rate, mut again)?.view())
+        // One number for each element, whatever the rate.
+        let count = std.rand.seeded(7)
+        for _ in 0..x.len() { let _ = count.next() }
+        assert first == count && again == count
+        assert !same_scores(g.value(y)?, dropped_out(x.view(), rate, mut again)?.view())
+        let slope = g.gradient(g.sum(y)?, [n])?[0]
+        let keep = Element.wide<T>(Element.narrow<T>(1.0 - rate))
+        let gone: u64 = 0
+        for i in 0..x.len() {
+            let v = Element.wide<T>(flat(g.value(y)?, i))
+            let s = Element.wide<T>(flat(g.value(slope)?, i))
+            if v == 0.0 {
+                gone += 1
+                assert s.to_bits() == 0
+            } else {
+                assert v == Element.wide<T>(Element.narrow<T>(Element.wide<T>(x.data[i]) / keep))
+                assert s == Element.wide<T>(Element.narrow<T>(1.0 / keep))
+            }
+        }
+        // Five standard deviations of the fraction.
+        let fraction = gone.to_f64() / x.len().to_f64()
+        assert (fraction - rate).abs() < 5.0 * (rate * (1.0 - rate) / x.len().to_f64()).sqrt()
+    }
+}
+
+test "dropout keeps its rate, scales the rest and repeats with the seed" {
+    provide { Portable } {
+        dropout_rules<f64>()?
+        dropout_rules<f32>()?
+    }
+}
+
+test "f32 and f64 drop the same positions" {
+    let x = Tensor.ones<f64>([500])?
+    let a = std.rand.seeded(3)
+    let b = std.rand.seeded(3)
+    let double = dropped_out(x.view(), 0.5, mut a)?
+    let single = dropped_out(x.view().convert<f64, f32>().view(), 0.5, mut b)?
+    assert same_scores(double.view().convert<f64, f32>().view(), single.view())
+}
+
+test "dropout at rate zero copies the bits and still moves the generator" {
+    let nan = std.f64.NAN
+    let x = layer_table<f64>([4], [-0.0, nan, std.f64.INFINITY, 0.1])?
+    let rng = std.rand.seeded(5)
+    let count = std.rand.seeded(5)
+    assert same_scores(dropped_out(x.view(), 0.0, mut rng)?.view(), x.view())
+    for _ in 0..4 { let _ = count.next() }
+    assert rng == count
+}
+
+test "dropout hides nonfinite values and slopes of what it drops" {
+    provide { Portable } {
+        let dropped: u64 = 0
+        let kept: u64 = 0
+        for seed in 0..20 {
+            let rng = std.rand.seeded(seed)
+            let g = Graph.new<f64>()
+            // The root has an infinite slope at 0, and NaN and infinity are ordinary inputs here.
+            let n = g.input(layer_table<f64>([4], [0.0, std.f64.NAN, std.f64.INFINITY, 0.0])?.view())
+            let y = g.dropout(g.sqrt(n)?, 0.5, mut rng)?
+            let one = g.input(Tensor.ones<f64>([4])?.view())
+            let slope = g.gradient(g.sum(g.mul(y, one)?)?, [n])?[0]
+            for i in 0..4 {
+                let v = flat(g.value(y)?, i)
+                let s = flat(g.value(slope)?, i)
+                if s.to_bits() == 0 && i != 2 { dropped += 1; assert v.to_bits() == 0 }
+                if i == 0 || i == 3 { if s != 0.0 { kept += 1; assert s == std.f64.INFINITY } }
+                if i == 1 && s != 0.0 { assert s.is_nan() && v.is_nan() }
+                if i == 2 { assert s == 0.0 && (v == 0.0 || v == std.f64.INFINITY) }
+            }
+        }
+        assert dropped > 10 && kept > 10
+    }
+}
+
+test "dropout accepts empty arrays, one element and strided inputs" {
+    provide { Portable } {
+        for shape in [[0u64, 3], [3, 0]] {
+            let rng = std.rand.seeded(1)
+            let x = Tensor.zeros<f32>(shape)?
+            assert std.slice.eq(dropped_out(x.view(), 0.5, mut rng)?.shape(), shape)
+            assert rng == std.rand.seeded(1)
+        }
+        let rng = std.rand.seeded(1)
+        let one = dropped_out(Tensor.scalar<f64>(3.0).view(), 0.5, mut rng)?
+        assert one.rank() == 0 && (one.data[0] == 0.0 || one.data[0] == 6.0)
+        let m = Tensor.normal<f64>([4, 5], mut rng)?
+        for v in [m.view().transpose()?, m.view().slice(1, Slice { step: -2 })?] {
+            let a = std.rand.seeded(9)
+            let b = std.rand.seeded(9)
+            assert same_scores(dropped_out(v, 0.3, mut a)?.view(), dropped_out(v.to_tensor().view(), 0.3, mut b)?.view())
+        }
+    }
+}
+
+test "refused layers change neither the graph nor the generator" {
+    let x = Tensor.ones<f32>([2, 3])?
+    let g = Graph.new<f32>()
+    let n = g.input(x.view())
+    let rng = std.rand.seeded(2)
+    let hits: u64 = 0
+    for rate in [1.0f64, 1.5, -0.1, std.f64.NAN, std.f64.INFINITY] {
+        try { let _ = g.dropout(n, rate, mut rng)? } catch { e => { if e == Error.InvalidBounds { hits += 1 } } }
+    }
+    assert hits == 5
+    try { let _ = g.dropout(Node { at: 9 }, 0.5, mut rng)? } catch { e => { if e == Error.UnknownNode { hits += 1 } } }
+    try { let _ = g.layer_norm(Node { at: 9 })? } catch { e => { if e == Error.UnknownNode { hits += 1 } } }
+    assert hits == 7
+    // The last two are fine in f64, but round to zero and infinity in f32.
+    for epsilon in [0.0f64, -1.0e-5, std.f64.NAN, std.f64.INFINITY, 1.0e-60, 1.0e60] {
+        try { let _ = g.layer_norm(n, 1, epsilon)? } catch { e => { if e == Error.InvalidBounds { hits += 1 } } }
+    }
+    assert hits == 13
+    try { let _ = g.layer_norm(n, 0)? } catch { e => { if e == Error.InvalidBounds { hits += 1 } } }
+    try { let _ = g.layer_norm(n, 3)? } catch { e => { if e == (Error.Rank { expected: 3, actual: 2 }) { hits += 1 } } }
+    let s = Graph.new<f32>()
+    let scalar = s.input(Tensor.scalar<f32>(1.0f32).view())
+    try { let _ = s.layer_norm(scalar)? } catch { e => { if e == (Error.Rank { expected: 1, actual: 0 }) { hits += 1 } } }
+    assert hits == 16
+    assert rng == std.rand.seeded(2)
+    assert g.entries.len() == 1 && g.masks.len() == 0 && g.lists.len() == 0 && s.entries.len() == 1
+}
+
+priv fn known_norms<T: Element + Copy + std.Storable>(largest: f64) fails { Error } {
+    let near = 4.0 * Element.precision<T>()
+    // Mean 2 and population variance 1, so with epsilon 3 the divisor is 2.
+    let pair = layer_table<T>([2, 2], [1.0, 3.0, 13.0, 11.0])?
+    assert same_scores(normalized(pair.view(), 1, 3.0)?.view(), layer_table<T>([2, 2], [-0.5, 0.5, 0.5, -0.5])?.view())
+    // Both axes together: mean 7, deviations -6, -4, 6, 4 and variance 26.
+    let all = normalized(pair.view(), 2, 10.0)?
+    assert layer_distance(all.view(), layer_table<T>([2, 2], [-1.0, -2.0 / 3.0, 1.0, 2.0 / 3.0])?.view()) < near
+    // Constant groups and single elements are exactly zero, also when no power of two divides them.
+    let flat_groups = layer_table<T>([4, 3], [0.1, 0.1, 0.1, largest, largest, largest, -largest, -largest, -largest, 0.0, 0.0, 0.0])?
+    assert same_scores(normalized(flat_groups.view())?.view(), Tensor.zeros<T>([4, 3])?.view())
+    assert same_scores(normalized(flat_groups.view().slice(1, Slice { stop: .Some(1) })?)?.view(), Tensor.zeros<T>([4, 1])?.view())
+    // The widest groups that exist, beside an ordinary one.
+    let wide = layer_table<T>([3, 4], [largest, -largest, largest, -largest, 0.0, 0.0, 0.0, largest, 1.0, 3.0, 1.0, 3.0])?
+    let third = 1.0 / 3.0f64.sqrt()
+    let want = layer_table<T>([3, 4], [1.0, -1.0, 1.0, -1.0, -third, -third, -third, 3.0 * third, -1.0, 1.0, -1.0, 1.0])?
+    assert layer_distance(normalized(wide.view(), 1, 1.0e-30)?.view(), want.view()) < near
+    // Small differences between large values. Their mean is not a number of the element type.
+    let base = 1.0 / Element.precision<T>()
+    let close = layer_table<T>([1, 4], [base, base + 1.0, base + 1.0, base + 1.0])?
+    let tight = layer_table<T>([1, 4], [-3.0 * third, third, third, third])?
+    assert layer_distance(normalized(close.view(), 1, 1.0e-30)?.view(), tight.view()) < near
+}
+
+test "layer normalization of known groups, constant groups and extreme values" {
+    known_norms<f64>(std.f64.MAX)?
+    known_norms<f32>(std.f32.MAX.to_f64())?
+}
+
+test "a large epsilon still counts in a group that is scaled" {
+    let far = 2.0f64.pow(60.0)
+    let x = layer_table<f64>([1, 2], [far, -far])?
+    let part = 1.0 / 2.0f64.sqrt()
+    let want = layer_table<f64>([1, 2], [part, -part])?
+    assert layer_distance(normalized(x.view(), 1, far * far)?.view(), want.view()) < 1.0e-15
+    assert layer_distance(normalized(x.view().convert<f64, f32>().view(), 1, far * far)?.view(), want.view().convert<f64, f32>().view()) < 1.0e-6
+}
+
+test "one far element leaves the others their digits" {
+    let xs: Vec<f64> = []
+    for i in 0..1000 { xs.push(if i == 500 { 1.0e6 } else { 0.1 * (i % 7).to_f64() }) }
+    let x = layer_table<f32>([1000], xs)?
+    let single = normalized(x.view())?
+    let double = normalized(x.view().convert<f32, f64>().view())?
+    for i in 0..1000 { assert (single.data[i].to_f64() / double.data[i] - 1.0).abs() < 1.0e-6 }
+}
+
+test "the default epsilon is 1e-5 and one axis" {
+    let x = layer_table<f64>([2, 2], [1.0, 3.0, 5.0, 9.0])?
+    let g = Graph.new<f64>()
+    let n = g.input(x.view())
+    let y = g.value(g.layer_norm(n)?)?.to_tensor()
+    assert (y.data[1] - 1.0 / 1.00001f64.sqrt()).abs() < 1.0e-15
+    assert (y.data[3] - 2.0 / 4.00001f64.sqrt()).abs() < 1.0e-15
+}
+
+test "layer normalization keeps NaN and infinity in their own group" {
+    let nan = std.f64.NAN
+    let inf = std.f64.INFINITY
+    let x = layer_table<f64>([5, 2], [1.0, 3.0, nan, 1.0, inf, 1.0, -inf, inf, 3.0, 1.0])?
+    let want = layer_table<f64>([5, 2], [-0.5, 0.5, nan, nan, nan, nan, nan, nan, 0.5, -0.5])?
+    assert same_scores(normalized(x.view(), 1, 3.0)?.view(), want.view())
+    assert same_scores(normalized(x.view().convert<f64, f32>().view(), 1, 3.0)?.view(), want.view().convert<f64, f32>().view())
+}
+
+test "layer normalization of empty, strided and grouped inputs" {
+    provide { Portable } {
+        for shape in [[0u64, 3], [3, 0]] {
+            for axes in 1..3 {
+                let g = Graph.new<f32>()
+                let n = g.input(Tensor.zeros<f32>(shape)?.view())
+                let y = g.layer_norm(n, axes)?
+                assert std.slice.eq(g.value(y)?.shape(), shape)
+                assert std.slice.eq(g.value(g.gradient(g.sum(y)?, [n])?[0])?.shape(), shape)
+            }
+        }
+        let rng = std.rand.seeded(12)
+        let x = Tensor.normal<f64>([3, 4, 5], mut rng)?
+        let back = x.view().slice(2, Slice { step: -1 })?
+        let skip = x.view().slice(1, Slice { step: 2 })?
+        // Reversed groups give reversed results.
+        assert layer_distance(normalized(back)?.view(), normalized(x.view())?.view().slice(2, Slice { step: -1 })?) < 1.0e-14
+        for v in [back, skip, x.view().permute([2, 0, 1])?] {
+            for axes in 1..4 { assert same_scores(normalized(v, axes)?.view(), normalized(v.to_tensor().view(), axes)?.view()) }
+        }
+        // Two axes are one group in row-major order.
+        let lines = x.view().reshape([3, 20])?
+        assert same_scores(normalized(x.view(), 2)?.view().reshape([3, 20])?, normalized(lines)?.view())
+    }
+}
+
+// Ways to use the layers on an input of shape [2, 3].
+priv fn use_layers<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: Node, way: u64) -> Node fails { Error } {
+    match way {
+        0 => g.layer_norm(x)?,
+        1 => g.layer_norm(x, 2, 0.1)?,
+        2 => g.layer_norm(g.transpose(g.mul(x, x)?)?, 1, 0.5)?,
+        3 => {
+            // A learned scale and shift, here made from the input itself.
+            let scale = g.slice(x, 0, Slice { stop: .Some(1) })?
+            g.add(g.mul(g.layer_norm(x, 1, 0.01)?, scale)?, scale)?
+        },
+        4 => {
+            // The same seed at every call gives a fixed function.
+            let rng = std.rand.seeded(4)
+            let y = g.dropout(x, 0.4, mut rng)?
+            g.mul(y, g.mul(y, x)?)?
+        },
+        _ => {
+            let rng = std.rand.seeded(8)
+            g.layer_norm(g.dropout(g.mul(x, x)?, 0.3, mut rng)?, 2, 0.2)?
+        },
+    }
+}
+
+priv fn layer_errors<T: Element + Copy + std.Storable>(x: View<T>, way: u64) -> (f64, f64) needs { blas.Blas } fails { Error, blas.Error } {
+    let once = check_gradient(x, |mut g, n| total(mut g, use_layers(mut g, n, way)?)?)?
+    let twice = check_gradient(x, |mut g, n| {
+        let slopes = g.gradient(total(mut g, use_layers(mut g, n, way)?)?, [n])?
+        total(mut g, slopes[0])?
+    })?
+    (once.error, twice.error)
+}
+
+test "first and second derivatives of layers pass the checker in both types" {
+    provide { Portable } {
+        let x = Tensor.from_vec<f64>([2, 3], [0.6, 1.3, 0.8, 1.1, 0.7, 1.5])?
+        let single = x.view().convert<f64, f32>()
+        for way in 0..6 {
+            let (a, b) = layer_errors(x.view(), way)?
+            assert a < 1.0e-4 && b < 1.0e-4
+            let (c, d) = layer_errors(single.view(), way)?
+            assert c < 5.0e-2 && d < 5.0e-2
+        }
+    }
+}
+
+// The slope of a scaled group is the slope of the group divided by the scale, as long as epsilon does not matter.
+priv fn scaled_slopes<T: Element + Copy + std.Storable>(scale: f64) needs { blas.Blas } fails { Error, blas.Error } {
+    let slopes: Vec<Tensor<f64>> = []
+    for size in [1.0f64, scale] {
+        let g = Graph.new<T>()
+        let n = g.input(layer_table<T>([1, 4], [0.5 * size, -1.0 * size, 0.25 * size, 0.75 * size])?.view())
+        let y = g.layer_norm(n, 1, 1.0e-30)?
+        let slope = g.gradient(total(mut g, y)?, [n])?[0]
+        slopes.push(g.value(slope)?.convert<T, f64>().view().mul(Tensor.scalar<f64>(size).view())?)
+    }
+    assert layer_distance(slopes[0].view(), slopes[1].view()) < 16.0 * Element.precision<T>()
+    assert slopes[0].view().is_finite().all() && slopes[0].data[0].abs() > 0.1
+}
+
+test "slopes of very wide groups are finite and right" {
+    provide { Portable } {
+        scaled_slopes<f64>(2.0f64.pow(1000.0))?
+        scaled_slopes<f32>(2.0f64.pow(100.0))?
+    }
+}
+
+test "a group of layer normalization that nothing selects keeps singular slopes out" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        // The roots of the first row have infinite slopes and the second row holds NaN.
+        let n = g.input(layer_table<f64>([3, 2], [0.0, 0.0, std.f64.NAN, 1.0, 1.0, 9.0])?.view())
+        let y = g.layer_norm(g.sqrt(n)?, 1, 3.0)?
+        let mask = Mask.from_vec([3, 2], [false, false, false, false, true, false])?
+        let slope = g.gradient(g.sum(g.where(mask, y, g.input(Tensor.scalar<f64>(0.0).view()))?)?, [n])?[0]
+        // Row three: d = (-1, 1), r = 2, so the slopes for the roots are 3/16 and -3/16.
+        assert layer_distance(g.value(slope)?, layer_table<f64>([3, 2], [0.0, 0.0, 0.0, 0.0, 3.0 / 32.0, -1.0 / 32.0])?.view()) < 1.0e-16
+    }
+}

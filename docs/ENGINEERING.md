@@ -725,6 +725,53 @@ gradient descent, with a loss that uses `cholesky` and `solve`. The data is synt
   tests caught all 20. The NumPy comparison caught the 9 that change its cases.
 - **Failed attempts.** Only compiler refusals in the tests: a duplicate helper name, untyped literals and a view that left its loop.
 
+## 2026-12-31 · Safetensors files
+
+`from_safetensors` and `to_safetensors` in [safetensors.blood](../safetensors.blood), for [issue 33](https://github.com/desboisGIT/hematite/issues/33).
+
+- **`std.json` reads the header.** Its pull reader keeps no tree, limits the depth and checks UTF-8 and escapes. A parser of our own would need all of
+  that again. Broken surrogate pairs are refused, as in the reference reader. No new dependency and no capability.
+- **Checks.** Names are sorted to find repeats, and tensors are sorted by offset. Each must start where the last one ended and have the size of
+  its shape, and the last must end with the file. Values get memory only after that.
+- **Order.** The returned list follows the header, and our files follow the list. Python's package sorts by element type and name.
+- **Stricter than the package.** A header must start with `{`, as the format says. Unknown fields, a null `__metadata__` and more than 64 axes are refused.
+- **Two new errors,** `InvalidSafetensors` and `UnsupportedSafetensors`. The NPY names would mislead. A whole file is refused when one tensor has
+  another type, because leaving a weight out silently is worse.
+- **Python's package, once.** safetensors 0.8.0, NumPy 2.6.0 and Python 3.15.2 on an Apple M4, in a temporary environment outside the repository. 100 files
+  with random bits, scalars, empty tensors and unusual names came back bit for bit through both. On 4,000 files with a damaged header, both gave the
+  same verdict except for one: the package accepted a space before `{`. No traps. CI uses a separate reader and writer in
+  [files.py](../validation/files.py).
+- **Time for 100 MB in memory,** best of 7 on the M4, two tensors: f32 writes in 13 ms and reads in 7 ms, f64 in 19 and 3 ms. The package takes 5 and
+  2 ms for f32. Disk time is not included.
+- **Deliberate faults.** 28 in a copy. The tests caught 26 at first. An end before its start was missed and has a test now. The last one, ignoring a third
+  offset, changes nothing, because the JSON reader then refuses the next field.
+- **Failed attempts.** Only compiler refusals: helper names that other files of the package already use, and `max` on a `u64`.
+
+## 2026-12-31 · Dropout and layer normalization
+
+`Graph.dropout` and `Graph.layer_norm` in [layers.blood](../layers.blood). Both use existing graph operations, so there is no new step or rule.
+
+- **Dropout is `where` and a division.** The fixed mask already gives dropped elements a gradient of exactly zero, also behind an infinite or NaN
+  slope. A product with zeros and ones would turn a dropped NaN into NaN.
+- **One random number per element, also at rate 0.** The numbers after the call then do not depend on the rate. The draw is f64 for both element types, so
+  both drop the same positions.
+- **Layer normalization removes a constant first.** Each group is shifted by its rounded mean, and then its remaining mean is subtracted in the graph. The
+  result does not depend on the shift, so the shift needs no gradient. Without it, the f32 group `[2^23, 2^23 + 1, 2^23 + 1, 2^23 + 1]` has a rounded
+  mean of 2^23 + 1 and becomes about `[-2, 0, 0, 0]` instead of `[-1.73, 0.58, 0.58, 0.58]`.
+- **Wide groups are scaled.** Beyond half a range of 1e15, a group is multiplied by a power of two and epsilon by its square, so squares stay finite.
+  Groups with the largest numbers of both types have finite values and slopes.
+- **Scale and shift are left to `mul` and `add`,** because weights are ordinary nodes. **Epsilon must be above zero,** as in Adam. PyTorch accepts zero and
+  gives NaN for a constant group. No new error variants.
+- **No `View.layer_norm`.** The contract asks for arrays and graphs only for scores and images. A graph without `gradient` predicts, with the same bits
+  as training.
+- **NumPy.** 704 groups in 48 arrays, half in each type, against closed formulas for the value, the slope and the second derivative. The largest errors, relative to the
+  sum of the absolute terms, are 4.8e-16 in f64 and 1.3e-7 in f32. The limits are 1e-12 and 1e-5. 144 dropout cases agree within 8 machine epsilons.
+  PyTorch itself was not run.
+- **Fraction dropped.** Over 60,000 elements at rates 0.1, 0.5 and 0.9, it is within five standard deviations of the rate.
+- **Deliberate faults.** 27, among them a wrong sign, missing factors, the wrong axes and the sample variance. The Blood tests caught 24 at first. Missed were two errors in the scaling
+  of epsilon and a shift far from the mean. Two new tests catch them. The NumPy comparison caught 12.
+- **Failed attempts.** Only compiler refusals in the tests and the comparison: needless conversions, a view used after a move, and a graph call inside another call's arguments.
+
 ## 2026-12-31 · Two-dimensional convolution
 
 `View.conv2d` and `Graph.conv2d` in [convolve.blood](../convolve.blood), for [issue 29](https://github.com/desboisGIT/hematite/issues/29).

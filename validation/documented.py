@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 ITEM = re.compile(r"  pub (\w+) hematite\.([\w.]+)(.*)")
 
@@ -19,10 +20,22 @@ def sources():
                   if p.name not in ("package.blood", "workspace.blood") and not p.stem.endswith("_tests"))
 
 
+def compiler_map(files):
+    command = ["blood", "map", "--docs", "--sig", "--limit", "100000", *map(str, files)]
+    for _ in range(20):
+        run = subprocess.run(command, capture_output=True, text=True)
+        if run.returncode == 0:
+            return run.stdout
+        # `make -j` runs other checks beside this one, and Blood stops a map when one of them starts on the same source.
+        if "source was superseded by a newer owner" not in run.stderr:
+            break
+        time.sleep(0.5)
+    sys.exit(f"blood map failed with status {run.returncode}\n{run.stdout}{run.stderr}")
+
+
 def main():
     files = sources()
-    text = subprocess.run(["blood", "map", "--docs", "--sig", "--limit", "100000", *map(str, files)],
-                          check=True, capture_output=True, text=True).stdout
+    text = compiler_map(files)
     items = [ITEM.fullmatch(line).groups() for line in text.splitlines()
              if line.startswith("  pub ") and not line.startswith("  pub impl ")]
     declared = sum(len(re.findall(r"^pub (?!impl\b)\w+ ", p.read_text(encoding="utf-8"), re.M)) for p in files)

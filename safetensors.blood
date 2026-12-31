@@ -1,0 +1,173 @@
+namespace hematite
+
+// The safetensors format: 8 bytes with the header length, a JSON header, then all values without gaps.
+// https://github.com/safetensors/safetensors#format
+
+// Python's package refuses longer headers.
+priv const HEADER_LIMIT: u64 = 100_000_000
+
+// One tensor of the header. Its offsets count from the end of the header.
+priv struct FileEntry {
+    name: str
+    dims: Vec<u64>
+    start: u64
+    end: u64
+}
+
+// Call this before an element of an array. It fails at the closing bracket.
+priv fn next_u64(mut p: std.json.Pull) -> u64 fails { Error, std.json.Bad } {
+    if p.next_elem_kind()? is .None { fail .InvalidSafetensors }
+    p.read_u64()?
+}
+
+priv fn read_entry(mut p: std.json.Pull, name: str, kind: str) -> FileEntry fails { Error, std.json.Bad } {
+    let entry = FileEntry { name: name.clone(), dims: [], start: 0, end: 0 }
+    let dtype = false
+    let shape = false
+    let offsets = false
+    p.enter_object()?
+    while p.next_field_key()? is .Some(key) {
+        if std.json.key_eq(key, "dtype") {
+            if dtype { fail .InvalidSafetensors }
+            dtype = true
+            if !std.json.key_eq(p.read_str_raw()?, kind) { fail .UnsupportedSafetensors }
+        } else if std.json.key_eq(key, "shape") {
+            if shape { fail .InvalidSafetensors }
+            shape = true
+            p.enter_array()?
+            while p.next_elem_kind()? is .Some(_) {
+                if entry.dims.len() >= 64 { fail .UnsupportedSafetensors }
+                entry.dims.push(p.read_u64()?)
+            }
+        } else if std.json.key_eq(key, "data_offsets") {
+            if offsets { fail .InvalidSafetensors }
+            offsets = true
+            p.enter_array()?
+            entry.start = next_u64(mut p)?
+            entry.end = next_u64(mut p)?
+            if p.next_elem_kind()? is .Some(_) { fail .InvalidSafetensors }
+        } else {
+            fail .InvalidSafetensors
+        }
+    }
+    if !dtype || !shape || !offsets { fail .InvalidSafetensors }
+    entry
+}
+
+priv fn read_entries(header: [u8], kind: str) -> Vec<FileEntry> fails { Error, std.json.Bad } {
+    // The reference reader refuses half of a surrogate pair too.
+    let p = std.json.Pull.with_surrogates(header, .Reject)
+    let entries: Vec<FileEntry> = []
+    let metadata = false
+    p.enter_object()?
+    while p.next_field_key()? is .Some(key) {
+        let name = std.json.key_str(key)?
+        if name != "__metadata__" {
+            entries.push(read_entry(mut p, name, kind)?)
+            continue
+        }
+        if metadata { fail .InvalidSafetensors }
+        metadata = true
+        let keys: Vec<str> = []
+        p.enter_object()?
+        while p.next_field_key()? is .Some(inner) {
+            keys.push(std.json.key_str(inner)?)
+            let _ = p.read_str_raw()?
+        }
+        check_distinct(move keys)?
+    }
+    if !p.at_end() { fail .InvalidSafetensors }
+    entries
+}
+
+priv fn check_distinct(move names: Vec<str>) fails { Error } {
+    names.sort()
+    for i in 0..names.len() {
+        if i > 0 && names[i] == names[i - 1] { fail .InvalidSafetensors }
+    }
+}
+
+// Every value byte belongs to exactly one tensor, and every size fits its shape.
+priv fn check_entries(entries: [FileEntry], bytes: u64, size: u64) fails { Error } {
+    let names: Vec<str> = []
+    let order: Vec<u64> = []
+    for i in 0..entries.len() {
+        names.push(entries[i].name.clone())
+        order.push(i)
+    }
+    check_distinct(move names)?
+    order.sort_by(|a, b| (entries[a].start, entries[a].end).cmp((entries[b].start, entries[b].end)))
+    let at: u64 = 0
+    for i in order {
+        let e = entries[i]
+        if e.start != at || e.end < at || e.end - at != volume(e.dims)? * size { fail .InvalidSafetensors }
+        at = e.end
+    }
+    if at != bytes { fail .InvalidSafetensors }
+}
+
+/// Read all tensors of a safetensors file from its bytes, in the order in which the header names them. Every tensor must have
+/// the element type that you ask for. `__metadata__` is checked and skipped. The whole header is checked before memory is
+/// allocated for values.
+pub fn from_safetensors<T: Element + Copy + std.Storable>(bytes: [u8]) -> Vec<NamedTensor<T>> fails { Error } {
+    if bytes.len() < 8 { fail .InvalidSafetensors }
+    let length = std.bytes.load_u64_le(bytes, 0)
+    if length > HEADER_LIMIT { fail .UnsupportedSafetensors }
+    if length > bytes.len() - 8 { fail .InvalidSafetensors }
+    let header = bytes[8..8 + length]
+    if length == 0 || header[0] != '{' { fail .InvalidSafetensors }
+    let size = Element.size<T>()
+    let entries = try { read_entries(header, safetensors_kind<T>())? } catch {
+        std.json.Bad { .. } => fail .InvalidSafetensors
+        _ => ?
+    }
+    let data = bytes[8 + length..]
+    check_entries(entries, data.len(), size)?
+    let out = Vec.with_capacity<NamedTensor<T>>(entries.len())
+    for e in entries {
+        let n = (e.end - e.start) / size
+        let values = Vec.with_capacity<T>(n)
+        for i in 0..n { values.push(Element.load<T>(data, e.start + i * size)) }
+        out.push(NamedTensor { name: e.name.clone(), value: Tensor { dims: e.dims.clone(), data: values } })
+    }
+    out
+}
+
+priv fn safetensors_kind<T: Element + Copy + std.Storable>() -> str { if Element.size<T>() == 4 { "F32" } else { "F64" } }
+
+/// Write tensors to the bytes of a safetensors file, in the order of the list, preserving all bits. The names must differ, and
+/// none may be `__metadata__`.
+pub fn to_safetensors<T: Element + Copy + std.Storable>(tensors: [NamedTensor<T>]) -> Vec<u8> fails { Error } {
+    let names: Vec<str> = ["__metadata__"]
+    for t in tensors { names.push(t.name.clone()) }
+    check_distinct(move names)?
+    let kind = safetensors_kind<T>()
+    let out: Vec<u8> = [0, 0, 0, 0, 0, 0, 0, 0]
+    out.push_str("{")
+    let end: u64 = 0
+    for i in 0..tensors.len() {
+        let t = tensors[i]
+        if t.value.dims.len() > 64 { fail .UnsupportedSafetensors }
+        if i > 0 { out.push_str(",") }
+        out.push_str(std.json.encode(t.name))
+        out.push_str(":{\"dtype\":\"$kind\",\"shape\":[")
+        for k in 0..t.value.dims.len() {
+            if k > 0 { out.push_str(",") }
+            out.push_u64(t.value.dims[k])
+        }
+        let start = end
+        end += t.value.data.len() * Element.size<T>()
+        out.push_str("],\"data_offsets\":[$start,$end]}")
+    }
+    out.push_str("}")
+    // Values then start at a multiple of 8.
+    while out.len() % 8 != 0 { out.push(32) }
+    let length = out.len() - 8
+    if length > HEADER_LIMIT { fail .UnsupportedSafetensors }
+    out.put_u64_le(0, length)
+    out.reserve(end)
+    for t in tensors {
+        for x in t.value.data { Element.store<T>(x, mut out) }
+    }
+    out
+}

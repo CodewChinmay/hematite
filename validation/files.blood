@@ -1,6 +1,13 @@
 // Interoperability probe. The host owns the byte streams.
 namespace validation.files
 
+// Reversed, so that no tensor keeps its place in the file.
+fn rewrite<T: hematite.Element + Copy + std.Storable>(bytes: [u8]) -> Vec<u8> fails { hematite.Error } {
+    let tensors = hematite.from_safetensors<T>(bytes)?
+    tensors.reverse()
+    hematite.to_safetensors(tensors)?
+}
+
 pub fn main() fails { std.sys.IoError, hematite.Error } {
     provide { std.sys.Host } {
         let args = std.os.args()
@@ -14,6 +21,9 @@ pub fn main() fails { std.sys.IoError, hematite.Error } {
                 let v = x.view().slice(-1, hematite.Slice { step: -1 })?
                 std.sys.Stdio.write_out(v.to_npy()?)?
             }
+        } else if args[0] == "F32" || args[0] == "F64" {
+            let bytes = std.sys.Stdio.read_all_bytes(16 * 1024 * 1024)?
+            std.sys.Stdio.write_out(if args[0] == "F32" { rewrite<f32>(bytes)? } else { rewrite<f64>(bytes)? })?
         } else {
             let rng = std.rand.seeded(20261230)
             let x = if args[0] == "uniform" {
