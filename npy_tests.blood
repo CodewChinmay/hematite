@@ -62,18 +62,83 @@ test "NPY parses fields in any order and rejects unsafe and inconsistent declara
     assert (try huge.to_npy()) is .Err(.ShapeOverflow)
 }
 
-test "NPY parser is total on mutated bounded files" (seed: u64, mut t: std.Tape) {
-    let a = Tensor.iota<f64>([3, 5])?
-    let bytes = a.view().to_npy()?
+test "NPY rejects a huge declared payload before allocation" {
+    // A legal shape, but even f32 would need nearly 4 EiB of payload.
+    let n = std.i64.MAX.to_u64() / 8
+    assert volume([n])? == n
+    let single = file_header("{'descr':'<f4','fortran_order':False,'shape':($n,)}")
+    let double = file_header("{'descr':'<f8','fortran_order':False,'shape':($n,)}")
+    assert single.len() < 128 && double.len() < 128
+    assert (try Tensor.from_npy<f32>(single)) is .Err(.InvalidNpy)
+    assert (try Tensor.from_npy<f64>(double)) is .Err(.InvalidNpy)
+}
+
+// These changes need no knowledge of the file format.
+priv fn damage_file(original: [u8], mut t: std.Tape) -> Vec<u8> {
+    let bytes = original.to_vec()
+    if bytes.len() == 0 { return t.bytes(32) }
     let mutations = 1 + t.pick(6)
     for i in 0..mutations {
         let pos = t.pick(bytes.len())
         bytes[pos] = t.pick(256).to_u8()
     }
-    let len = if t.pick(3) == 0 { t.pick(bytes.len()) } else { bytes.len() }
-    if (try Tensor.from_npy<f64>(bytes.view_of()[0..len])) is .Ok(x) {
-        let read = Tensor.from_npy<f64>(x.view().to_npy()?)?
-        assert read.shape().to_vec() == x.shape().to_vec()
-        for i in 0..x.len() { assert x.as_slice()[i].to_bits() == read.as_slice()[i].to_bits() }
+    let change = t.pick(3)
+    if change == 0 { bytes.truncate(t.pick(bytes.len())) }
+    if change == 1 { bytes.push(t.pick(256).to_u8()) }
+    bytes
+}
+
+priv fn check_npy<T: Element + Copy + std.Storable>(bytes: [u8]) -> bool fails { Error } {
+    let result = try Tensor.from_npy<T>(bytes)
+    let x = match result {
+        .Err(e) => {
+            assert e == .InvalidNpy || e == .UnsupportedNpy || e == .ShapeOverflow
+            return false
+        },
+        .Ok(array) => array,
     }
+    let read = Tensor.from_npy<T>(x.view().to_npy()?)?
+    assert read.shape() == x.shape()
+    match (Element.values<T>(x.as_slice()), Element.values<T>(read.as_slice())) {
+        (.Single(a), .Single(b)) => {
+            for i in 0..a.len() { assert a[i].to_bits() == b[i].to_bits() }
+        },
+        (.Double(a), .Double(b)) => {
+            for i in 0..a.len() { assert a[i].to_bits() == b[i].to_bits() }
+        },
+        _ => { assert false },
+    }
+    true
+}
+
+priv fn damage_npy<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    let a = Tensor.iota<T>([1 + t.pick(4), 1 + t.pick(5)])?
+    let raw = a.view().to_npy()?
+    let end = raw.len() - a.len() * Element.size<T>()
+    let _ = check_npy<T>(t.bytes(256))?
+    let _ = check_npy<T>(damage_file(raw, mut t))?
+
+    // Keep the framing intact so damage reaches the header parser.
+    let header = raw.clone()
+    header[10 + t.pick(end - 11)] = t.pick(256).to_u8()
+    let _ = check_npy<T>(header)?
+
+    // An aligned header end past EOF and a valid but inconsistent shape.
+    let length = raw.clone()
+    let past = 16 * (raw.len() / 16 + 1 + t.pick(16))
+    length.put_u16_le(8, (past - 10).to_u16())
+    assert (try Tensor.from_npy<T>(length)) is .Err(.InvalidNpy)
+    let shape = raw.clone()
+    let first = std.bytes.find(raw, 10, end, "(") + 1
+    shape[first] += 1
+    assert (try Tensor.from_npy<T>(shape)) is .Err(.InvalidNpy)
+
+    // Any payload bits are legal, including NaNs and signed zero.
+    for i in end..raw.len() { raw[i] = t.pick(256).to_u8() }
+    assert check_npy<T>(raw)?
+}
+
+test "NPY parser is total on mutated bounded files" (seed: u64, mut t: std.Tape) {
+    damage_npy<f32>(mut t)?
+    damage_npy<f64>(mut t)?
 }
