@@ -1,4 +1,4 @@
-"""Time exp, log, sin and cos of two commits and of NumPy on this machine. Writes every sample as JSON.
+"""Time exp, log, sin and cos of two commits, of plain Blood loops and of NumPy on this machine. Writes every sample as JSON.
 
 Both commits run benchmarks/functions.blood of the current checkout. Commit your work first.
 """
@@ -26,7 +26,7 @@ def blood(binary):
     rows = {}
     for line in subprocess.check_output([binary], text=True).splitlines():
         job, n, size, ns = map(int, line.split())
-        rows.setdefault((NAMES[job], n, 8 * size), []).append(ns / 1000)
+        rows.setdefault((NAMES[job % 4], n, 8 * size, "plain" if job >= 4 else "hematite"), []).append(ns / 1000)
     return rows
 
 
@@ -48,7 +48,7 @@ def numpy():
                         z = f(x)
                     samples.append((time.perf_counter_ns() - start) / rounds / 1000)
                 assert z.dtype == dtype
-                rows[name, n, bits] = samples
+                rows[name, n, bits, "hematite"] = samples
     return rows
 
 
@@ -74,8 +74,11 @@ def main():
         order = ("base", "numpy", "head")
         for i in range(args.passes):
             for side in order if i % 2 == 0 else order[::-1]:
-                for key, values in sides[side]().items():
-                    samples.setdefault(key, {}).setdefault(side, []).extend(values)
+                for (*key, kind), values in sides[side]().items():
+                    # Both binaries hold the plain loops. They do not use Hematite, so one is enough.
+                    if kind == "plain" and side == "base":
+                        continue
+                    samples.setdefault(tuple(key), {}).setdefault("plain" if kind == "plain" else side, []).extend(values)
     load.append(os.getloadavg())
     results = [dict(function=name, n=n, bits=bits, **{f"{side}_us": [round(x, 3) for x in values] for side, values in sides.items()})
                for (name, n, bits), sides in samples.items()]
@@ -83,10 +86,10 @@ def main():
     report = dict(date=datetime.date.today().isoformat(), base=args.base, commits=commits, load=load, environment=info, results=results)
     args.output.write_text(json.dumps(report, indent=1) + "\n")
     print("Median µs per call\n")
-    print(f"| Function | n | Type | {args.base} | New | NumPy | New / {args.base} | New / NumPy |\n|---|---:|---|---:|---:|---:|---:|---:|")
+    print(f"| Function | n | Type | {args.base} | New | Plain Blood | NumPy | Plain Blood / New | NumPy / New |\n|---|---:|---|---:|---:|---:|---:|---:|---:|")
     for r in results:
-        old, new, other = (statistics.median(r[f"{side}_us"]) for side in ("base", "head", "numpy"))
-        print(f"| `{r['function']}` | {r['n']} | f{r['bits']} | {old:,.1f} | {new:,.1f} | {other:,.1f} | {new / old:.2f} | {new / other:.2f} |")
+        old, new, plain, other = (statistics.median(r[f"{side}_us"]) for side in ("base", "head", "plain", "numpy"))
+        print(f"| `{r['function']}` | {r['n']} | f{r['bits']} | {old:,.1f} | {new:,.1f} | {plain:,.1f} | {other:,.1f} | {plain / new:.2f} | {other / new:.2f} |")
 
 
 if __name__ == "__main__":

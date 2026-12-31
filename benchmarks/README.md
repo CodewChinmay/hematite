@@ -99,29 +99,33 @@ python benchmarks/survey.py --output build/survey.json
 
 ## exp, log, sin and cos
 
-v0.5.1 on an Apple M4 with one thread, against NumPy 2.6.0. Median µs for one call on n × n values from 0.01 to 12.4,
+v0.5.1 on an Apple M4 with one thread, against NumPy 2.6.0 and raw Blood. Median µs for one call on n × n values from 0.01 to 12.4,
 36 samples each. [Raw samples](results/apple-m4-functions.json).
 
-| Function | n | Type | v0.5.0 | v0.5.1 | NumPy | v0.5.1 / NumPy |
-|---|---:|---|---:|---:|---:|---:|
-| `exp` | 128 | f32 | 18.2 | 16.6 | 20.7 | 0.80 |
-| `exp` | 128 | f64 | 16.6 | 15.2 | 24.8 | 0.61 |
-| `log` | 128 | f32 | 69.7 | 27.3 | 24.7 | 1.10 |
-| `log` | 128 | f64 | 69.5 | 27.0 | 29.0 | 0.93 |
-| `sin` | 128 | f32 | 59.2 | 28.1 | 21.6 | 1.30 |
-| `sin` | 128 | f64 | 58.5 | 26.1 | 35.8 | 0.73 |
-| `cos` | 128 | f32 | 58.8 | 28.2 | 21.7 | 1.30 |
-| `cos` | 128 | f64 | 58.5 | 26.2 | 35.9 | 0.73 |
-| `exp` | 1024 | f32 | 1,131.5 | 1,032.5 | 1,310.9 | 0.79 |
-| `exp` | 1024 | f64 | 1,058.1 | 960.7 | 1,575.0 | 0.61 |
-| `log` | 1024 | f32 | 4,450.9 | 1,708.2 | 1,589.6 | 1.07 |
-| `log` | 1024 | f64 | 4,435.5 | 1,721.6 | 1,855.1 | 0.93 |
-| `sin` | 1024 | f32 | 3,780.8 | 1,772.4 | 1,373.7 | 1.29 |
-| `sin` | 1024 | f64 | 3,740.5 | 1,672.6 | 2,272.6 | 0.74 |
-| `cos` | 1024 | f32 | 3,744.8 | 1,774.4 | 1,375.4 | 1.29 |
-| `cos` | 1024 | f64 | 3,741.2 | 1,676.2 | 2,274.0 | 0.74 |
+"Raw Blood" is a loop without Hematite that calls the method of each number and pushes the result to a `Vec` with room for all values. It is in
+[functions.blood](functions.blood).
 
-Below 1.00, Hematite takes less time. That is the case for all four functions in f64. In f32 it is the case only for `exp`.
+| Function | n | Type | v0.5.0 | v0.5.1 | Raw Blood | NumPy | Against raw Blood | Against NumPy |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| `exp` | 128 | f32 | 18.3 | 16.6 | 34.4 | 20.9 | 2.07x | 1.26x |
+| `exp` | 128 | f64 | 16.9 | 15.0 | 32.6 | 25.0 | 2.17x | 1.66x |
+| `log` | 128 | f32 | 70.5 | 27.5 | 66.8 | 25.0 | 2.43x | 0.91x |
+| `log` | 128 | f64 | 70.4 | 27.2 | 64.3 | 29.3 | 2.37x | 1.08x |
+| `sin` | 128 | f32 | 59.9 | 28.3 | 41.5 | 21.9 | 1.47x | 0.78x |
+| `sin` | 128 | f64 | 59.2 | 26.4 | 53.5 | 36.1 | 2.02x | 1.37x |
+| `cos` | 128 | f32 | 59.3 | 28.4 | 41.5 | 21.9 | 1.46x | 0.77x |
+| `cos` | 128 | f64 | 59.4 | 26.3 | 52.8 | 36.2 | 2.01x | 1.38x |
+| `exp` | 1024 | f32 | 1,149.7 | 1,041.9 | 2,198.2 | 1,321.0 | 2.11x | 1.27x |
+| `exp` | 1024 | f64 | 1,085.3 | 964.9 | 2,091.8 | 1,586.4 | 2.17x | 1.64x |
+| `log` | 1024 | f32 | 4,515.2 | 1,723.9 | 4,281.6 | 1,585.1 | 2.48x | 0.92x |
+| `log` | 1024 | f64 | 4,495.4 | 1,736.5 | 4,102.2 | 1,861.8 | 2.36x | 1.07x |
+| `sin` | 1024 | f32 | 3,825.7 | 1,792.6 | 2,664.4 | 1,386.0 | 1.49x | 0.77x |
+| `sin` | 1024 | f64 | 3,782.4 | 1,685.7 | 3,427.9 | 2,296.6 | 2.03x | 1.36x |
+| `cos` | 1024 | f32 | 3,788.0 | 1,792.1 | 2,660.8 | 1,389.5 | 1.48x | 0.78x |
+| `cos` | 1024 | f64 | 3,787.0 | 1,686.7 | 3,392.4 | 2,296.4 | 2.01x | 1.36x |
+
+In the last two columns, 2.00x means that Hematite is twice as fast, and a number below 1 means that it is slower. In f64 it is faster than
+NumPy for all four functions. In f32 it is faster only for `exp`. It is faster than raw Blood in every row.
 We have not measured this on Linux or on an Intel or AMD processor. To repeat it and redraw the picture in the README:
 
 ```sh
