@@ -118,10 +118,9 @@ test "exchange a NumPy file" {
 
 test "row probabilities" {
     let x = hematite.Tensor.from_vec<f64>([2, 2], [0.0, 0.0, 1000.0, 1000.0])?
-    let v = x.view()
-    let e = v.sub(v.reduce_axis(1, .Max, .Keep)?.view())?.view().exp()
-    let p = e.view().div(e.view().reduce_axis(1, .Sum, .Keep)?.view())?
-    assert p.as_slice() == [0.5, 0.5, 0.5, 0.5]
+    let p = x.view().log_softmax()?.view().exp()
+    for v in p.as_slice() { assert (v - 0.5).abs() < 1.0e-15 }
+    assert (x.view().cross_entropy([0, 1])? - 2.0f64.ln()).abs() < 1.0e-15
 }
 
 test "repeatable random start" {

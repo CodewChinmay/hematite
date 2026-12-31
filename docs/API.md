@@ -129,6 +129,24 @@ maps negative infinity to positive infinity, while `sqrt` gives NaN.
 `v.clip(low, high)?` limits values to an inclusive range and keeps NaNs.
 NaN or reversed bounds return `.InvalidBounds`.
 
+## Scores and losses
+
+`v.log_softmax(axis)?` is the logarithm of the softmax along an axis, by default the last. Large scores are safe: `[0, 1000]`
+gives `[-1000, 0]`. `scores.cross_entropy(classes)?` takes one row of scores per sample and returns the mean over the rows of minus the
+log-softmax at the class of that row.
+
+```blood
+let logs = scores.log_softmax()?
+let loss = scores.cross_entropy([2, 0, -1])?
+```
+
+- Results close to zero keep their digits. Everything is computed in f64 and rounded once.
+- The loss is finite whenever the exact mean fits the element type, even if the loss of one row does not.
+- A NaN makes its own row NaN, and so does a largest score that is infinite. A score of negative infinity below a finite one stays
+  negative infinity and has probability zero.
+- Classes are column positions and may be negative, as in `take`. One outside the columns returns `.Index`.
+- `cross_entropy` returns `.Rank` for anything but a matrix, `.Length` for a wrong number of classes and `.EmptyReduction` for no rows.
+
 ## Masks and selection
 
 `x.compare(op, y)?` broadcasts two views and returns a `hematite.Mask`.
@@ -289,6 +307,10 @@ batch first. A selected zero slope still multiplies its factor, including infini
 excluded even when that factor is nonfinite. The graph retains matrix-sized values and selection flags for
 higher derivatives.
 
+`log_softmax(x, axis)` and `cross_entropy(scores, classes)` give the same bits and errors as the array methods. `relu(x)` is the larger
+of each element and zero. Its slope is zero at zero, and an element it switches off has gradient zero, even behind an infinite
+or NaN slope. A NaN stays NaN and passes its slope through.
+
 `reshape(x, shape)`, `permute(x, order)`, `transpose(x)`, `broadcast_to(x, shape)`, `slice(x, axis, s)` and
 `take(x, axis, positions)` work like the array methods, and `concatenate(nodes, axis)` and `stack(nodes, axis)` like the
 functions. They return the same errors. Each one copies its result, so a strided input is never a problem.
@@ -412,7 +434,7 @@ A project that also uses its `linalg` package directly must pick the same versio
 | `.NonContiguous` | A reshape would require an element copy |
 | `.Broadcast` | Incompatible extents and their aligned output axis |
 | `.OutputShape` | Incorrect reused destination, even when element counts match |
-| `.EmptyReduction` | At least one empty group lacks an identity |
+| `.EmptyReduction` | At least one empty group lacks an identity, or `cross_entropy` got no rows |
 | `.Contraction` | Unequal inner matrix dimensions |
 | `.MaskShape` | A mask whose shape differs from the view it selects from |
 | `.NotSquare`, `.RightSide` | A matrix that must be square, or a right-hand side with the wrong number of rows |

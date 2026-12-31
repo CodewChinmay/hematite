@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased · Neural networks
+
+**Added**
+
+- `log_softmax` and `cross_entropy` for arrays and graphs. Both are safe for large scores.
+- `Graph.relu`, with slope zero at zero.
+
 ## v0.4.0 · Automatic differentiation
 
 **Added**

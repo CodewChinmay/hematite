@@ -28,6 +28,9 @@ priv enum Step {
     Product { a: Slope, b: Slope }
     Solve { a: Node, b: Node }
     Cholesky { a: Node }
+    LogSoftmax { a: Node, axis: u64 }
+    // `classes` is a place in `Graph.lists`.
+    CrossEntropy { a: Node, classes: u64 }
 }
 
 priv struct Entry<T> {
@@ -175,6 +178,30 @@ pub fn Graph.solve<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, b
 pub fn Graph.cholesky<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } {
     let y = g.value(a)?.cholesky()?
     record(mut g, y, .Cholesky { a })
+}
+
+/// The larger of each element and zero, with slope zero at zero. NaN stays NaN and passes its slope through.
+pub fn Graph.relu<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } {
+    let zero = Tensor.scalar<T>(Element.narrow<T>(0.0))
+    let off = g.value(a)?.compare(.Le, zero.view())?
+    g.where(off, g.input(zero.view()), a)?
+}
+
+/// Logarithm of the softmax along an axis, as `View.log_softmax`. Large scores are safe.
+pub fn Graph.log_softmax<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, axis: i64 = -1) -> Node fails { Error } {
+    let x = g.value(a)?
+    let y = x.log_softmax(axis)?
+    let at = axis_index(axis, x.rank())?
+    record(mut g, y, .LogSoftmax { a, axis: at })
+}
+
+/// Mean over the rows of minus the log-softmax at the class of that row, as `View.cross_entropy`.
+pub fn Graph.cross_entropy<T: Element + Copy + std.Storable>(mut g: Graph<T>, scores: Node, classes: [i64]) -> Node fails { Error } {
+    let x = g.value(scores)?
+    let y = Tensor.scalar<T>(x.cross_entropy(classes)?)
+    let chosen = class_columns(x, classes)?
+    let list = keep_list(mut g, chosen)
+    record(mut g, y, .CrossEntropy { a: scores, classes: list })
 }
 
 /// The same elements in the same order, with a new shape.
@@ -391,6 +418,8 @@ priv fn needs_any(step: Step, lists: [Vec<u64>], needed: [bool]) -> bool {
         .Product { a, b } => needed[a.value.at] || needed[b.value.at],
         .Solve { a, b } => needed[a.at] || needed[b.at],
         .Cholesky { a } => needed[a.at],
+        .LogSoftmax { a } => needed[a.at],
+        .CrossEntropy { a } => needed[a.at],
     }
 }
 
@@ -570,6 +599,24 @@ priv fn pull<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, slope: 
         .Product { a, b } => pull_product(mut g, slope, a, b, needed, mut slopes)?,
         .Solve { a, b } => pull_solve(mut g, y, slope, a, b, needed, mut slopes)?,
         .Cholesky { a } => pull_cholesky(mut g, y, slope, a, mut slopes)?,
+        .LogSoftmax { a, axis } => {
+            // Every element of a group moves the whole group, so one selected element selects them all.
+            let shape = g.value(a)?.shape().to_vec()
+            let along = axis.to_i64()
+            let next: Option<Node> = if support is .Some(n) { .Some(widen(mut g, g.reduce_axis(n, along, .Sum, .Keep)?, shape)?) } else { .None }
+            let total = g.reduce_axis(s, along, .Sum, .Keep)?
+            give(mut g, a, g.sub(s, g.mul(g.exp(y)?, total)?)?, next, mut slopes)?
+        },
+        .CrossEntropy { a, classes } => {
+            // Softmax minus one at the class of each row, divided by the number of rows.
+            let shape = g.value(a)?.shape().to_vec()
+            let target = Tensor.zeros<T>(shape)?
+            for i in 0..shape[0] { target.data[i * shape[1] + g.lists[classes][i]] = Element.narrow<T>(1.0) }
+            let softmax = g.exp(g.log_softmax(a)?)?
+            let error = g.div(g.sub(softmax, record(mut g, target, .Input))?, number(mut g, shape[0].to_f64()))?
+            let next: Option<Node> = if support is .Some(n) { .Some(widen(mut g, n, shape)?) } else { .None }
+            give(mut g, a, g.mul(s, error)?, next, mut slopes)?
+        },
     }
 }
 

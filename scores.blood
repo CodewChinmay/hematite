@@ -1,0 +1,65 @@
+namespace hematite
+
+// A row of scores as its largest value and the logarithm of the sum of exp(x - top). The largest element adds
+// exactly 1 to that sum, so log1p of the other terms keeps results close to zero accurate.
+priv struct Peak {
+    top: f64
+    rest: f64
+}
+
+priv fn peak<T: Element + Copy + std.Storable>(v: View<T>, s: Series) -> Peak {
+    // NaN is never larger, but it makes the sum NaN.
+    let top = std.f64.NEG_INFINITY
+    let at: u64 = 0
+    for i in 0..s.size {
+        let x = sample(v, s, i)
+        if x > top { top = x; at = i }
+    }
+    let sum = initial(.Sum)
+    for i in 0..s.size { if i != at { accumulate(mut sum, .Sum, (sample(v, s, i) - top).exp()) } }
+    // The difference is zero, or NaN when the largest score is infinite or NaN.
+    Peak { top, rest: (top - top) + finish(sum, .Sum, s.size).log1p() }
+}
+
+/// Logarithm of the softmax along an axis, safe for large scores. A group whose largest score is infinite or NaN becomes NaN.
+pub fn View.log_softmax<T: Element + Copy + std.Storable>(v: View<T>, axis: i64 = -1) -> Tensor<T> fails { Error } {
+    let from = groups(v, axis, .Keep)?
+    let out = Tensor.zeros<T>(v.shape())?
+    let into = groups(out.view(), axis, .Keep)?
+    if v.is_empty() { return out }
+    for j in 0..from.count {
+        let s = group_at(from, v, j)
+        let p = peak(v, s)
+        let base = offset_at(0, into.shape, into.steps, j)
+        for i in 0..s.size {
+            out.data[(base + into.stride * i.to_i64()).to_u64()] = Element.narrow<T>((sample(v, s, i) - p.top) - p.rest)
+        }
+    }
+    out
+}
+
+/// Mean over the rows of minus the log-softmax at the class of that row. Classes are column positions and may be negative.
+pub fn View.cross_entropy<T: Element + Copy + std.Storable>(scores: View<T>, classes: [i64]) -> T fails { Error } {
+    let chosen = class_columns(scores, classes)?
+    let rows = groups(scores, 1, .Drop)?
+    let total = initial(.Sum)
+    for i in 0..rows.count {
+        let s = group_at(rows, scores, i)
+        let p = peak(scores, s)
+        // Half of each loss, so that a row beyond the largest f64 can still have a finite mean with the others.
+        let half = (0.5 * p.top - 0.5 * sample(scores, s, chosen[i])) + 0.5 * p.rest
+        accumulate(mut total, .Sum, half / rows.count.to_f64())
+    }
+    Element.narrow<T>(2.0 * finish(total, .Sum, rows.count))
+}
+
+// Check the arguments of `cross_entropy` and count negative classes from the end.
+priv fn class_columns<T: Element + Copy + std.Storable>(scores: View<T>, classes: [i64]) -> Vec<u64> fails { Error } {
+    if scores.rank() != 2 { fail .Rank { expected: 2, actual: scores.rank() } }
+    let rows = scores.shape()[0]
+    if classes.len() != rows { fail .Length { expected: rows, actual: classes.len() } }
+    if rows == 0 { fail .EmptyReduction }
+    let out = Vec.with_capacity<u64>(rows)
+    for c in classes { out.push(coordinate(c, 1, scores.shape()[1])?.to_u64()) }
+    out
+}
