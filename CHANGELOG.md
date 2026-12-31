@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- New: `len()` on `Indices` and `Mask`, as on tensors and views.
 - New: `Tensor.from_text<f64>(text)?` reads a table of numbers such as a CSV file into a matrix, like `np.loadtxt`, and `v.to_text()?` writes one, like
   `np.savetxt`. You choose the separator and the number of lines to skip. Written numbers read back to the same bits. Errors name the line and the
   column. On an Apple M4, reading takes between a fifth and a third of NumPy's time. See [the API](docs/API.md#tables-as-text). `hematite.Error`

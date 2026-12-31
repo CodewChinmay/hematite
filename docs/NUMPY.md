@@ -1,5 +1,7 @@
 # From NumPy to Hematite
 
+> This page describes `main`, which becomes v0.6. `blood pkg add` gives you v0.5.1, so read [the page for v0.5.1](https://github.com/desboisGIT/hematite/blob/v0.5.1/docs/NUMPY.md).
+
 Find a function by name or jump to [operators and indexing](#operators-and-indexing), [creation](#create-arrays), [shapes](#inspect-and-reshape),
 [joins](#join-and-repeat), [math](#math-on-each-element), [masks](#masks-positions-and-ordering),
 [statistics](#summaries-and-statistics) or [linear algebra](#products-and-linear-algebra).
@@ -107,9 +109,9 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 | 10 | `np.exp(a)` | `a.exp()` | Overflow gives positive infinity without a warning. |
 | 23 | `np.clip(a, 2., 3.)` | `a.clip(2.0, 3.0)?` | Keeps NaNs. Reversed or NaN bounds give an error. |
 | 35 | `np.maximum(a, b)` | `a.maximum(b)?` | Propagates NaN. Prefers +0 over -0. |
-| 39 | `np.sin(a)` | `a.sin()` | Radians. Computes in f64. |
+| 39 | `np.sin(a)` | `a.sin()` | Radians. |
 | 42 | `np.power(a, 3.)` | `a.pow(3.0)` | One scalar exponent for the array. |
-| 50 | `np.cos(a)` | `a.cos()` | Radians. Computes in f64. |
+| 50 | `np.cos(a)` | `a.cos()` | Radians. |
 | 56 | `np.ceil(a)` | `a.ceil()` | Rounds toward positive infinity. |
 | 73 | `np.round(a)` | `a.round()` | Halfway values round to even. |
 | 74 | `np.floor(a)` | `a.floor()` | Rounds toward negative infinity. |

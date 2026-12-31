@@ -40,7 +40,9 @@ priv fn archive(members: [Member], wide: bool) -> Vec<u8> {
         out.push_u16_le(45)
         out.push_u16_le(m.flags)
         out.push_u16_le(m.method)
-        for _ in 0..16 { out.push(0) }
+        out.push_u32_le(0)
+        out.push_u32_le(m.crc)
+        out.push_u64_le(0)
         out.push_u16_le(m.name.len().to_u16())
         // An unknown extra field of three bytes.
         out.push_u16_le(7)
@@ -361,6 +363,20 @@ priv fn check_npz<T: Element + Copy + std.Storable>(bytes: [u8]) fails { Error }
         .Ok(list) => list,
     }
     assert same_arrays(from_npz<T>(to_npz(read)?)?, read)?
+}
+
+test "NPZ refuses a wrong checksum in front of a file, and a name like a zip record" {
+    let one = Tensor.ones<f64>([2])?
+    let bytes = to_npz([NamedTensor { name: "x", value: one }])?
+    bytes[14] = bytes[14] ^ 1
+    assert (try npz_names(bytes)) is .Err(.InvalidNpz)
+    let name = "PK\u{6}\u{7}AAAAAAAAAAAA"
+    let odd = NamedTensor { name: name.clone(), value: Tensor.ones<f64>([2])? }
+    assert (try to_npz([odd])) is .Err(.InvalidNpz)
+    // It does no harm in front of another one.
+    let last = NamedTensor { name: "x", value: Tensor.ones<f64>([2])? }
+    let both = to_npz([NamedTensor { name: name.clone(), value: Tensor.ones<f64>([2])? }, last])?
+    assert npz_names(both)? == [name, "x"]
 }
 
 test "NPZ reader is total on damaged files" (seed: u64, mut t: std.Tape) {

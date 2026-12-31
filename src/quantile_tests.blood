@@ -97,3 +97,10 @@ test "a quantile at a rank is the value of that rank, in every layout" (seed: u6
     check_ranks<f64>(mut t)?
     check_ranks<f32>(mut t)?
 }
+
+test "quantiles along a huge axis without groups need no memory" {
+    let none: [f64] = []
+    let v = View.from_slice<f64>([0, 1152921504606846975], none)?
+    assert v.quantile_axis(1, 0.5)?.shape().to_vec() == [0]
+    assert v.quantile_axis(1, 0.5, .Keep)?.shape().to_vec() == [0, 1]
+}

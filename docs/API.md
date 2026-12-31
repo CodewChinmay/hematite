@@ -1,5 +1,7 @@
 # Working with Hematite
 
+> This page describes `main`, which becomes v0.6. `blood pkg add` gives you v0.5.1, so read [the page for v0.5.1](https://github.com/desboisGIT/hematite/blob/v0.5.1/docs/API.md).
+
 The package exports two kinds of array. `hematite.Tensor` owns dense
 row-major values. `hematite.View` borrows values and owns the metadata
 needed to address them. Numerical operations are methods on a view. For
@@ -247,7 +249,8 @@ pair satisfies `|a - b| <= atol + rtol * |b|`. The defaults are
 The relative tolerance is measured against `b`, so swapping the inputs
 can change the result. Equal infinities are close; a finite value and
 an infinity are not. NaNs compare false unless `equal_nan` is true.
-Two empty arrays are close. Negative, NaN or infinite tolerances give
+Two empty arrays are close. If the difference is larger than the
+largest f64, it counts as infinite, and so does such a tolerance, as in NumPy. Negative, NaN or infinite tolerances give
 `.InvalidBounds`.
 
 Build a mask from your own booleans with
@@ -256,7 +259,7 @@ Build a mask from your own booleans with
 | Mask operation | Result |
 |---|---|
 | `m.where(yes, no)?` | A tensor that takes `yes` where the mask is true and `no` elsewhere. All three broadcast. The value not chosen has no effect, even if it is NaN. |
-| `m.any()`, `m.all()`, `m.count_true()` | Summaries over all entries. For an empty mask `any` is false and `all` is true. |
+| `m.any()`, `m.all()`, `m.count_true()`, `m.len()` | Summaries over all entries, and their number. For an empty mask `any` is false and `all` is true. |
 | `m.any_axis(axis, dims)?`, `m.all_axis(axis, dims)?` | A mask with one entry per group. Pass `.Keep` to retain the axis. For an empty group `any_axis` is false and `all_axis` is true. |
 | `m.count_true_axis(axis, dims)?` | The number of true entries in each group, as `Indices`. |
 | `m.shape()`, `m.get(indices)?`, `m.as_slice()` | Read the shape, one entry or all entries in row-major order. |
@@ -415,7 +418,7 @@ overflows, NumPy can give an infinity, and here the result is finite.
 
 `v.argmin()?` and `v.argmax()?` return a flat row-major position as u64.
 `argmin_axis(axis, dims)?` and `argmax_axis(axis, dims)?` return
-`hematite.Indices`, with `shape()`, `get(indices)?` and `as_slice()`.
+`hematite.Indices`. Its values are `u64`. It has `shape()`, `len()`, `get(indices)?` and `as_slice()`, which gives a `[u64]`.
 Ties give the first position. If a group contains NaN, the first NaN wins.
 An empty group returns `.EmptyReduction`.
 
@@ -470,7 +473,8 @@ Only NPY version 1.0 with little-endian f32 or f64 values in C order, matching t
 supported. Anything else returns `.UnsupportedNpy`, and damaged input returns
 `.InvalidNpy` before memory is allocated for values. Every bit is preserved,
 including NaN payloads. No Python objects are ever decoded. From NumPy,
-save with `np.save(path, np.ascontiguousarray(x, dtype="<f8"))`.
+save with `np.save(path, np.ascontiguousarray(x, dtype="<f8"))`. This also works for
+whole numbers and booleans, such as class labels. f64 holds whole numbers exactly up to 2⁵³.
 
 ### Several arrays in one file
 
@@ -486,8 +490,8 @@ An `.npz` file holds several arrays, each with a name. `np.savez` and `np.savez_
 - **Order.** Arrays are written in the order of the list and returned in the order of the file.
 - **Arrays.** Each one follows the rules for `.npy` files above, so an array that is not supported gives `.UnsupportedNpy`. A name that the file does
   not have gives `.UnknownName`.
-- **Writing.** Files are not compressed. All dates are 1980-01-01, so the same tensors always give the same bytes. Repeated names and names with a zero
-  character give `.InvalidNpz`. A file of 4 GiB or more, or with 65,535 arrays or more, gives `.UnsupportedNpz`.
+- **Writing.** Files are not compressed. All dates are 1980-01-01, so the same tensors always give the same bytes. Repeated names, names with a zero
+  character, and a last name that looks like a zip record give `.InvalidNpz`. A file of 4 GiB or more, or with 65,535 arrays or more, gives `.UnsupportedNpz`.
 - **Reading.** Stored and deflate-compressed files, also with zip64 records. Encryption, other kinds of compression, and names in an old character set
   give `.UnsupportedNpz`. Files in the archive whose names do not end in `.npy` are left out.
 - **Damaged files.** Every offset, size, name and checksum is checked, and no two arrays may share bytes. Otherwise you get `.InvalidNpz`.
