@@ -1,0 +1,23 @@
+// Times reading and writing tables as text. Reads one text from standard input, and prints the element type and nanoseconds
+// of reading and writing for each sample, for text.py.
+namespace benchmarks.text
+
+fn measure<T: hematite.Element + Copy + std.Storable>(bytes: [u8]) needs { std.sys.Host } fails { hematite.Error, std.sys.IoError } {
+    for _ in 0..9 {
+        let start = std.perf.now_ns()
+        let x = hematite.Tensor.from_text<T>(bytes)?
+        let middle = std.perf.now_ns()
+        let text = x.view().to_text()?
+        let stop = std.perf.now_ns()
+        assert text.len() > 0
+        std.sys.Stdio.write_out("${8 * hematite.Element.size<T>()}|${middle - start}|${stop - middle}\n")?
+    }
+}
+
+pub fn main() fails { hematite.Error, std.sys.IoError } {
+    provide { std.sys.Host } {
+        let bytes = std.sys.Stdio.read_all_bytes(1 << 30)?
+        measure<f32>(bytes)?
+        measure<f64>(bytes)?
+    }
+}
