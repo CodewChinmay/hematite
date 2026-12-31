@@ -1,4 +1,5 @@
 // Time the allocating exp (0), log (1), sin (2) and cos (3) on n × n values from 0.01 to 12.4.
+// Jobs 4 to 7 are the same functions in plain Blood: a loop over a slice that pushes to a Vec with room for all values.
 // Each row gives the function, side length, element bytes and ns per call.
 namespace benchmarks.functions
 
@@ -6,6 +7,58 @@ namespace benchmarks.functions
 fn run<T: hematite.Element + Copy + std.Storable>(v: hematite.View<T>, job: u64, mut z: hematite.Tensor<T>) -> T {
     z = if job == 0 { v.exp() } else if job == 1 { v.log() } else if job == 2 { v.sin() } else { v.cos() }
     z.as_slice()[0]
+}
+
+// f64 and f32 have the same methods but share no trait for them, so each type has its own loops.
+@inline(never)
+fn loop64(xs: [f64], job: u64) -> Vec<f64> {
+    let out = Vec.with_capacity<f64>(xs.len())
+    if job == 4 { for x in xs { out.push(x.exp()) } }
+    else if job == 5 { for x in xs { out.push(x.ln()) } }
+    else if job == 6 { for x in xs { out.push(x.sin()) } }
+    else { for x in xs { out.push(x.cos()) } }
+    out
+}
+
+@inline(never)
+fn loop32(xs: [f32], job: u64) -> Vec<f32> {
+    let out = Vec.with_capacity<f32>(xs.len())
+    if job == 4 { for x in xs { out.push(x.exp()) } }
+    else if job == 5 { for x in xs { out.push(x.ln()) } }
+    else if job == 6 { for x in xs { out.push(x.sin()) } }
+    else { for x in xs { out.push(x.cos()) } }
+    out
+}
+
+fn plain(n: u64, job: u64) needs { std.sys.Host } fails { std.sys.IoError } {
+    let double: Vec<f64> = []
+    let single: Vec<f32> = []
+    for i in 0..n * n {
+        let x = (1 + i % 1240).to_f64() / 100.0
+        double.push(x)
+        single.push(x.to_f32())
+    }
+    let rounds: u64 = if n == 128 { 128 } else { 8 }
+    let y: Vec<f64> = []
+    let z: Vec<f32> = []
+    for _ in 0..4 {
+        z = loop32(single, job)
+        y = loop64(double, job)
+    }
+    for j in 0..9 {
+        let start = std.perf.now_ns()
+        for _ in 0..rounds {
+            z = loop32(single, job)
+            let _ = z[0].black_box()
+        }
+        let half = std.perf.now_ns()
+        for _ in 0..rounds {
+            y = loop64(double, job)
+            let _ = y[0].black_box()
+        }
+        let end = std.perf.now_ns()
+        std.sys.Stdio.write_out("$job $n 4 ${(half - start) / rounds}\n$job $n 8 ${(end - half) / rounds}\n")?
+    }
 }
 
 fn measure<T: hematite.Element + Copy + std.Storable>(n: u64, job: u64) needs { std.sys.Host } fails { hematite.Error, std.sys.IoError } {
@@ -30,6 +83,7 @@ pub fn main() fails { hematite.Error, std.sys.IoError } {
                 measure<f32>(n, job)?
                 measure<f64>(n, job)?
             }
+            for job in 4..8 { plain(n, job)? }
         }
     }
 }
