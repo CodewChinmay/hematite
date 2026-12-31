@@ -1562,3 +1562,72 @@ on one of the two larger sizes. The v0.6 goal is that none does without a docume
 The picture in the README now shows how many times as fast v0.5.1 is as NumPy and as a plain Blood loop. `benchmarks/functions.blood` has the loops.
 In f64 they take 2.0 to 2.4 times as long as Hematite. In f32, `sin` and `cos` take 1.5 times as long. In v0.5.0 `log`, `sin` and `cos` were slower than such a
 loop, so a comparison with raw Blood belongs in the tests of speed for every kernel.
+
+## 2026-12-31 · Plain loops for extremes, classes and conversions (#122)
+
+`maximum`, `minimum`, `is_finite`, `is_nan` and `convert` pushed one value at a time, and most of them sent f32 through f64.
+They now write to a filled buffer in plain loops over slices, and the compiler vectorizes those loops. There is no explicit SIMD.
+
+- **Extremes** compare in the element type. Three comparisons choose the larger value, the bits shared by two equal values, or one fixed NaN.
+  `max` and `min` of `std.simd` do not follow our rules: they return the second operand for a NaN or for two zeros.
+- **Classes** have one loop for each test. In a shared loop the compiler computed both tests for every value, which took 1.7 times as long in f64.
+- **`count_true`** counts in single bytes, at most 255 entries at a time.
+- **Strided rows** find their start once for each row and not once for each value.
+
+Median µs on n × n values, one thread:
+
+| Call | n | Type | Before | After | NumPy 2.6.0 | After / NumPy |
+|---|---:|---|---:|---:|---:|---:|
+| `x.maximum(y)` | 128 | f32 | 26.2 | 2.6 | 1.3 | 2.07 |
+| `x.maximum(y)` | 128 | f64 | 18.5 | 4.7 | 3.5 | 1.35 |
+| `x.maximum(y)` | 1024 | f32 | 1492.0 | 141.3 | 104.2 | 1.36 |
+| `x.maximum(y)` | 1024 | f64 | 1182.7 | 301.1 | 210.7 | 1.43 |
+| `x.minimum(y)` | 128 | f32 | 22.3 | 2.6 | 1.3 | 2.07 |
+| `x.minimum(y)` | 128 | f64 | 18.5 | 4.8 | 3.5 | 1.38 |
+| `x.minimum(y)` | 1024 | f32 | 1336.2 | 146.1 | 103.8 | 1.41 |
+| `x.minimum(y)` | 1024 | f64 | 1184.7 | 299.2 | 211.5 | 1.41 |
+| `x.is_finite()` | 128 | f32 | 8.3 | 1.1 | 0.8 | 1.50 |
+| `x.is_finite()` | 128 | f64 | 8.3 | 1.9 | 1.1 | 1.64 |
+| `x.is_finite()` | 1024 | f32 | 522.4 | 56.6 | 43.2 | 1.31 |
+| `x.is_finite()` | 1024 | f64 | 520.8 | 105.5 | 75.8 | 1.39 |
+| `x.is_nan()` | 128 | f32 | 8.3 | 0.9 | 0.7 | 1.28 |
+| `x.is_nan()` | 128 | f64 | 6.3 | 1.5 | 1.2 | 1.21 |
+| `x.is_nan()` | 1024 | f32 | 520.8 | 48.3 | 43.2 | 1.12 |
+| `x.is_nan()` | 1024 | f64 | 391.8 | 84.1 | 76.7 | 1.10 |
+| `x.convert<T, f32>()` | 128 | f32 | 4.2 | 1.5 | 1.0 | 1.59 |
+| `x.convert<T, f32>()` | 128 | f64 | 4.2 | 1.8 | 1.3 | 1.44 |
+| `x.convert<T, f32>()` | 1024 | f32 | 256.0 | 95.4 | 56.2 | 1.70 |
+| `x.convert<T, f32>()` | 1024 | f64 | 259.3 | 131.9 | 103.1 | 1.28 |
+| `x.convert<T, f64>()` | 128 | f32 | 4.3 | 2.5 | 1.5 | 1.64 |
+| `x.convert<T, f64>()` | 128 | f64 | 4.2 | 2.6 | 1.6 | 1.60 |
+| `x.convert<T, f64>()` | 1024 | f32 | 250.5 | 166.4 | 114.1 | 1.46 |
+| `x.convert<T, f64>()` | 1024 | f64 | 258.4 | 192.5 | 116.0 | 1.66 |
+| `mask.count_true()` | 128 | bool | 0.8 | 0.4 | 0.5 | 0.82 |
+| `mask.count_true()` | 1024 | bool | 46.2 | 21.3 | 24.6 | 0.87 |
+
+`maximum` and `minimum` in f32 at 128 × 128 are at the limit of the target. Four runs of the final loops gave 1.94 to 2.07 times NumPy's time.
+Filling the output takes about 0.5 of the 2.6 µs. A row that broadcasts takes 2.1 times NumPy's time there, and 1.8 times at 1024 × 1024.
+
+Transposed inputs still read one value at a time. `is_finite` and `convert` of a transposed matrix take about half as long as before,
+but 9 to 25 times as long as NumPy, which keeps the transposed order in its result.
+
+### What did not work
+
+- **The standard `maximum` and `minimum` in the loop.** They test for NaN first, with one more comparison. In f32 at 128 × 128 they took 2.7 to 2.9 times
+  NumPy's time.
+- **Two comparisons and masks on the bits.** `maximum` did not change and `minimum` in f32 took about 20% longer.
+- **Explicit SIMD lanes.** With the same choices they were not faster than the plain loops, and `maximum` was slower.
+- **`Vec.from_fn` instead of filling first.** It pushes, so the loop is not vectorized. It took 3 to 8 times as long.
+- **Counting with a checked `u8` addition.** The overflow check stops vectorization. It took 6 to 7 times as long as the old loop. `wrapping_add` does not have the check.
+
+### Tests
+
+A generated test compares every length from 1 to 33 with one value at a time, in f32 and f64. It uses NaNs with several payloads, infinities, both zeros,
+offsets, reversed, transposed and stepped inputs, and rows, columns and single values that broadcast. Another test counts entries around multiples of 255.
+A temporary program also printed hashes of the results for signaling NaNs and random bits. The old and the new code printed the same, in debug and release builds.
+
+These 14 faults made a test fail: a wrong sign of zero in `maximum` and in `minimum`, a missing NaN in each, a wrong start of a row, a missing last value
+in a dense and in a broadcast row, a repeated operand in a strided row, infinity or only -infinity counted as finite, the first row used for every row in
+a class and in a conversion, f64 converted through f32, and blocks of 256 entries.
+
+Apple M4, Blood 0.0.28, load averages 2.4 before and 4.9 after.
