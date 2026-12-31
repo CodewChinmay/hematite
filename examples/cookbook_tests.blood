@@ -55,6 +55,13 @@ test "reuse one output" {
     assert out.as_slice() == [3.0, 3.0, 3.0, 3.0]
 }
 
+test "update an array in place" {
+    let t = hematite.Tensor.ones<f64>([2, 2])?
+    let y = hematite.Tensor.from_vec<f64>([2], [1.0, 2.0])?
+    t.apply(.Add, y.view())?
+    assert t.as_slice() == [2.0, 3.0, 2.0, 3.0]
+}
+
 test "apply a function to every value" {
     let x = hematite.Tensor.from_vec<f64>([3], [1.0, 4.0, 9.0])?
     assert x.view().sqrt().as_slice() == [1.0, 2.0, 3.0]
