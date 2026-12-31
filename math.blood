@@ -13,7 +13,7 @@ priv fn evaluate(x: f64, op: MathOp) -> f64 {
         .Sqrt => x.sqrt(),
         .Exp => exp_one(x),
         .Expm1 => x.expm1(),
-        .Log => x.ln(),
+        .Log => log_one<f64>(x),
         .Log1p => x.log1p(),
         .Sin => x.sin(),
         .Cos => x.cos(),
@@ -24,9 +24,9 @@ priv fn evaluate(x: f64, op: MathOp) -> f64 {
 }
 
 priv fn map_math<T: Element + Copy + std.Storable>(v: View<T>, op: MathOp) -> Tensor<T> {
-    if op is .Exp {
+    if op is .Exp || op is .Log {
         let dst = Vec.filled(v.len(), Element.narrow<T>(0.0))
-        exp_write(v, mut dst)
+        if op is .Exp { exp_write(v, mut dst) } else { log_write(v, mut dst) }
         return Tensor { data: dst, dims: v.layout.dims.clone() }
     }
     let data = Vec.with_capacity<T>(v.len())
@@ -46,7 +46,7 @@ pub fn View.sqrt<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { ma
 pub fn View.exp<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Exp) }
 /// exp(x) - 1, accurate for x near zero.
 pub fn View.expm1<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Expm1) }
-/// Natural logarithm. Zero maps to negative infinity. Negative inputs yield NaN.
+/// Natural logarithm within one unit in the last place. Zero maps to negative infinity. Negative inputs yield NaN.
 pub fn View.log<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Log) }
 /// Natural logarithm of 1 + x, accurate for x near zero.
 pub fn View.log1p<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Log1p) }

@@ -1,0 +1,85 @@
+namespace hematite
+
+// Shift the encoding of [0.6875, 1.375) onto a single exponent bin.
+// Its high bits give n + 1023 and the low 52 bits index that interval.
+@inline(always)
+priv fn log_shift(x: f64) -> u64 {
+    (x.to_bits() & 0x7fffffffffffffff) + 0x000a000000000000
+}
+
+@inline(always)
+priv fn log_mantissa(t: u64) -> f64 {
+    std.f64.from_bits((t & 0x000fffffffffffff) + 0x3fe6000000000000)
+}
+
+@inline(always)
+priv fn log_four<T: Element>(x: simd<f64, 4>) -> simd<f64, 4> {
+    let a = x.to_array()
+    let t = [log_shift(a[0]), log_shift(a[1]), log_shift(a[2]), log_shift(a[3])]
+    let m = std.simd.f64x4.from_array([log_mantissa(t[0]), log_mantissa(t[1]), log_mantissa(t[2]), log_mantissa(t[3])])
+    let n = std.simd.f64x4.from_array([(t[0] >> 52).to_f64(), (t[1] >> 52).to_f64(),
+        (t[2] >> 52).to_f64(), (t[3] >> 52).to_f64()]) - wide_constant(1023.0)
+    let r = m - wide_constant(1.0)
+    let z = r * r
+
+    // log(1+r) = r - r²/2 + r³ Q(r). Evaluate odd and even terms in parallel.
+    let odd = wide_constant(-0.042915810422933375)
+    let even = wide_constant(0.07174117953502802)
+    odd = std.simd.f64x4.fma(odd, z, wide_constant(-0.05780014656379433))
+    even = std.simd.f64x4.fma(even, z, wide_constant(0.04802085127530767))
+    odd = std.simd.f64x4.fma(odd, z, wide_constant(-0.05351854561398337))
+    even = std.simd.f64x4.fma(even, z, wide_constant(0.059266331658579245))
+    odd = std.simd.f64x4.fma(odd, z, wide_constant(-0.06275071925360777))
+    even = std.simd.f64x4.fma(even, z, wide_constant(0.06664383712066714))
+    odd = std.simd.f64x4.fma(odd, z, wide_constant(-0.07141107005035396))
+    even = std.simd.f64x4.fma(even, z, wide_constant(0.07692364930038317))
+    odd = std.simd.f64x4.fma(odd, z, wide_constant(-0.08333405799748486))
+    even = std.simd.f64x4.fma(even, z, wide_constant(0.09090908832771029))
+    odd = std.simd.f64x4.fma(odd, z, wide_constant(-0.09999998250671048))
+    even = std.simd.f64x4.fma(even, z, wide_constant(0.11111111093871899))
+    odd = std.simd.f64x4.fma(odd, z, wide_constant(-0.12500000022826066))
+    even = std.simd.f64x4.fma(even, z, wide_constant(0.142857142860251))
+    odd = std.simd.f64x4.fma(odd, z, wide_constant(-0.16666666666531177))
+    even = std.simd.f64x4.fma(even, z, wide_constant(0.19999999999998502))
+    odd = std.simd.f64x4.fma(odd, z, wide_constant(-0.2500000000000024))
+    even = std.simd.f64x4.fma(even, z, wide_constant(0.33333333333333337))
+    let q = std.simd.f64x4.fma(odd, r, even)
+
+    // n times the high part is exact. Recover the rounding error of its sum with r.
+    let large = n * wide_constant(0.6931471803691238)
+    let hi = large + r
+    let lo = (large - hi) + r
+    let residual = std.simd.f64x4.fma(n, wide_constant(1.9082149292705877e-10), lo)
+    let cubic = std.simd.f64x4.fma(z * r, q, residual)
+    let y = hi + std.simd.f64x4.fma(wide_constant(-0.5) * r, r, cubic)
+    let minimum = if Element.size<T>() == 4 { 1.1754943508222875e-38f64 } else { 2.2250738585072014e-308 }
+    if std.simd.boolx4.all(x >= wide_constant(minimum)) && std.simd.boolx4.all(x < wide_constant(std.f64.INFINITY)) { return y }
+    let out = y.to_array()
+    for i in 0..4 {
+        if !(a[i] >= minimum && a[i] < std.f64.INFINITY) { out[i] = a[i].ln() }
+    }
+    std.simd.f64x4.from_array(out)
+}
+
+priv fn log_one<T: Element>(x: f64) -> f64 { log_four<T>(wide_constant(x)).to_array()[0] }
+
+priv fn log_dense<T: Element + Copy + std.Storable>(xs: [T], mut dst: [T]) {
+    let i: u64 = 0
+    while xs.len() - i >= 4 {
+        let y = log_four<T>(Element.four<T>(xs, i)).to_array()
+        for j in 0..4 { dst[i+j] = Element.narrow<T>(y[j]) }
+        i += 4
+    }
+    while i < xs.len() {
+        dst[i] = Element.narrow<T>(log_one<T>(Element.wide<T>(xs[i])))
+        i += 1
+    }
+}
+
+priv fn log_write<T: Element + Copy + std.Storable>(v: View<T>, mut dst: [T]) {
+    if v.as_slice() is .Some(xs) {
+        log_dense(xs, mut dst)
+    } else {
+        for i in 0..v.len() { dst[i] = Element.narrow<T>(log_one<T>(Element.wide<T>(flat(v, i)))) }
+    }
+}
