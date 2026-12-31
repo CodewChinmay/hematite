@@ -5,7 +5,7 @@ priv fn table<T: Element + Copy + std.Storable>(rows: u64, columns: u64, xs: [f6
 }
 
 // The same bits, except that any NaN equals any other.
-priv fn same<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> bool {
+priv fn same_scores<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> bool {
     if !std.slice.eq(a.shape(), b.shape()) { return false }
     for i in 0..a.len() {
         let x = Element.wide<T>(flat(a, i))
@@ -17,14 +17,14 @@ priv fn same<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> bool {
 
 priv fn extremes<T: Element + Copy + std.Storable>(largest: f64) fails { Error } {
     let far = table<T>(1, 2, [0.0, 1000.0])?
-    assert same(far.view().log_softmax()?.view(), table<T>(1, 2, [-1000.0, 0.0])?.view())
+    assert same_scores(far.view().log_softmax()?.view(), table<T>(1, 2, [-1000.0, 0.0])?.view())
     assert Element.wide<T>(far.view().cross_entropy([0])?) == 1000.0
     assert Element.wide<T>(far.view().cross_entropy([1])?) == 0.0
     // The first difference is beyond the largest number, so negative infinity is the rounded answer.
     let x = table<T>(3, 2, [largest, -largest, largest, largest, -largest, -largest])?
     let y = x.view().log_softmax()?
     let half = -(2.0f64.ln())
-    assert same(y.view(), table<T>(3, 2, [0.0, std.f64.NEG_INFINITY, half, half, half, half])?.view())
+    assert same_scores(y.view(), table<T>(3, 2, [0.0, std.f64.NEG_INFINITY, half, half, half, half])?.view())
     // One row costs twice the largest number and the other three cost nothing, so the mean is half of the largest.
     let z = table<T>(4, 2, [-largest, largest, 0.0, largest, 0.0, largest, 0.0, largest])?
     assert Element.wide<T>(z.view().cross_entropy([0, 1, 1, 1])?) == largest / 2.0
@@ -54,10 +54,10 @@ test "NaN and infinity stay in their own row" {
     let x = table<f64>(6, 2, [0.0, 0.0, nan, 1.0, 1.0, nan, inf, 0.0, -inf, 5.0, -inf, -inf])?
     let half = -(2.0f64.ln())
     let want = table<f64>(6, 2, [half, half, nan, nan, nan, nan, nan, nan, -inf, 0.0, nan, nan])?
-    assert same(x.view().log_softmax()?.view(), want.view())
-    assert same(x.view().transpose()?.log_softmax(0)?.view(), want.view().transpose()?)
+    assert same_scores(x.view().log_softmax()?.view(), want.view())
+    assert same_scores(x.view().transpose()?.log_softmax(0)?.view(), want.view().transpose()?)
     let single = x.view().convert<f64, f32>()
-    assert same(single.view().log_softmax()?.view(), want.view().convert<f64, f32>().view())
+    assert same_scores(single.view().log_softmax()?.view(), want.view().convert<f64, f32>().view())
     assert x.view().cross_entropy([0, 0, 0, 0, 0, 0])?.is_nan()
     let good = x.view().take(0, [0, 4])?
     assert (good.view().cross_entropy([0, 1])? + half / 2.0).abs() < 1.0e-16
@@ -69,16 +69,16 @@ priv fn layouts<T: Element + Copy + std.Storable>() fails { Error } {
     for axis in 0..3 {
         // Every line on its own, as a vector, gives the same bits as the whole array.
         let whole = x.view().log_softmax(axis.to_i64())?
-        assert same(x.view().log_softmax(axis.to_i64() - 3)?.view(), whole.view())
+        assert same_scores(x.view().log_softmax(axis.to_i64() - 3)?.view(), whole.view())
         let order: Vec<u64> = [0, 1, 2]
         order.swap(axis, 2)
         let lines = x.view().permute(order)?
         let results = whole.view().permute(order)?
-        assert same(lines.log_softmax()?.view(), results)
+        assert same_scores(lines.log_softmax()?.view(), results)
         for i in 0..lines.shape()[0] {
             for j in 0..lines.shape()[1] {
                 let line = lines.select(0, i.to_i64())?.select(0, j.to_i64())?
-                assert same(line.to_tensor().view().log_softmax()?.view(), results.select(0, i.to_i64())?.select(0, j.to_i64())?)
+                assert same_scores(line.to_tensor().view().log_softmax()?.view(), results.select(0, i.to_i64())?.select(0, j.to_i64())?)
             }
         }
     }
@@ -88,15 +88,15 @@ priv fn layouts<T: Element + Copy + std.Storable>() fails { Error } {
     let part = m.slice(1, Slice { start: .Some(4), stop: .Some(0), step: -2 })?.slice(0, Slice { step: -1 })?
     for v in [m, back, part, m.transpose()?, m.select(0, 1)?.broadcast_to([3, 5])?] {
         let copy = v.to_tensor()
-        for axis in [0i64, 1] { assert same(v.log_softmax(axis)?.view(), copy.view().log_softmax(axis)?.view()) }
+        for axis in [0i64, 1] { assert same_scores(v.log_softmax(axis)?.view(), copy.view().log_softmax(axis)?.view()) }
         let classes: Vec<i64> = []
         for i in 0..v.shape()[0] { classes.push((i % v.shape()[1]).to_i64()) }
         let a = Tensor.scalar<T>(v.cross_entropy(classes)?)
-        assert same(a.view(), Tensor.scalar<T>(copy.view().cross_entropy(classes)?).view())
+        assert same_scores(a.view(), Tensor.scalar<T>(copy.view().cross_entropy(classes)?).view())
         // Negative classes count from the end.
         let behind: Vec<i64> = []
         for c in classes { behind.push(c - v.shape()[1].to_i64()) }
-        assert same(a.view(), Tensor.scalar<T>(v.cross_entropy(behind)?).view())
+        assert same_scores(a.view(), Tensor.scalar<T>(v.cross_entropy(behind)?).view())
         // The mean of the picked elements.
         let picked = 0.0f64
         let logs = v.log_softmax()?
@@ -156,10 +156,10 @@ priv fn graph_values<T: Element + Copy + std.Storable>(largest: f64) fails { Err
     for x in [Tensor.normal<T>([3, 3], mut rng)?, special] {
         let g = Graph.new<T>()
         let n = g.input(x.view())
-        for axis in [0i64, -1] { assert same(g.value(g.log_softmax(n, axis)?)?, x.view().log_softmax(axis)?.view()) }
-        assert same(g.value(g.cross_entropy(n, [2, 0, -1])?)?, Tensor.scalar<T>(x.view().cross_entropy([2, 0, -1])?).view())
+        for axis in [0i64, -1] { assert same_scores(g.value(g.log_softmax(n, axis)?)?, x.view().log_softmax(axis)?.view()) }
+        assert same_scores(g.value(g.cross_entropy(n, [2, 0, -1])?)?, Tensor.scalar<T>(x.view().cross_entropy([2, 0, -1])?).view())
         let zero = Tensor.scalar<T>(Element.narrow<T>(0.0))
-        assert same(g.value(g.relu(n)?)?, x.view().maximum(zero.view())?.view())
+        assert same_scores(g.value(g.relu(n)?)?, x.view().maximum(zero.view())?.view())
     }
 }
 
@@ -220,11 +220,11 @@ priv fn extreme_slopes<T: Element + Copy + std.Storable>(largest: f64) needs { b
     let n = g.input(x.view())
     let loss = g.cross_entropy(n, [0, 0, 1, 1])?
     let slope = g.gradient(loss, [n])?[0]
-    assert same(g.value(slope)?, table<T>(4, 2, [-0.25, 0.25, 0.0, 0.0, 0.125, -0.125, 0.0, 0.0])?.view())
+    assert same_scores(g.value(slope)?, table<T>(4, 2, [-0.25, 0.25, 0.0, 0.0, 0.125, -0.125, 0.0, 0.0])?.view())
     // d/dx of p0 for two equal scores is p0 p1 = 1/4, here divided by the four rows.
     let first = g.slice(slope, 1, Slice { stop: .Some(1) })?
     let bend = g.gradient(g.sum(first)?, [n])?[0]
-    assert same(g.value(bend)?, table<T>(4, 2, [0.0, 0.0, 0.0, 0.0, 0.0625, -0.0625, 0.0, 0.0])?.view())
+    assert same_scores(g.value(bend)?, table<T>(4, 2, [0.0, 0.0, 0.0, 0.0, 0.0625, -0.0625, 0.0, 0.0])?.view())
 }
 
 test "slopes and second derivatives of extreme scores are finite" {
@@ -241,18 +241,18 @@ priv fn switched_off<T: Element + Copy + std.Storable>() needs { blas.Blas } fai
     let n = g.input(x.view())
     let y = g.relu(g.sub(g.sqrt(n)?, g.input(table<T>(1, 3, [0.0, 1.0, 1.0])?.view()))?)?
     let slope = g.gradient(g.sum(y)?, [n])?[0]
-    assert same(g.value(slope)?, table<T>(1, 3, [0.0, 0.0, 0.25])?.view())
+    assert same_scores(g.value(slope)?, table<T>(1, 3, [0.0, 0.0, 0.25])?.view())
     let bend = g.gradient(g.sum(slope)?, [n])?[0]
-    assert same(g.value(bend)?, table<T>(1, 3, [0.0, 0.0, -0.03125])?.view())
+    assert same_scores(g.value(bend)?, table<T>(1, 3, [0.0, 0.0, -0.03125])?.view())
     // A product turns an infinite factor into a NaN slope, which relu must block too.
     let zero = g.input(table<T>(1, 2, [0.0, 1.0])?.view())
     let factor = g.input(table<T>(1, 2, [std.f64.NEG_INFINITY, 2.0])?.view())
     let blocked = g.relu(g.sub(g.mul(zero, factor)?, g.input(table<T>(1, 1, [1.0])?.view()))?)?
     let picked = g.gradient(g.sum(g.slice(blocked, 1, Slice { start: .Some(1) })?)?, [zero])?[0]
-    assert same(g.value(picked)?, table<T>(1, 2, [0.0, 2.0])?.view())
+    assert same_scores(g.value(picked)?, table<T>(1, 2, [0.0, 2.0])?.view())
     let minus = g.relu(g.mul(g.input(table<T>(1, 1, [1.0])?.view()), factor)?)?
     let through = g.gradient(g.sum(minus)?, [factor])?[0]
-    assert same(g.value(through)?, table<T>(1, 2, [0.0, 1.0])?.view())
+    assert same_scores(g.value(through)?, table<T>(1, 2, [0.0, 1.0])?.view())
 }
 
 test "relu has slope zero at zero and hides the slopes behind what it switches off" {
@@ -262,7 +262,7 @@ test "relu has slope zero at zero and hides the slopes behind what it switches o
         let g = Graph.new<f64>()
         let n = g.input(table<f64>(1, 5, [-0.0, 0.0, -1.0, 2.0, std.f64.NAN])?.view())
         let slope = g.gradient(g.sum(g.relu(n)?)?, [n])?[0]
-        assert same(g.value(slope)?, table<f64>(1, 5, [0.0, 0.0, 0.0, 1.0, 1.0])?.view())
+        assert same_scores(g.value(slope)?, table<f64>(1, 5, [0.0, 0.0, 0.0, 1.0, 1.0])?.view())
     }
 }
 
@@ -277,13 +277,13 @@ test "a group of log-softmax that nothing selects keeps singular slopes out" {
             let slope = g.gradient(g.sum(g.where(mask, y, g.input(Tensor.scalar<f64>(0.0).view()))?)?, [n])?[0]
             let inf = std.f64.INFINITY
             let want = if rows[0] { table<f64>(2, 2, [inf, -inf, 0.0, 0.0])? } else { table<f64>(2, 2, [0.0, 0.0, 0.125, -0.125])? }
-            assert same(g.value(slope)?, want.view())
+            assert same_scores(g.value(slope)?, want.view())
         }
         // The same for a whole cross-entropy that a choice leaves out.
         let g = Graph.new<f64>()
         let n = g.input(table<f64>(1, 2, [0.0, 0.0])?.view())
         let loss = g.cross_entropy(g.sqrt(n)?, [0])?
         let kept = g.where(Mask.from_vec([], [false])?, loss, g.input(Tensor.scalar<f64>(1.0).view()))?
-        assert same(g.value(g.gradient(kept, [n])?[0])?, table<f64>(1, 2, [0.0, 0.0])?.view())
+        assert same_scores(g.value(g.gradient(kept, [n])?[0])?, table<f64>(1, 2, [0.0, 0.0])?.view())
     }
 }
