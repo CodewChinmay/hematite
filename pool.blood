@@ -39,10 +39,30 @@ priv fn pixel_order(x: f64) -> u64 {
 
 // The place in the data of the largest pixel of each square. NaN is larger than every number and +0 is larger than -0,
 // as in the `.Max` reduction. Of equal pixels the first in reading order is taken.
-priv fn pool_places<T: Element + Copy + std.Storable>(x: View<T>, p: Squares) -> Vec<i64> fails { Error } {
+priv fn pool_places<T: Element + Copy + std.Storable>(x: View<T>, p: Squares) -> Vec<u64> fails { Error } {
     let count = volume(p.shape)?
-    let out = Vec.with_capacity<i64>(count)
+    let out = Vec.with_capacity<u64>(count)
     let steps = x.strides()
+    if p.size == 2 && count > 0 {
+        let width = p.shape[3]
+        for row in 0..count / width {
+            let start = x.layout.base + corner(p, steps, row * width)
+            for j in 0..width {
+                let first = start + (j * p.stride).to_i64() * steps[3]
+                let second = first + steps[3]
+                let third = first + steps[2]
+                let fourth = third + steps[3]
+                let a = pixel_order(Element.wide<T>(x.data[first.to_u64()]))
+                let b = pixel_order(Element.wide<T>(x.data[second.to_u64()]))
+                let c = pixel_order(Element.wide<T>(x.data[third.to_u64()]))
+                let d = pixel_order(Element.wide<T>(x.data[fourth.to_u64()]))
+                let upper = if b > a { second } else { first }
+                let lower = if d > c { fourth } else { third }
+                out.push((if std.num.max(c, d) > std.num.max(a, b) { lower } else { upper }).to_u64())
+            }
+        }
+        return out
+    }
     for at in 0..count {
         let first = x.layout.base + corner(p, steps, at)
         let best = first
@@ -55,7 +75,7 @@ priv fn pool_places<T: Element + Copy + std.Storable>(x: View<T>, p: Squares) ->
                 top = if height > top { height } else { top }
             }
         }
-        out.push(best)
+        out.push(best.to_u64())
     }
     out
 }
@@ -66,9 +86,13 @@ priv fn pool_places<T: Element + Copy + std.Storable>(x: View<T>, p: Squares) ->
 pub fn View.max_pool2d<T: Element + Copy + std.Storable>(x: View<T>, size: u64, stride: Option<u64> = .None) -> Tensor<T> fails { Error } {
     let p = pool_squares(x.shape(), size, stride)?
     let from = pool_places(x, p)?
+    Tensor { data: pool_values(x, from), dims: p.shape.to_vec() }
+}
+
+priv fn pool_values<T: Element + Copy + std.Storable>(x: View<T>, from: [u64]) -> Vec<T> {
     let data = Vec.with_capacity<T>(from.len())
-    for i in from { data.push(x.data[i.to_u64()]) }
-    Tensor { data, dims: p.shape.to_vec() }
+    for i in from { data.push(x.data[i]) }
+    data
 }
 
 /// The mean of each square of `size` by `size` pixels, with the same shapes, `stride` and dropped edges as `max_pool2d`.
@@ -100,7 +124,11 @@ pub fn Graph.max_pool2d<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: No
     let from = pool_places(v, p)?
     let count = v.len()
     // Values of a graph are dense, so a place in the data is a position in the flat array.
-    g.reshape(g.take(g.reshape(x, [count])?, 0, from)?, p.shape)?
+    let data = pool_values(v, from)
+    let y = Tensor { dims: [from.len()], data }
+    let positions = keep_list(mut g, from)
+    let a = g.reshape(x, [count])?
+    g.reshape(record(mut g, y, .Pick { a, axis: 0, positions }), p.shape)?
 }
 
 /// The mean of each square, as `View.mean_pool2d`. Each pixel gets an equal part of the gradient of every square it is in.

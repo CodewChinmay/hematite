@@ -417,6 +417,10 @@ priv fn scatter<T: Element + Copy + std.Storable>(x: View<T>, axis: u64, positio
     for i in 0..outer {
         let base = i * size * inner
         if !repeats {
+            if inner == 1 {
+                for p in positions { out.data[base + p] = x.data[from]; from += 1 }
+                continue
+            }
             for p in positions {
                 for j in 0..inner { out.data[base + p * inner + j] = x.data[from + j] }
                 from += inner
@@ -435,6 +439,7 @@ priv fn scatter<T: Element + Copy + std.Storable>(x: View<T>, axis: u64, positio
 }
 
 priv fn covers(positions: [u64], size: u64) -> bool {
+    if positions.len() < size { return false }
     let seen = Vec.filled(size, false)
     for p in positions { seen[p] = true }
     for hit in seen { if !hit { return false } }
