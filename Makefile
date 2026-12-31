@@ -74,13 +74,15 @@ build:
 .PHONY: check-snippets
 check-snippets: | build
 	awk '/^```blood$$/{code=1; next} /^```$$/{code=0} code' README.md > build/readme.txt
-	cat examples/main.blood examples/xor.blood | diff -u - build/readme.txt
+	cat examples/means.blood examples/main.blood examples/xor.blood | diff -u - build/readme.txt
 	awk '/^```blood$$/{code=1; next} /^```$$/{code=0} code' skills/hematite/SKILL.md > build/skill.txt
 	cat examples/predict.blood examples/xor.blood | sed 's/^namespace examples[.].*/namespace demo/' | diff -u - build/skill.txt
 
 examples: check-snippets | build
 	blood build --frozen examples.predict.main -o build/predict
 	./build/predict
+	blood build --frozen examples.means.main -o build/means
+	test "$$(./build/means)" = '[2.0, 30.0]'
 	blood build --frozen examples.main -o build/center
 	./build/center
 	blood build --frozen examples.xor.main -o build/xor
