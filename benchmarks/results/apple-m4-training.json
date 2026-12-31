@@ -1,0 +1,461 @@
+{
+  "base": "aff532482b74db9abed99b55f513fc5f6552f9f0",
+  "new": "cb0a9188edd6d5a847ef1d9cca48e0547e2c4912",
+  "pairs": [
+    {
+      "trial": 1,
+      "load": [
+        4.0869140625,
+        4.45458984375,
+        4.3232421875
+      ],
+      "old_graph": 155746375,
+      "new_graph": 117410292,
+      "old_manual": 140511917,
+      "new_manual": 156325917,
+      "old": {
+        "nanoseconds": 864811459,
+        "correct": 336,
+        "total": 360
+      },
+      "new": {
+        "nanoseconds": 265639750,
+        "correct": 336,
+        "total": 360
+      },
+      "pold": {
+        "nanoseconds": 870439000,
+        "correct": 336,
+        "total": 360,
+        "allocations": 493260,
+        "ns": {
+          "inputs": 568746,
+          "convolution": 42027728,
+          "relu": 401618956,
+          "pool": 100739031,
+          "reshape": 793247,
+          "product": 9816295,
+          "loss": 2163791,
+          "gradient": 308149327,
+          "adam": 4493412
+        },
+        "reverse_ns": {
+          "filters": 17824,
+          "output": 15078,
+          "convolution": 77158300,
+          "relu": 158531420,
+          "pool_flatten": 4983884,
+          "pool_take": 36306990,
+          "pool_shape": 963537,
+          "reshape": 937096,
+          "product": 23790643,
+          "loss": 5256328
+        }
+      },
+      "pnew": {
+        "nanoseconds": 261323666,
+        "correct": 336,
+        "total": 360,
+        "allocations": 483600,
+        "ns": {
+          "inputs": 485996,
+          "convolution": 41517301,
+          "relu": 6675884,
+          "pool": 51871405,
+          "reshape": 982211,
+          "product": 9320172,
+          "loss": 2150326,
+          "gradient": 143934764,
+          "adam": 4314064
+        },
+        "reverse_ns": {
+          "filters": 15188,
+          "output": 14344,
+          "convolution": 76108578,
+          "relu": 10089541,
+          "pool_flatten": 4887296,
+          "pool_take": 22238121,
+          "pool_shape": 924891,
+          "reshape": 916368,
+          "product": 23435027,
+          "loss": 5128544
+        }
+      },
+      "identical_scores_and_weights": true
+    },
+    {
+      "trial": 2,
+      "load": [
+        4.07958984375,
+        4.44677734375,
+        4.3212890625
+      ],
+      "new_graph": 119781875,
+      "old_graph": 153482334,
+      "new_manual": 138295167,
+      "old_manual": 141255792,
+      "new": {
+        "nanoseconds": 264116708,
+        "correct": 337,
+        "total": 360
+      },
+      "old": {
+        "nanoseconds": 858640208,
+        "correct": 337,
+        "total": 360
+      },
+      "pnew": {
+        "nanoseconds": 262709291,
+        "correct": 337,
+        "total": 360,
+        "allocations": 483600,
+        "ns": {
+          "inputs": 506668,
+          "convolution": 41793868,
+          "relu": 6661760,
+          "pool": 52238923,
+          "reshape": 892786,
+          "product": 9359053,
+          "loss": 2150192,
+          "gradient": 144516496,
+          "adam": 4514418
+        },
+        "reverse_ns": {
+          "filters": 18757,
+          "output": 17588,
+          "convolution": 76587556,
+          "relu": 10075152,
+          "pool_flatten": 4887665,
+          "pool_take": 22191863,
+          "pool_shape": 889714,
+          "reshape": 924752,
+          "product": 23562074,
+          "loss": 5185159
+        }
+      },
+      "pold": {
+        "nanoseconds": 864748000,
+        "correct": 337,
+        "total": 360,
+        "allocations": 493260,
+        "ns": {
+          "inputs": 580869,
+          "convolution": 41654332,
+          "relu": 398710742,
+          "pool": 101240790,
+          "reshape": 786374,
+          "product": 9619468,
+          "loss": 2163498,
+          "gradient": 305268714,
+          "adam": 4651246
+        },
+        "reverse_ns": {
+          "filters": 16376,
+          "output": 15022,
+          "convolution": 76622251,
+          "relu": 156400985,
+          "pool_flatten": 4958302,
+          "pool_take": 36134409,
+          "pool_shape": 952283,
+          "reshape": 936660,
+          "product": 23754300,
+          "loss": 5289490
+        }
+      },
+      "identical_scores_and_weights": true
+    },
+    {
+      "trial": 3,
+      "load": [
+        4.07958984375,
+        4.44677734375,
+        4.3212890625
+      ],
+      "old_graph": 153374791,
+      "new_graph": 119340584,
+      "old_manual": 141403417,
+      "new_manual": 140091333,
+      "old": {
+        "nanoseconds": 883279042,
+        "correct": 338,
+        "total": 360
+      },
+      "new": {
+        "nanoseconds": 260909083,
+        "correct": 338,
+        "total": 360
+      },
+      "pold": {
+        "nanoseconds": 869061333,
+        "correct": 338,
+        "total": 360,
+        "allocations": 493260,
+        "ns": {
+          "inputs": 577576,
+          "convolution": 42081118,
+          "relu": 401001261,
+          "pool": 101476539,
+          "reshape": 796914,
+          "product": 9611456,
+          "loss": 2166326,
+          "gradient": 306622302,
+          "adam": 4655709
+        },
+        "reverse_ns": {
+          "filters": 17329,
+          "output": 16623,
+          "convolution": 77018501,
+          "relu": 157646996,
+          "pool_flatten": 4972073,
+          "pool_take": 35950205,
+          "pool_shape": 933954,
+          "reshape": 931544,
+          "product": 23697923,
+          "loss": 5253472
+        }
+      },
+      "pnew": {
+        "nanoseconds": 266263291,
+        "correct": 338,
+        "total": 360,
+        "allocations": 483600,
+        "ns": {
+          "inputs": 502197,
+          "convolution": 42260652,
+          "relu": 6810952,
+          "pool": 52984339,
+          "reshape": 890198,
+          "product": 9586546,
+          "loss": 2163451,
+          "gradient": 146635969,
+          "adam": 4348873
+        },
+        "reverse_ns": {
+          "filters": 20128,
+          "output": 16870,
+          "convolution": 77712919,
+          "relu": 10242965,
+          "pool_flatten": 4963785,
+          "pool_take": 22533529,
+          "pool_shape": 943598,
+          "reshape": 929787,
+          "product": 23835416,
+          "loss": 5258409
+        }
+      },
+      "identical_scores_and_weights": true
+    },
+    {
+      "trial": 4,
+      "load": [
+        3.83251953125,
+        4.38916015625,
+        4.3017578125
+      ],
+      "new_graph": 121291917,
+      "old_graph": 152267083,
+      "new_manual": 138285292,
+      "old_manual": 141046334,
+      "new": {
+        "nanoseconds": 261408875,
+        "correct": 341,
+        "total": 360
+      },
+      "old": {
+        "nanoseconds": 854300917,
+        "correct": 341,
+        "total": 360
+      },
+      "pnew": {
+        "nanoseconds": 264202834,
+        "correct": 341,
+        "total": 360,
+        "allocations": 483600,
+        "ns": {
+          "inputs": 557922,
+          "convolution": 42555623,
+          "relu": 6764906,
+          "pool": 52379665,
+          "reshape": 852366,
+          "product": 9390297,
+          "loss": 2152309,
+          "gradient": 145145783,
+          "adam": 4331478
+        },
+        "reverse_ns": {
+          "filters": 17179,
+          "output": 16122,
+          "convolution": 76585079,
+          "relu": 10258463,
+          "pool_flatten": 4959710,
+          "pool_take": 22530672,
+          "pool_shape": 949558,
+          "reshape": 926567,
+          "product": 23588716,
+          "loss": 5139910
+        }
+      },
+      "pold": {
+        "nanoseconds": 855320208,
+        "correct": 341,
+        "total": 360,
+        "allocations": 493260,
+        "ns": {
+          "inputs": 597401,
+          "convolution": 41674660,
+          "relu": 395696169,
+          "pool": 99891909,
+          "reshape": 787822,
+          "product": 9611807,
+          "loss": 2172475,
+          "gradient": 300311049,
+          "adam": 4506119
+        },
+        "reverse_ns": {
+          "filters": 18591,
+          "output": 16178,
+          "convolution": 76806729,
+          "relu": 151613169,
+          "pool_flatten": 4923921,
+          "pool_take": 35923944,
+          "pool_shape": 967402,
+          "reshape": 932258,
+          "product": 23688207,
+          "loss": 5230844
+        }
+      },
+      "identical_scores_and_weights": true
+    },
+    {
+      "trial": 5,
+      "load": [
+        3.765625,
+        4.36572265625,
+        4.2939453125
+      ],
+      "old_graph": 153916917,
+      "new_graph": 119458667,
+      "old_manual": 144198750,
+      "new_manual": 136640208,
+      "old": {
+        "nanoseconds": 874237833,
+        "correct": 337,
+        "total": 360
+      },
+      "new": {
+        "nanoseconds": 261053125,
+        "correct": 337,
+        "total": 360
+      },
+      "pold": {
+        "nanoseconds": 852953583,
+        "correct": 337,
+        "total": 360,
+        "allocations": 493260,
+        "ns": {
+          "inputs": 569467,
+          "convolution": 41780246,
+          "relu": 396553499,
+          "pool": 100128502,
+          "reshape": 789626,
+          "product": 9783028,
+          "loss": 2164626,
+          "gradient": 296530781,
+          "adam": 4584875
+        },
+        "reverse_ns": {
+          "filters": 17996,
+          "output": 15044,
+          "convolution": 76811067,
+          "relu": 147465224,
+          "pool_flatten": 4940440,
+          "pool_take": 36162414,
+          "pool_shape": 987796,
+          "reshape": 921255,
+          "product": 23751625,
+          "loss": 5263504
+        }
+      },
+      "pnew": {
+        "nanoseconds": 268452666,
+        "correct": 337,
+        "total": 360,
+        "allocations": 483600,
+        "ns": {
+          "inputs": 523839,
+          "convolution": 42675288,
+          "relu": 6857040,
+          "pool": 53202482,
+          "reshape": 879890,
+          "product": 9652068,
+          "loss": 2197507,
+          "gradient": 147831125,
+          "adam": 4558912
+        },
+        "reverse_ns": {
+          "filters": 19240,
+          "output": 16838,
+          "convolution": 78181033,
+          "relu": 10306928,
+          "pool_flatten": 5039135,
+          "pool_take": 22701283,
+          "pool_shape": 981738,
+          "reshape": 939579,
+          "product": 24183877,
+          "loss": 5279753
+        }
+      },
+      "identical_scores_and_weights": true
+    },
+    {
+      "trial": 6,
+      "load": [
+        3.765625,
+        4.36572265625,
+        4.2939453125
+      ],
+      "new_graph": 120991333,
+      "old_graph": 152457875,
+      "new_manual": 137765916,
+      "old_manual": 143431917
+    },
+    {
+      "trial": 7,
+      "load": [
+        3.765625,
+        4.36572265625,
+        4.2939453125
+      ],
+      "old_graph": 152073375,
+      "new_graph": 119190542,
+      "old_manual": 141225708,
+      "new_manual": 138129500
+    },
+    {
+      "trial": 8,
+      "load": [
+        3.8642578125,
+        4.3759765625,
+        4.2978515625
+      ],
+      "new_graph": 118362458,
+      "old_graph": 152779625,
+      "new_manual": 139407500,
+      "old_manual": 145046791
+    },
+    {
+      "trial": 9,
+      "load": [
+        3.8642578125,
+        4.3759765625,
+        4.2978515625
+      ],
+      "old_graph": 152804000,
+      "new_graph": 118045334,
+      "old_manual": 141598959,
+      "new_manual": 139277417
+    }
+  ],
+  "units": "nanoseconds, allocation counts and load averages over 1, 5 and 15 minutes",
+  "order": "Old first on odd trials. The first five trials use the trial number as the image seed. The p prefix means profiling enabled."
+}

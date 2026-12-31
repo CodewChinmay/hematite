@@ -19,6 +19,12 @@
   same files.
 - `hematite.Error` has three new variants: `InvalidSafetensors`, `UnsupportedSafetensors`, and `WindowSize` for a filter or pool that does not fit in its image.
 
+**Performance**
+
+- [Image training](docs/ENGINEERING.md#2026-12-31--image-training-profile) took 261.41 ms instead of 864.81 ms
+  at the median on Apple M4. ReLU, scalar selection, max pooling and gradients of `take` do less work.
+  All five score files and weight files stayed identical.
+
 **Upgrading from v0.4.0**
 
 - If you `match` every variant of `hematite.Error`, add `InvalidSafetensors`, `UnsupportedSafetensors` and `WindowSize`.

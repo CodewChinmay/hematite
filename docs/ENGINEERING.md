@@ -882,7 +882,7 @@ Two independent reviews read the new code after it was merged. They wrote their 
   Kept five for the smoke test. Fixed 30 for both full runs, seeds 1 through 5, before scoring the last 360 digits.
 - Compared the first loss and all 2,704 gradients on the first 64 rows before timing. PyTorch refused to set the
   inter-op thread count twice in one process. Check it before setting it. Each timed run gets its own process.
-- [Five pairs](../benchmarks/results/apple-m4-images.json) on Apple M4, one CPU thread each. Both averaged 93.83%.
+- [Five pairs](https://github.com/desboisGIT/hematite/blob/aff5324/benchmarks/results/apple-m4-images.json) on Apple M4, one CPU thread each. Both averaged 93.83%.
   Blood took 850.65 ms and PyTorch 225.47 ms at the median. Median process peaks were 10.45 and 331.27 MiB.
   The first losses differed by at most 2.39e-7 and gradients by at most 7.46e-8. Every reload matched the score file.
   The summaries originally replaced the Blood and PyTorch version strings. Restored both from the same environment
@@ -909,3 +909,107 @@ its two reshapes. Each operation includes its own allocations.
 | Loss | 3.20 | 7.76 |
 
 Adam took 6.46 us. Total 869.38 ms, 493,260 heap allocations.
+
+### Paired runs
+
+[Raw pairs](../benchmarks/results/apple-m4-training.json) for aff5324 and cb0a918.
+The old program went first on odd trials. Four warm-up pairs preceded the
+measurements. The one-minute load ranged from 3.77 to 4.09 on ten cores.
+Each cell below is the median of five per-run means in microseconds per
+step. The reverse of convolution computes the filter gradient only.
+
+| Work | Old forward | New forward | Old reverse | New reverse |
+|---|---:|---:|---:|---:|
+| Graph and inputs | 0.84 | 0.73 | | |
+| Convolution | 60.55 | 61.25 | 111.32 | 111.00 |
+| ReLU | 577.84 | 9.80 | 226.67 | 14.84 |
+| Max pool | 146.00 | 75.91 | 60.93 | 41.22 |
+| Reshape | 1.14 | 1.29 | 1.35 | 1.34 |
+| Dense product | 13.94 | 13.61 | 34.42 | 34.19 |
+| Loss | 3.14 | 3.12 | 7.62 | 7.51 |
+| Adam | 6.64 | 6.30 | | |
+| Whole step with timers | 1,253.26 | 382.90 | | |
+
+Counted with `std.perf.heap_allocs()` around training, 493,260 allocations
+fell to 483,600. Allocation time is included in each call. The rest of the
+loop, including graph cleanup and timer overhead, took 0.38 and 0.36 us
+per step. The raw reverse times for the two weight inputs are empty rules.
+
+| Full run without timers inside the step | Old ms | New ms |
+|---|---:|---:|
+| Image seed 1 | 864.81 | 265.64 |
+| 2 | 858.64 | 264.12 |
+| 3 | 883.28 | 260.91 |
+| 4 | 854.30 | 261.41 |
+| 5 | 874.24 | 261.05 |
+| Median | 864.81 | 261.41 |
+| Dense digits, graph, median of nine | 152.80 | 119.34 |
+| Dense digits, manual, median of nine | 141.40 | 138.30 |
+
+- ReLU used to recover coordinates for every comparison, then read the mask
+  again. One dense loop writes the value and mask. The same choice node
+  still handles higher derivatives. When the first branch is scalar and
+  the second matches the mask, select bits to avoid branching on each flag.
+- For a 2 by 2 pool, find the row start once. Compare the two row winners,
+  keeping the first on ties. Record the winning positions directly as a
+  flat pick. No need to check negative indices or copy the list again.
+  The reverse of a pick copies unique single values directly. A short list
+  cannot cover the axis. Repeated positions still use compensated sums.
+- Trials on seed 1, in us per step. Linear indexing in general comparison
+  left ReLU at 202.67. Reading both branches before choosing left its
+  reverse at 209.84. Unrolling four choices gave 187.38. Selecting bits
+  for every combination of scalar and dense branches gave 65.78, against
+  16.49 for the scalar-first case alone. Dropped those alternatives.
+  Comparing four pixels without sharing row starts gave 127.60 for pooling,
+  against 108.08 with sharing and 79.10 after reusing positions.
+- Raising the packing threshold from 8,192 to 16,384 products gave 396.73
+  instead of 397.18 us per step. Scanning every value even after finding a
+  nonfinite one gave 383.70. Neither gain justified a change. Convolution
+  still takes about 172 us. Combining its 64 filter updates into one
+  product would change the order of rounding. Reusing packed panels across
+  calls would need a different BLAS interface. Kept the existing products.
+- Ten faults, one at a time. Tests caught a strict comparison at zero,
+  inverted ReLU mask, missing scalar bits in each type, wrong pool stride,
+  last tie, wrong gathered value, wrong general winner position, missing
+  scatter row offset and false full coverage. Restored each fault.
+  The longest guarded test took 8.78 s after splitting convolution and
+  indexing checks and borrowing dropout results once per array.
+
+### Repeating the measurements
+
+Build each revision in its own directory. Keep both sets of binaries.
+Set the four thread variables from the [protocol](../benchmarks/README.md#protocol)
+to one. Use separate output directories and compare both `scores.npy` and
+`model.safetensors` with `cmp`. All five pairs matched byte for byte.
+
+```sh
+blood pkg fetch
+mkdir -p build/weights
+blood build --release --frozen images.train.main -o build/train-images
+build/train-images examples/digits/data/digits.csv build/weights 1437 "$seed" 30
+python3 benchmarks/digits.py
+make benchmark
+python3 benchmarks/run.py --baseline "$old/build/measure" \
+  --science-baseline "$old/build/measure-science" --samples 15
+```
+
+For the profile, expand `images.model.scores` in the training loop. Time
+each call with `std.perf.now_ns()`, including the image input with the
+weight inputs. In `backward`, accumulate time around `pull` by node index.
+The three pool nodes are 6 to 8. Divide totals by 690. For the dense
+pairs use `benchmarks/digits.py`'s `measure` with each binary in turn.
+Its separate run gave 117.81 ms for the graph and 139.37 ms by hand.
+
+Both array executables built with the same names matched aff5324 byte
+for byte. Of 30 comparisons, only transposed sum at 1,024 exceeded 10%
+in 15 samples (1,195.81 vs 1,028.89 us). With `--only sum_t --samples 41`
+it took 1,024.83 vs 1,035.00 us. Load fell from 3.34 to 3.21 in the full
+comparison. Against v0.3, `make benchmark` showed allocation at 376.36 vs
+320.30 us and column standard deviation at 1,535.79 vs 1,390.93 us at
+1,024. Repeating with `--only allocate std --samples 41` gave 324.37 vs
+348.61 and 1,404.25 vs 1,402.10 us. Load was 4.66.
+
+The [separate comparison](../benchmarks/results/apple-m4-images.json)
+used the [example commands](../examples/images/README.md#five-seeds-on-apple-m4)
+in a fresh environment. Blood took 262.15 ms and PyTorch 227.34 ms.
+Both averaged 93.83%. Every reload matched.

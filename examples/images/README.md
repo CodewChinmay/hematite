@@ -36,10 +36,10 @@ Adam keeps its state across batches.
 
 | Implementation | Correct out of 360, seeds 1 to 5 | Mean accuracy | Median training time | Median peak RSS |
 |---|---|---:|---:|---:|
-| Blood | 336, 337, 338, 341, 337 | 93.83% | 850.65 ms | 10.45 MiB |
-| PyTorch | 336, 337, 338, 341, 337 | 93.83% | 225.47 ms | 331.27 MiB |
+| Blood | 336, 337, 338, 341, 337 | 93.83% | 262.15 ms | 10.45 MiB |
+| PyTorch | 336, 337, 338, 341, 337 | 93.83% | 227.34 ms | 331.27 MiB |
 
-Blood took 3.77 times as long by the two medians. Peak RSS covers each entire process,
+Blood took 1.15 times as long by the two medians. Peak RSS covers each entire process,
 including imports, data and scoring. It cannot tell us how much memory training alone needs.
 
 Both use f32 weights and images. Blood generates He normal weights from each seed.
