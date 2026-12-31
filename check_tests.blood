@@ -256,6 +256,7 @@ test "the report names the worst element of a strided input" {
         let turned = x.view().transpose()?
         let r = compare_slopes(turned, slopes.view(), |mut g, n| g.sum(n)?)?
         assert r.index == [2, 0]
+        assert turned.get(r.index)? == 3.0
         assert r.gradient == 1.5
         assert (r.measured - 1.0).abs() < 1.0e-9
         assert (r.error - 1.0 / 3.0).abs() < 1.0e-9
@@ -288,6 +289,19 @@ test "small and large gradients are judged by their own size" {
             let single = Tensor.zeros<f32>([2])?
             let q = check_gradient(single.view(), |mut g, n| g.add(g.sum(g.mul(n, n)?)?, g.input(Tensor.scalar<f32>(shift.to_f32()).view()))?)?
             assert q.error < 0.05
+        }
+    }
+}
+
+test "the size below which slopes count as zero follows the loss and the element" {
+    provide { Portable } {
+        let c = Element.precision<f64>().cbrt()
+        for (at, loss, floor) in [(1.0f64, 0.0f64, c), (1.0, 100.0, 100.0 * c), (10.0, 100.0, 10.0 * c)] {
+            // The loss is constant, so half of the floor as a gradient is wrong by half.
+            let x = Tensor.full<f64>([1], at)?
+            let half = Tensor.full<f64>([1], floor / 2.0)?
+            let r = compare_slopes(x.view(), half.view(), |mut g, _n| g.input(Tensor.scalar<f64>(loss).view()))?
+            assert (r.error - 0.5).abs() < 1.0e-9
         }
     }
 }

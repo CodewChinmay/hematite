@@ -368,9 +368,10 @@ from failing a slope that is zero. A wrong sign gives an error of 2, and a missi
   Errors of your function are returned as they are, also when they happen only at a moved point.
 - **Second derivatives.** Call `gradient` inside the function and return a weighted sum of the slopes.
 
-What it cannot see: slopes far below the last term of the formula count as zero, so scale a tiny loss up before the check. Rounding inside
-the function can fail a correct gradient when large terms cancel or when the function changes quickly within a step. A kink that
-appears only when several elements move together is not found. One passing point does not prove the rule for every input.
+What it cannot see: slopes far below the last term of the formula count as zero. That happens with a tiny loss, so scale it up, and
+with a large one, so leave out constant terms or check in f64. Rounding inside the function can fail a correct gradient when large
+terms cancel or when the function changes quickly within a step. A kink that appears only when several elements move together is not
+found. One passing point does not prove the rule for every input.
 
 ## Equations and factorizations
 
