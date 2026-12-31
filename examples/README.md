@@ -20,6 +20,14 @@ blood run --release examples.gaussian.main < examples/data/gaussian.csv
 Copy `threads.blood` into your program and change its namespace. `Threads(4)` then replaces `hematite.Portable` and uses up to four
 threads for large products, with the same bits. Run `blood run --release examples.threads.main` to see if it helps on your machine.
 
+## Reductions on several threads
+
+[Reduce large arrays faster](reductions.blood) · [Its tests](reductions_tests.blood) · [Time it](reductions_timing.blood)
+
+Copy `reductions.blood` into your program and change its namespace. `reduce(v, op, 4)` and `reduce_axis(v, axis, op, 4)` then use up to four
+threads for large arrays. The number of threads does not change the result. [The API](../docs/API.md#reductions-on-several-threads) says when a sum can
+differ from `v.sum()` in the last digit.
+
 ## Sensor measurements
 
 [Analyze a CSV](sensors.blood) · [Input](data/sensors.csv)

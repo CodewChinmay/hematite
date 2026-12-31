@@ -2092,3 +2092,61 @@ Generated tests compare 0 to 36 columns with the scalar loops, bit for bit, in b
 NaN, infinities, zeros of both signs, overflow and subnormal values. Whole numbers whose f32 variance is exactly between two results test the bound for variances.
 Positions are compared with the scalar loop for lengths around the blocks, with one extreme or NaN at every place, and with many ties.
 8,192 seeds passed. We planted seven faults. Six made a test fail. The seventh only changed which path runs, so no result can show it.
+
+## Reductions on several threads (#140)
+
+A program copies [reductions.blood](../examples/reductions.blood) and calls `reduce(v, op, threads)` or `reduce_axis(v, axis, op, threads)`.
+Hematite still starts no thread and needs no capability. **No existing result changed.**
+
+### Decisions
+
+- **A file to copy, as for products.** Code in the package that starts threads would need the `.Scheduler` capability.
+- **Along an axis, nothing new in the library.** The file cuts the longest other axis into views and joins the results with `concatenate`. Groups do not depend on each
+  other, so the bits are those of `reduce_axis`. A cut is a multiple of 16, because columns are added 16 at a time.
+- **Over all values, three small functions.** `v.sum()` of a part is already rounded. Its correction is lost, and in f32 most of its digits. So a program cannot join parts well by itself.
+  `reduce_block` returns the total and the correction of one block, and `reduce_blocks` joins them.
+- **Not the bits of `sum()`.** `sum()` adds value i in lane i % 16 from the first value to the last. Blocks change the order of these additions, so the last digit can differ.
+  The other way is one thread for some of the lanes. It would give the bits of `sum()`, but every thread would read the whole array. We did not build it.
+- **Blocks of 32,768 values, for any number of threads.** The limits depend only on the logical position. An array of one block has the bits of `reduce`.
+- **Overflow and NaN.** If the joined sum is not finite, all values are added again in order on the calling thread, as `sum()` does.
+- **Minimum and maximum** use the same functions, and give the value of `reduce`. Variance is left out. It needs a second pass with the mean, and more public functions.
+
+### Times
+
+Median µs of 21 samples of normal values, on an Apple M4 with 4 fast and 6 slower cores, with Blood 0.0.28. "Plain" is `v.reduce` or `v.reduce_axis`.
+The order of the columns alternated.
+
+| Call | n × n | Type | Plain | 1 thread | 2 threads | 4 threads | 8 threads |
+|---|---:|---|---:|---:|---:|---:|---:|
+| sum | 1024 | f32 | 65 | 66 | 42 | 30 | 25 |
+| sum | 1024 | f64 | 230 | 231 | 132 | 83 | 72 |
+| sum of columns, axis 0 | 1024 | f32 | 128 | 126 | 86 | 61 | 71 |
+| sum of columns, axis 0 | 1024 | f64 | 233 | 232 | 136 | 96 | 106 |
+| sum of rows, axis 1 | 1024 | f32 | 748 | 746 | 398 | 226 | 185 |
+| sum of rows, axis 1 | 1024 | f64 | 714 | 711 | 383 | 222 | 176 |
+| maximum | 1024 | f64 | 914 | 915 | 484 | 254 | 199 |
+| sum | 4096 | f32 | 1,046 | 1,057 | 856 | 867 | 557 |
+| sum | 4096 | f64 | 3,645 | 3,656 | 1,931 | 1,752 | 1,140 |
+| sum of columns, axis 0 | 4096 | f32 | 10,667 | 10,724 | 5,801 | 3,337 | 2,585 |
+| sum of columns, axis 0 | 4096 | f64 | 14,882 | 14,846 | 7,725 | 5,266 | 2,828 |
+| sum of rows, axis 1 | 4096 | f32 | 11,934 | 11,939 | 6,077 | 3,415 | 2,518 |
+| sum of rows, axis 1 | 4096 | f64 | 11,349 | 11,320 | 5,760 | 3,208 | 2,389 |
+| maximum | 4096 | f64 | 14,552 | 14,627 | 7,447 | 3,801 | 2,678 |
+
+- **The f32 sum at 4096** gains only 1.2 times from two or four threads, and 1.9 times from eight. Our guess is that reading memory is the limit there.
+- **Where threads start to pay.** With 362 × 362 values, f32 sums took 9.2 µs on four threads instead of 7.4, and two threads made f32 column sums slower. With 512 × 512 values
+  only f32 column sums on two threads did not gain (30.0 µs instead of 28.9). So the limit is 262,144 values. Slow calls such as maxima would gain from about 65,536 values.
+- **Plain sums** kept their time. `benchmarks/totals.blood` against `main`, smallest of three runs: 1.00 or 1.01 at 1024 × 1024. At smaller sizes the ratio was between 0.91 and 1.08,
+  and the largest was 0.3 ns for one value, which does not reach the changed code.
+
+### What did not work
+
+- **Other block sizes.** With 8,192 values the f32 sum at 4096 did not gain from two threads (1,054 µs instead of 1,041). With 131,072 values a 1024 × 1024 array has only eight blocks, and
+  eight threads took 36 µs in f32 instead of 25.
+- **A limit of 131,072 values** for all calls. See above: cheap f32 sums became slower.
+
+### Tests
+
+The library tests compare blocks with scalar lanes in four layouts, at sizes around one and two blocks, with values that cancel, NaN, infinities, zeros of both signs and overflow, and check
+the error against an exact sum. The example tests compare 1, 2, 3, 4 and 8 threads bit for bit, with every operation and axis, for offsets, steps, reversed, transposed and repeated views.
+We planted seven faults: a lost correction, wrong limits of blocks and cuts, a missing second try after overflow, and others. All seven made a test fail.

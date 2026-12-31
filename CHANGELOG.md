@@ -24,6 +24,9 @@
 - Sums, means, variances and standard deviations of columns, such as `reduce_axis(0, .Sum)`, work on 16 columns at a time, and `argmin` and `argmax` on
   several values. On an Apple M4 with 1024 × 1024 values, column sums take about a third of the time in f32 and at most two thirds in f64, `stddev_axis(0)` a tenth and
   three fifths, and `argmax` about a seventh or less. Results did not change.
+- New: large reductions on several threads, with [one file to copy](examples/reductions.blood). Hematite itself still starts no thread. Every number of
+  threads gives the same bits. On an Apple M4 with 1024 × 1024 f64 values, four threads take about a third of the time for a sum. The last digit of a whole
+  sum or mean can differ from `v.sum()`. The new functions `block_count`, `reduce_block` and `reduce_blocks` do the work. See [the API](docs/API.md#reductions-on-several-threads).
 
 ## v0.5.1 · Faster math
 

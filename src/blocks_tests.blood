@@ -1,0 +1,146 @@
+namespace hematite
+
+// The sum in blocks as docs/API.md defines it, with one scalar for each lane.
+priv fn sum_by_blocks<T: Element + Copy + std.Storable>(xs: [T]) -> f64 {
+    let end = initial(.Sum)
+    let plain = initial(.Sum)
+    let from: u64 = 0
+    while from < xs.len() {
+        let wide: Vec<f64> = []
+        for x in xs[from..std.num.min(from + 32768, xs.len())] {
+            wide.push(Element.wide<T>(x))
+            accumulate(mut plain, .Sum, Element.wide<T>(x))
+        }
+        let part = if wide.len() >= 64 { scalar_lanes(wide, Element.size<T>() == 4) } else {
+            let s = initial(.Sum)
+            for x in wide { accumulate(mut s, .Sum, x) }
+            s
+        }
+        accumulate(mut end, .Sum, part.value)
+        end.correction += part.correction
+        from += 32768
+    }
+    let sum = end.value + end.correction
+    if sum.is_finite() { sum } else { finish(plain, .Sum, 0) }
+}
+
+// Reduce the blocks from last to first, because their order of work must not matter.
+priv fn in_blocks<T: Element + Copy + std.Storable>(v: View<T>, op: Reduction) -> T fails { Error } {
+    let n = v.block_count()
+    let blocks: Vec<Block> = []
+    for i in 0..n { blocks.push(v.reduce_block(op, n - 1 - i)?) }
+    blocks.reverse()
+    v.reduce_blocks(op, blocks)?
+}
+
+priv fn bit_equal<T: Element + Copy + std.Storable>(x: T, y: T) -> bool { Element.wide<T>(x).to_bits() == Element.wide<T>(y).to_bits() }
+
+// The m × n values dense, transposed, padded with an offset, and reversed.
+priv fn check_blocks<T: Element + Copy + std.Storable>(xs: Vec<T>, m: u64, n: u64) fails { Error } {
+    let sum = sum_by_blocks(xs.view_of())
+    let mean = Element.narrow<T>(sum / (m * n).to_f64())
+    let plain = View.from_slice([m, n], xs)?
+    let least = plain.reduce(.Min)?
+    let most = plain.reduce(.Max)?
+    let turned = plain.transpose()?.to_tensor()
+    let padded = Tensor.full<T>([m + 1, n + 3], Element.narrow<T>(std.f64.NAN))?
+    let mirror = Tensor.zeros<T>([m, n])?
+    for i in 0..m {
+        for j in 0..n {
+            padded.data[(i + 1) * (n + 3) + 2 + j] = xs[i * n + j]
+            mirror.data[(m - 1 - i) * n + n - 1 - j] = xs[i * n + j]
+        }
+    }
+    for layout in 0..4 {
+        let v = if layout == 0 { plain.expand_dims(0)? } else if layout == 1 { turned.view().transpose()? }
+            else if layout == 2 { padded.view().slice(0, Slice { start: .Some(1) })?.slice(1, Slice { start: .Some(2), stop: .Some(-1) })? }
+            else { mirror.view().slice(0, Slice { step: -1 })?.slice(1, Slice { step: -1 })? }
+        assert same_number(in_blocks(v, .Sum)?, Element.narrow<T>(sum))
+        assert same_number(in_blocks(v, .Mean)?, mean)
+        assert same_number(in_blocks(v, .Min)?, least)
+        assert same_number(in_blocks(v, .Max)?, most)
+        if v.block_count() == 1 {
+            assert bit_equal(in_blocks(v, .Sum)?, v.sum())
+            assert bit_equal(in_blocks(v, .Mean)?, v.reduce(.Mean)?)
+        }
+    }
+}
+
+test "blocks have the bits of scalar lanes in every layout, around the limits of a block" {
+    let rng = std.rand.seeded(140)
+    for (m, n) in [(1u64, 1u64), (7, 9), (1, 64), (151, 217), (1, 32768), (32769, 1), (57, 575), (3, 21867), (99, 331), (255, 257), (2, 32799)] {
+        for kind in [1u64, 3] {
+            check_blocks(hard_values<f64>(m * n, kind, mut rng), m, n)?
+            check_blocks(hard_values<f32>(m * n, kind, mut rng), m, n)?
+        }
+    }
+}
+
+test "a sum in blocks keeps the documented error" {
+    let rng = std.rand.seeded(141)
+    let unit = 0.5 * std.f64.EPSILON
+    for n in [40000u64, 65600] {
+        for kind in 0..4 {
+            let double = hard_values<f64>(n, kind, mut rng)
+            let size = 0.0
+            for x in double { size += x.abs() }
+            let sum = in_blocks(View.from_slice([n], double)?, .Sum)?
+            assert sum_error(double.view_of(), sum) <= unit * sum.abs() + 2.0 * 2100.0 * 2100.0 * unit * unit * size
+            let single = hard_values<f32>(n, kind, mut rng)
+            size = 0.0
+            for x in single { size += x.to_f64().abs() }
+            assert sum_error(single.view_of(), sum_by_blocks(single.view_of())) <= 2100.0 * unit * size
+        }
+    }
+    // A correction from one block has to reach the end.
+    let far = Vec.filled(65537, 0.0f64)
+    far[0] = 1e16
+    far[1] = 1.0
+    far[65536] = -1e16
+    assert in_blocks(View.from_slice([65537], far)?, .Sum)? == 1.0
+}
+
+test "blocks with NaN, infinities, zeros and overflow follow the plain call" {
+    let special = [std.f64.NAN, std.f64.INFINITY, std.f64.NEG_INFINITY, -0.0]
+    for x in special {
+        for y in special {
+            for at in [0u64, 32767, 32768, 32999] {
+                let xs = Vec.filled(33000, 1.0f64)
+                xs[at] = x
+                xs[(at + 32768) % 33000] = y
+                check_blocks(xs, 100, 330)?
+            }
+        }
+    }
+    let zeros = Vec.filled(33000, -0.0f64)
+    zeros[32999] = 0.0
+    let v = View.from_slice([33000], zeros)?
+    for op in [Reduction.Sum, Reduction.Mean, Reduction.Min, Reduction.Max] { assert bit_equal(in_blocks(v, op)?, v.reduce(op)?) }
+    // The second block alone overflows. In order nothing does.
+    let large = Vec.filled(33000, 0.0f64)
+    large[0] = std.f64.MAX
+    large[32768] = -std.f64.MAX
+    large[32769] = -std.f64.MAX
+    assert in_blocks(View.from_slice([33000], large)?, .Sum)? == -std.f64.MAX
+}
+
+test "blocks refuse a wrong index, a wrong count and an empty group" {
+    let v = Tensor.ones<f32>([32769])?
+    assert v.view().block_count() == 2
+    assert (try v.view().reduce_block(.Sum, 2)) is .Err(.Index { axis: 0, index: 2, size: 2 })
+    assert (try v.view().reduce_block(.Sum, std.u64.MAX)) is .Err(.Index { .. })
+    let one = v.view().reduce_block(.Sum, 0)?
+    assert (try v.view().reduce_blocks(.Sum, [one])) is .Err(.Length { expected: 2, actual: 1 })
+    let none = Tensor.zeros<f32>([3, 0])?
+    assert none.view().block_count() == 0
+    assert none.view().reduce_blocks(.Sum, [])?.to_bits() == 0
+    assert (try none.view().reduce_blocks(.Mean, [])) is .Err(.EmptyReduction)
+    assert (try none.view().reduce_blocks(.Max, [])) is .Err(.EmptyReduction)
+    assert (try none.view().reduce_block(.Sum, 0)) is .Err(.Index { .. })
+    let scalar = Tensor.scalar(2.5f64)
+    assert in_blocks(scalar.view(), .Mean)? == 2.5
+    // A repeated row has a step of zero.
+    let row = Tensor.iota<f64>([300])?
+    let many = row.view().broadcast_to([200, 300])?
+    assert in_blocks(many, .Sum)? == 200.0 * 44850.0
+}

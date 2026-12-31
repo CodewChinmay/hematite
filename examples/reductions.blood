@@ -1,0 +1,70 @@
+// Reductions on several threads. Copy this file into your program and change the namespace.
+// The program needs the `.Scheduler` capability. Hematite needs none and never starts a thread.
+namespace examples.reductions
+
+// With fewer values than this, starting threads can cost more than it saves.
+const LARGE: u64 = 262144
+
+/// Like `v.reduce(op)`, on up to `threads` threads. Every number of threads gives the same bits.
+/// With more than 32,768 values, the last digit of a sum or mean can differ from `v.reduce(op)`.
+pub fn reduce<T: hematite.Element + Copy + std.Storable>(v: hematite.View<T>, op: hematite.Reduction, threads: u64) -> T
+    needs { std.tasks.Tasks } fails { hematite.Error } {
+    let workers = if v.len() < LARGE { 1 } else { std.num.max(threads, 1) }
+    // Every index is valid, so no block can fail.
+    let blocks = std.tasks.for_n_bounded(v.block_count(), workers) { i => (try v.reduce_block(op, i)).ok() }
+    let parts: Vec<hematite.Block> = []
+    for b in blocks { if b is .Some(part) { parts.push(part) } }
+    v.reduce_blocks(op, parts)?
+}
+
+/// Like `v.reduce_axis(axis, op, dims)`, on up to `threads` threads and with the same bits.
+/// It cuts the longest other axis, so an array with one axis stays on the calling thread.
+pub fn reduce_axis<T: hematite.Element + Copy + std.Storable>(v: hematite.View<T>, axis: i64, op: hematite.Reduction, threads: u64,
+    dims: hematite.Dimensions = .Drop) -> hematite.Tensor<T> needs { std.tasks.Tasks } fails { hematite.Error } {
+    let rank = v.rank().to_i64()
+    let along = if axis < 0 { axis + rank } else { axis }
+    let cut: i64 = -1
+    let size: u64 = 1
+    for i in 0..rank {
+        if i != along && v.shape()[i.to_u64()] > size {
+            cut = i
+            size = v.shape()[i.to_u64()]
+        }
+    }
+    if threads <= 1 || v.len() < LARGE || cut < 0 || along < 0 || along >= rank { return v.reduce_axis(axis, op, dims)? }
+    // A few parts for each thread, because some cores are slower. Hematite adds 16 columns at a time.
+    let step = ((size - 1) / (64 * std.num.min(threads, 64)) + 1) * 16
+    let parts = std.tasks.for_n_bounded((size - 1) / step + 1, threads) { i =>
+        let from = (i * step).to_i64()
+        try {
+            v.slice(cut, hematite.Slice { start: .Some(from), stop: .Some(from + step.to_i64()) })?.reduce_axis(axis, op, .Keep)?
+        }
+    }
+    let done: Vec<hematite.Tensor<T>> = []
+    for p in move parts { done.push(p?) }
+    let views: Vec<hematite.View<T>> = []
+    for t in done { views.push(t.view()) }
+    let out = hematite.concatenate(views, cut)?
+    if dims == .Drop {
+        let shape = v.shape().to_vec()
+        let _ = shape.remove(along.to_u64()) ?? 0
+        out.reshape(shape)?
+    }
+    out
+}
+
+pub fn main() fails { hematite.Error, std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let rng = std.rand.seeded(1)
+        let x = hematite.Tensor.normal<f64>([1024, 1024], mut rng)?
+        for threads in [1u64, 2, 4] {
+            let start = std.perf.now_ns()
+            let mean = reduce(x.view(), .Mean, threads)?
+            let middle = std.perf.now_ns()
+            let columns = reduce_axis(x.view(), 0, .Mean, threads)?
+            let end = std.perf.now_ns()
+            assert columns.len() == 1024
+            std.sys.Stdio.write_out("$threads threads: mean $mean in ${(middle - start) / 1000} us, column means in ${(end - middle) / 1000} us\n")?
+        }
+    }
+}
