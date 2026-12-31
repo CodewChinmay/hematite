@@ -4,7 +4,6 @@
 
 **Added**
 
-- `v.exp_into(mut out)?` writes the exponential into an existing tensor of the same shape.
 - A [convolutional digit reader](examples/images) that trains, saves, loads and predicts in Blood, with a five-seed PyTorch comparison.
 - `Tensor.apply` updates an array in place, like `x += y` in NumPy. It adds, subtracts, multiplies or divides and allocates nothing.
 - `log_softmax` and `cross_entropy` for arrays and graphs. Both are safe for large scores.

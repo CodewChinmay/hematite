@@ -4,15 +4,12 @@ priv fn check_exp_layout<T: Element + Copy + std.Storable>(v: View<T>) fails { E
     let dense = v.to_tensor()
     let expected = dense.view().exp()
     let actual = v.exp()
-    let reused = Tensor.ones<T>(v.shape())?
-    v.exp_into(mut reused)?
     assert std.slice.eq(v.shape(), actual.shape())
     for i in 0..v.len() {
         let x = Element.wide<T>(flat(v, i))
         let y = Element.wide<T>(Element.narrow<T>(exp_one(x))).to_bits()
         assert Element.wide<T>(expected.as_slice()[i]).to_bits() == y
         assert Element.wide<T>(actual.as_slice()[i]).to_bits() == y
-        assert Element.wide<T>(reused.as_slice()[i]).to_bits() == y
         if !(x.abs() <= 708.0) || Element.size<T>() == 4 {
             assert y == Element.wide<T>(Element.narrow<T>(x.exp())).to_bits()
         }
@@ -54,9 +51,6 @@ test "exp has fixed bits in mixed lanes and graph values" {
         assert y.as_slice()[i].to_bits() == bits[i]
         assert flat(g.value(node)?, i).to_bits() == bits[i]
     }
-    let out = Tensor.zeros<f64>([3, 3])?
-    assert (try a.view().exp_into(mut out)) is .Err(.OutputShape)
-    for x in out.as_slice() { assert x == 0.0 }
     let empty = Tensor.zeros<f64>([0, 3])?
     check_exp_layout(empty.view())?
 }

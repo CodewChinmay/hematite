@@ -1152,3 +1152,6 @@ The migration check caught a one-ulp change in the decay example.
 Its RMSE moved from 0.010248990417698377 to 0.010248990417698379.
 Pin that exact pair. Keep every other byte comparison and the independent
 Gauss-Newton fit in `validation/apps.py`.
+
+A public `exp_into` was written and removed before the merge. No other math function has one. Writing math into an existing array
+needs one design for all of them.

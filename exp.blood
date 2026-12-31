@@ -61,9 +61,3 @@ priv fn exp_write<T: Element + Copy + std.Storable>(v: View<T>, mut dst: [T]) {
         for i in 0..v.len() { dst[i] = Element.narrow<T>(exp_one(Element.wide<T>(flat(v, i)))) }
     }
 }
-
-/// Write exp into a tensor of the same shape. Check the shape before writing.
-pub fn View.exp_into<T: Element + Copy + std.Storable>(v: View<T>, mut out: Tensor<T>) fails { Error } {
-    if !std.slice.eq(v.shape(), out.dims) { fail .OutputShape }
-    exp_write(v, mut out.data)
-}
