@@ -4,7 +4,7 @@
 
 Find a function by name or jump to [operators and indexing](#operators-and-indexing), [creation](#create-arrays), [shapes](#inspect-and-reshape),
 [joins](#join-and-repeat), [math](#math-on-each-element), [masks](#masks-positions-and-ordering),
-[statistics](#summaries-and-statistics) or [linear algebra](#products-and-linear-algebra).
+[statistics](#summaries-and-statistics), [Fourier transforms](#fourier-transforms) or [linear algebra](#products-and-linear-algebra).
 
 Each recipe covers the case shown. See the [API](API.md) for other axes and errors.
 Arrays hold f32 or f64. These examples use f64. A view borrows its data and cannot write it.
@@ -175,6 +175,15 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 | – | `np.nanvar(w)` | `w.nan_variance()?` | Divides by the count of numbers. Pass 1 for one less. For one axis, `nan_variance_axis`. |
 | – | `np.nanstd(w)` | `w.nan_stddev()?` | As `nanvar`. For one axis, `nan_stddev_axis`. |
 | 96 | `np.percentile(a, 25)` | `a.quantile(0.25)?` | Fractions from 0 to 1, as `np.quantile`. The default linear method only. |
+
+## Fourier transforms
+
+| Rank | NumPy | Hematite | Differences and limits |
+|---:|---|---|---|
+| – | `np.fft.rfft(a).real` | `a.rfft()?.re` | Two arrays, `.re` and `.im`, because Blood has no complex numbers. The axis is the last by default. |
+| – | `np.fft.irfft(np.fft.rfft(a), 2)` | `a.rfft()?.irfft(2)?` | Always give the length. It has to fit, so nothing is cut or filled up. |
+| – | `np.fft.fft(a + 1j * b).imag` | `hematite.Complex { re: t, im: u }.fft()?.im` | Takes tensors. `ifft` divides by the length, as in NumPy. |
+| – | `np.fft.rfftfreq(8, 0.5)` | `hematite.Tensor.rfftfreq<f64>(8, 0.5)?` | For `fft`, use `fftfreq`. |
 
 ## Products and linear algebra
 

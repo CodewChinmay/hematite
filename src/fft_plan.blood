@@ -213,13 +213,13 @@ priv fn turn_lines(mut re: [f64], mut im: [f64], s: u64, by_re: [f64], by_im: [f
     if s == 1 {
         let k: u64 = 0
         while by_re.len() - k >= 4 {
-            let a = pair_mul(pair_read<Four>(re, im, k), pair_read<Four>(by_re, by_im, k))
+            let a = pair_mul(pair_read<Lane4>(re, im, k), pair_read<Lane4>(by_re, by_im, k))
             Lane.write(a.re, mut re, k)
             Lane.write(a.im, mut im, k)
             k += 4
         }
         while k < by_re.len() {
-            let a = pair_mul(pair_read<One>(re, im, k), pair_read<One>(by_re, by_im, k))
+            let a = pair_mul(pair_read<Lane1>(re, im, k), pair_read<Lane1>(by_re, by_im, k))
             re[k] = a.re.v
             im[k] = a.im.v
             k += 1
@@ -227,10 +227,10 @@ priv fn turn_lines(mut re: [f64], mut im: [f64], s: u64, by_re: [f64], by_im: [f
         return
     }
     for k in 0..by_re.len() {
-        let w = Pair { re: Lane.all<Four>(by_re[k]), im: Lane.all<Four>(by_im[k]) }
+        let w = Pair { re: Lane.all<Lane4>(by_re[k]), im: Lane.all<Lane4>(by_im[k]) }
         let q: u64 = 0
         while q < s {
-            let a = pair_mul(pair_read<Four>(re, im, k * s + q), w)
+            let a = pair_mul(pair_read<Lane4>(re, im, k * s + q), w)
             Lane.write(a.re, mut re, k * s + q)
             Lane.write(a.im, mut im, k * s + q)
             q += 4

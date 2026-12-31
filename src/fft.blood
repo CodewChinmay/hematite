@@ -24,30 +24,30 @@ priv fn lines_along<T: Element + Copy + std.Storable>(v: View<T>, axis: u64) -> 
     }
 }
 
-// One line, or four next to each other.
+// One line, or the four that follow each other in the order of Along.
 @derive(Copy)
-priv struct Some4<T> {
+priv struct LineGroup<T> {
     data: [T]
     starts: [i64; 4]
     step: i64
     adjacent: bool
 }
 
-priv fn some_lines<T: Element + Copy + std.Storable>(a: Along<T>, first: u64, s: u64) -> Some4<T> {
+priv fn line_group<T: Element + Copy + std.Storable>(a: Along<T>, first: u64, s: u64) -> LineGroup<T> {
     let starts: [i64; 4] = [0; 4]
     for q in 0..s { starts[q] = offset_at(a.base, Axes.view_of(a.dims), Axes.view_of(a.steps), first + q) }
     let adjacent = s == 4 && starts[1] == starts[0] + 1 && starts[2] == starts[0] + 2 && starts[3] == starts[0] + 3
-    Some4 { data: a.data, starts, step: a.step, adjacent }
+    LineGroup { data: a.data, starts, step: a.step, adjacent }
 }
 
 @inline(always)
-priv fn line_value<T: Element + Copy + std.Storable>(x: Some4<T>, q: u64, j: u64) -> f64 {
+priv fn line_value<T: Element + Copy + std.Storable>(x: LineGroup<T>, q: u64, j: u64) -> f64 {
     Element.wide<T>(x.data[(x.starts[q] + x.step * j.to_i64()).to_u64()])
 }
 
 // Values j to j + 3 of four lines, turned so that each result holds one value of every line.
 @inline(always)
-priv fn line_square<T: Element + Copy + std.Storable>(x: Some4<T>, j: u64) -> [simd<f64, 4>; 4] {
+priv fn line_square<T: Element + Copy + std.Storable>(x: LineGroup<T>, j: u64) -> [simd<f64, 4>; 4] {
     if x.adjacent {
         let at = x.starts[0]
         return [
@@ -69,7 +69,7 @@ priv fn line_square<T: Element + Copy + std.Storable>(x: Some4<T>, j: u64) -> [s
 }
 
 @inline(always)
-priv fn line_row<T: Element + Copy + std.Storable>(x: Some4<T>, j: u64) -> simd<f64, 4> {
+priv fn line_row<T: Element + Copy + std.Storable>(x: LineGroup<T>, j: u64) -> simd<f64, 4> {
     std.simd.f64x4.from_array([line_value(x, 0, j), line_value(x, 1, j), line_value(x, 2, j), line_value(x, 3, j)])
 }
 
@@ -88,7 +88,7 @@ priv fn square_turn(x: [simd<f64, 4>; 4]) -> [simd<f64, 4>; 4] {
 
 // The first `count` values of each line.
 @overflow(wrap)
-priv fn read_lines<T: Element + Copy + std.Storable>(x: Some4<T>, s: u64, count: u64, mut out: [f64]) {
+priv fn read_lines<T: Element + Copy + std.Storable>(x: LineGroup<T>, s: u64, count: u64, mut out: [f64]) {
     let j: u64 = 0
     if s == 4 {
         while count - j >= 4 {
@@ -110,7 +110,7 @@ priv fn read_lines<T: Element + Copy + std.Storable>(x: Some4<T>, s: u64, count:
 
 // Values 2 j and 2 j + 1 become the real and imaginary part of number j.
 @overflow(wrap)
-priv fn read_halves<T: Element + Copy + std.Storable>(x: Some4<T>, s: u64, half: u64, mut re: [f64], mut im: [f64]) {
+priv fn read_halves<T: Element + Copy + std.Storable>(x: LineGroup<T>, s: u64, half: u64, mut re: [f64], mut im: [f64]) {
     let j: u64 = 0
     if s == 4 {
         while half - j >= 2 {
@@ -278,9 +278,9 @@ priv fn split_halves(p: Plan, mut re: [f64], mut im: [f64], s: u64) {
     }
     for k in 1..h / 2 + 1 {
         if s == 4 {
-            split_pair<Four>(mut re, mut im, 4 * k, 4 * (h - k), Pair { re: Lane.all<Four>(p.re[k]), im: Lane.all<Four>(p.im[k]) })
+            split_pair<Lane4>(mut re, mut im, 4 * k, 4 * (h - k), Pair { re: Lane.all<Lane4>(p.re[k]), im: Lane.all<Lane4>(p.im[k]) })
         } else {
-            split_pair<One>(mut re, mut im, k, h - k, Pair { re: One { v: p.re[k] }, im: One { v: p.im[k] } })
+            split_pair<Lane1>(mut re, mut im, k, h - k, Pair { re: Lane1 { v: p.re[k] }, im: Lane1 { v: p.im[k] } })
         }
     }
 }
@@ -295,14 +295,14 @@ priv fn join_halves(p: Plan, mut re: [f64], mut im: [f64], s: u64) {
     }
     for k in 1..h / 2 + 1 {
         if s == 4 {
-            join_pair<Four>(mut re, mut im, 4 * k, 4 * (h - k), Pair { re: Lane.all<Four>(p.re[k]), im: Lane.all<Four>(p.im[k]) })
+            join_pair<Lane4>(mut re, mut im, 4 * k, 4 * (h - k), Pair { re: Lane.all<Lane4>(p.re[k]), im: Lane.all<Lane4>(p.im[k]) })
         } else {
-            join_pair<One>(mut re, mut im, k, h - k, Pair { re: One { v: p.re[k] }, im: One { v: p.im[k] } })
+            join_pair<Lane1>(mut re, mut im, k, h - k, Pair { re: Lane1 { v: p.re[k] }, im: Lane1 { v: p.im[k] } })
         }
     }
 }
 
-priv fn line_is_finite<T: Element + Copy + std.Storable>(x: Some4<T>, q: u64, from: u64, to: u64) -> bool {
+priv fn line_is_finite<T: Element + Copy + std.Storable>(x: LineGroup<T>, q: u64, from: u64, to: u64) -> bool {
     for j in from..to { if !line_value(x, q, j).is_finite() { return false } }
     true
 }
@@ -361,7 +361,7 @@ pub fn View.rfft<T: Element + Copy + std.Storable>(v: View<T>, axis: i64 = -1) -
     let line: u64 = 0
     while line < lines {
         let s: u64 = if lines - line >= 4 { 4 } else { 1 }
-        let x = some_lines(a, line, s)
+        let x = line_group(a, line, s)
         if even {
             read_halves(x, s, size, mut w.re, mut w.im)
         } else {
@@ -404,7 +404,7 @@ pub fn Complex.irfft<T: Element + Copy + std.Storable>(z: Complex<T>, n: u64, ax
     let line: u64 = 0
     while line < lines {
         let s: u64 = if lines - line >= 4 { 4 } else { 1 }
-        let (x, y) = (some_lines(a, line, s), some_lines(b, line, s))
+        let (x, y) = (line_group(a, line, s), line_group(b, line, s))
         read_lines(x, s, count, mut w.re)
         read_lines(y, s, count, mut w.im)
         if even {
@@ -455,7 +455,7 @@ priv fn complex_fft<T: Element + Copy + std.Storable>(z: Complex<T>, axis: i64, 
     let line: u64 = 0
     while line < lines {
         let s: u64 = if lines - line >= 4 { 4 } else { 1 }
-        let (x, y) = (some_lines(a, line, s), some_lines(b, line, s))
+        let (x, y) = (line_group(a, line, s), line_group(b, line, s))
         read_lines(x, s, n, mut w.re)
         read_lines(y, s, n, mut w.im)
         transform(p, mut w, s, inverse)

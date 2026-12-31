@@ -148,6 +148,8 @@ compare-numerics: | build
 	$(PYTHON) validation/optimizers.py
 	blood build --release --frozen validation.sets.main -o build/sets-check
 	$(PYTHON) validation/sets.py
+	blood build --release --frozen validation.fourier.main -o build/fourier-check
+	$(PYTHON) validation/fourier.py
 	blood build --release --frozen validation.nan.main -o build/nan-check
 	$(PYTHON) validation/nan.py
 	blood build --frozen validation.files.main -o build/files

@@ -465,6 +465,44 @@ let own = v.histogram_edges([0.0, 1.0, 10.0, 100.0])?
 - `.Length`: zero bins, or fewer than two edges. `.NotFinite`: no range, and NaN or infinity among the values. `.InvalidBounds`: a reversed or
   nonfinite range, edges that decrease or are NaN, or so many bins that two edges would be the same number.
 
+## Fourier transforms
+
+A Fourier transform says how much of each frequency a signal holds. For n values x[j], number k of the result is the sum of
+x[j] × exp(-2πi j k / n). An inverse uses exp(+2πi j k / n) and divides by n. These are the default rules of `np.fft`.
+
+Blood has no complex numbers, so they come as two tensors of the same shape in a `hematite.Complex`: `re` holds the real parts and `im` the imaginary parts.
+
+```blood
+let z = x.rfft()?
+let strength = z.re.view().hypot(z.im.view())?
+let hertz = Tensor.rfftfreq<f64>(n, 0.01)?
+let back = z.irfft(n)?
+```
+
+| Call | Result |
+|---|---|
+| `x.rfft(axis)?` | The transform of real values, a `Complex`. The axis gets n / 2 + 1 numbers, rounded down. The others would only repeat these. |
+| `z.irfft(n, axis)?` | Real values again, a tensor with n values along the axis |
+| `z.fft(axis)?`, `z.ifft(axis)?` | The transform of complex values and its inverse, each a `Complex` of the same shape |
+| `Tensor.rfftfreq(n, spacing)?` | The frequency of each number from `rfft`. With the seconds between two values as `spacing`, these are hertz. |
+| `Tensor.fftfreq(n, spacing)?` | The same for `fft`. The second half holds the negative frequencies. |
+
+- The axis is the last unless you give it. `spacing` is 1 unless you give it.
+- **Your own complex values.** Write `Complex { re, im }` with two tensors. For a view, call `to_tensor()` first.
+- **`irfft` needs n**, because the numbers for 8 and for 9 values have the same shape. The axis must have exactly n / 2 + 1 numbers. NumPy cuts off
+  or fills up with zeros instead. The imaginary part of the first number, and for even n of the last, does not count, as in NumPy.
+- **Several axes.** Call one after the other: `x.rfft(1)?.fft(0)?` is `np.fft.rfft2(x)` for a matrix, and `z.ifft(0)?.irfft(n, 1)?` goes back.
+- **Any length** takes time proportional to n log n. Lengths with only small prime factors, such as 1000 or 1024, are the fastest. A prime factor above
+  100 makes a transform several times slower.
+- **Precision.** Everything is computed in f64 and rounded once, also for f32. In our tests, the error of each number was at most (2 + log2(n)) × 2^-53 times the
+  root of the summed squares of the n values in f64, and 4 × 2^-24 times that root in f32. Small numbers next to large ones therefore have fewer correct digits.
+- **Layouts.** Every layout of the same values gives the same bits, and a line gives the same bits alone and among others.
+- **NaN and infinity.** One of them makes every number of its own line NaN, and changes no other line. A line of one value is returned as it is.
+  If the values are finite but a sum overflows, the result is infinite or NaN there.
+- **Memory.** Besides the result, a call needs a few buffers of the length of a line, for up to four lines at once.
+- `.EmptyInput`: no values along the axis, or n is 0. If another axis is empty, so is the result. `.Length`: `irfft` with a wrong number of numbers.
+  `.Rank` or `.Broadcast`: `re` and `im` have different shapes. `.InvalidBounds`: a `spacing` that is 0, NaN or infinite. `.Axis` and `.ShapeOverflow` as elsewhere.
+
 ## NumPy files
 
 `Tensor.from_npy(bytes)?` reads one array and `v.to_npy()?` writes one. The

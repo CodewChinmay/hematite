@@ -2485,3 +2485,89 @@ An independent reviewer, another coding agent, tried to break everything that is
   `rtol = 1.5`. NumPy 2.6.0 does the same. We kept it and documented it.
 
 The reviewer also ran 4,096 cases each against f32 column sums, math lanes, views with five axes, extremes, `einsum`, histograms and sets, without a difference.
+
+## Fourier transforms (#159)
+
+New: `View.rfft`, `Complex.irfft`, `Complex.fft`, `Complex.ifft`, `Tensor.rfftfreq` and `Tensor.fftfreq`. **No existing result changed.** An early note in this log
+left Fourier transforms out. NumPy users expect them, so issue #159 changed that. The `fourier` package of
+[blood-numerics](https://github.com/gamenerds/blood-numerics) also has cosine, sine and Hankel transforms.
+
+### Decisions
+
+- **A struct of two tensors for complex numbers.** We compared three ways:
+  - A last axis of length 2 keeps everything in one array. But then the axis numbers of the data shift by one, `x.mul(y)` silently does something other than a
+    complex product, and each use of the real parts starts with `select(-1, 0)`.
+  - Methods on two views, such as `re.fft(im, axis)`, take any layout. But every step of a chain has to name both results of the step before.
+  - With `Complex { re, im }`, `x.rfft(1)?.fft(0)?` is a transform over two axes, and `z.re.view()` offers every method of a view. A view with steps has to be copied first.
+- **`irfft` always needs n**, and refuses a wrong number of numbers. NumPy guesses an even n, which returns 8 values for a signal of 9.
+- **Passes of Stockham's method** for the factors 4, 2, 3 and 5, and one pass for any other prime up to 97. Its results need no sorting, and s lines side by side look like
+  the later passes of one line. So four lines are transformed at once with the same steps, and the same bits, as one line alone.
+- **Bluestein's method** for longer primes. It makes a convolution of the shortest length of the form 2^a, 3 × 2^a, 5 × 2^a, 9 × 2^a or 15 × 2^a that is long enough.
+- **Real values of even length** use a complex transform of half the length. Odd lengths use a full one, which costs up to twice as much.
+- **Roots.** j / n is reduced with whole numbers to an eighth of a turn. The angle is kept in two f64 and goes to the series of `sin` and `cos`. No root is a product of
+  others, so long tables are as exact as short ones: every root that we checked is within one unit in the last place. k² in Bluestein's method is reduced modulo 2n in whole numbers.
+- **f64 for f32 input.** One kernel is enough, and each result is an accurate f64 number that is rounded once.
+- **NaN and infinity fill their line.** What NumPy returns depends on its algorithm. Every value reaches the first sum, so a line is searched only if that sum is not finite.
+- **`@overflow(wrap)`** on the passes and copies saves the overflow check of each index. Every access is still checked against the bounds.
+
+### Accuracy
+
+Largest error of one number, in units of 2^-53 or 2^-24 times the root of the summed squares of the line. The reference sums whole numbers of 200 bits. For n from 7919 on, 40 numbers
+of each result are checked.
+
+| n | Type | `fft` | NumPy | `ifft` | NumPy |
+|---:|---|---:|---:|---:|---:|
+| 1009 | f64 | 9.1 | 11.9 | 8.6 | 13.3 |
+| 1024 | f64 | 5.7 | 5.5 | 5.7 | 6.0 |
+| 1155 | f64 | 6.8 | 8.4 | 5.7 | 8.9 |
+| 10007 | f64 | 7.3 | 9.4 | 9.6 | 7.9 |
+| 65536 | f64 | 5.6 | 8.6 | 4.0 | 7.6 |
+| 1009 | f32 | 1.6 | 1.6 | 1.7 | 11.8 |
+| 1024 | f32 | 1.4 | 1.4 | 1.4 | 4.7 |
+| 1155 | f32 | 1.6 | 1.6 | 1.6 | 7.0 |
+| 10007 | f32 | 0.8 | 0.8 | 1.2 | 10.8 |
+| 65536 | f32 | 1.4 | 1.4 | 1.0 | 4.9 |
+
+In f32, NumPy's `fft` has our error and its `ifft` a much larger one. We think that it computes only the inverse in f32.
+
+### Time
+
+Median microseconds of 15 samples on an Apple M4 with Blood 0.0.28 and NumPy 2.6.0, on normal values and one thread. Each call also computes the roots.
+[fourier.py](../benchmarks/fourier.py) prints these numbers.
+
+| Shape | Axis | Type | `rfft` | NumPy | `irfft` | NumPy | `fft` | NumPy | `ifft` | NumPy |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1024 | 0 | f32 | 3.0 | 4.4 | 2.9 | 4.0 | 4.3 | 5.8 | 4.3 | 5.6 |
+| 4096 | 0 | f32 | 13.2 | 12.0 | 13.1 | 10.6 | 19.4 | 20.6 | 19.4 | 17.8 |
+| 1000 | 0 | f32 | 3.0 | 4.4 | 3.0 | 4.1 | 4.8 | 6.1 | 4.9 | 5.9 |
+| 1009 | 0 | f32 | 26.8 | 29.4 | 27.0 | 27.9 | 26.8 | 29.3 | 26.8 | 27.9 |
+| 1048576 | 0 | f32 | 5,852.9 | 4,765.5 | 5,687.9 | 3,438.6 | 11,170.3 | 13,955.0 | 11,079.8 | 10,907.0 |
+| 1024 × 1024 | 1 | f32 | 1,485.0 | 1,322.9 | 1,423.2 | 990.8 | 2,559.4 | 2,927.5 | 2,573.2 | 1,175.4 |
+| 1024 × 1024 | 0 | f32 | 2,049.5 | 3,574.0 | 2,011.6 | 2,298.0 | 3,929.2 | 6,383.3 | 3,991.8 | 3,177.6 |
+| 1024 | 0 | f64 | 3.1 | 3.7 | 3.0 | 3.9 | 4.4 | 5.0 | 4.4 | 5.6 |
+| 4096 | 0 | f64 | 13.4 | 10.6 | 13.5 | 11.3 | 19.8 | 18.7 | 19.8 | 20.7 |
+| 1000 | 0 | f64 | 3.0 | 3.9 | 3.0 | 4.1 | 5.0 | 5.2 | 5.0 | 5.9 |
+| 1009 | 0 | f64 | 26.4 | 28.9 | 26.8 | 29.2 | 26.5 | 28.5 | 26.6 | 28.9 |
+| 1048576 | 0 | f64 | 5,858.9 | 4,114.6 | 5,865.2 | 5,349.7 | 11,254.3 | 13,641.1 | 11,205.0 | 12,487.4 |
+| 1024 × 1024 | 1 | f64 | 1,458.2 | 1,100.5 | 1,423.9 | 1,616.2 | 2,896.2 | 2,389.2 | 2,888.8 | 2,560.2 |
+| 1024 × 1024 | 0 | f64 | 2,638.2 | 2,889.6 | 2,616.2 | 3,872.0 | 5,423.3 | 5,575.6 | 5,411.0 | 5,775.8 |
+
+- **The aim of at most twice NumPy's time** is met in 55 of these 56 cases. The f32 `ifft` of 1024 × 1024 values along the last axis takes 2.1 to 2.2 times as long.
+  A kernel in f32 could change that, at the cost of the accuracy above.
+- **Other lengths** in f64, one line: 60 values take a third of NumPy's time or less, and 999, 2310 and 8191 at most 1.5 times. **Missed for real values of odd length:** 3.2 to 3.4
+  times for 2187 = 3^7 and 3125 = 5^5, 2.2 for 9409 = 97², and 3.9 for 9797 = 97 × 101. For complex values these four take 1.2 to 1.9 times as long as in NumPy.
+
+### What did not work
+
+- **Passes of eight** instead of four made 4,096 values 1.4 times slower and 2^20 values up to 1.6 times. We think that eight complex values and their roots need more registers than there are.
+- **One general pass for all factors** took 1.3 times as long for 1024 × 1024 values as the pass written out for four, because it copied small arrays for each group.
+- **Bluestein's method from 37 on** took 38 microseconds for 999 = 27 × 37. A direct pass for 37 takes 9.
+
+### Tests
+
+All four transforms of every length from 1 to 200 are compared with direct sums, in f64 and f32, and so are 211, 422, 961, 1009, 1024, 1155 and 1369. Generated tests cover round trips, linearity,
+Parseval's theorem, and views with steps in both directions and in another order of the axes, against each line alone. NaN and both infinities are tried at every position of 13 lengths.
+`validation/fourier.py` compares 312 arrays with NumPy and 12 with exact sums.
+We planted 23 faults. At first the tests missed four that matter: a square that is a multiple of 2n, first at n = 20402, which would have read outside of a list; a lost second half of the angle;
+and imaginary parts that do not count but made an overflowing line NaN, at either end. Each now has a test. One more fault changes nothing: it compared `>` instead of `>=` with a prime that is
+never reached.
