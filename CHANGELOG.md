@@ -6,6 +6,8 @@
 
 - `log_softmax` and `cross_entropy` for arrays and graphs. Both are safe for large scores.
 - `Graph.relu`, with slope zero at zero.
+- `Graph.layer_norm` over the last axes, with the formula of PyTorch. Learned scales and shifts are ordinary weights.
+- `Graph.dropout`, with a random generator that you pass in. Leave the call out to predict.
 - `GradientDescent`, with optional momentum, and `Adam`. One optimizer updates all weights of a model in place, with the same steps as
   `torch.optim`. A refused step, such as one with a NaN gradient, changes nothing.
 - `NamedTensor`, a name and a tensor. A model is a list of them.

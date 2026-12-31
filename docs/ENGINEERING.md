@@ -746,3 +746,28 @@ gradient descent, with a loss that uses `cholesky` and `solve`. The data is synt
 - **Deliberate faults.** 28 in a copy. The tests caught 26 at first. An end before its start was missed and has a test now. The last one, ignoring a third
   offset, changes nothing, because the JSON reader then refuses the next field.
 - **Failed attempts.** Only compiler refusals: helper names that other files of the package already use, and `max` on a `u64`.
+
+## 2026-12-31 · Dropout and layer normalization
+
+`Graph.dropout` and `Graph.layer_norm` in [layers.blood](../layers.blood). Both use existing graph operations, so there is no new step or rule.
+
+- **Dropout is `where` and a division.** The fixed mask already gives dropped elements a gradient of exactly zero, also behind an infinite or NaN
+  slope. A product with zeros and ones would turn a dropped NaN into NaN.
+- **One random number per element, also at rate 0.** The numbers after the call then do not depend on the rate. The draw is f64 for both element types, so
+  both drop the same positions.
+- **Layer normalization removes a constant first.** Each group is shifted by its rounded mean, and then its remaining mean is subtracted in the graph. The
+  result does not depend on the shift, so the shift needs no gradient. Without it, the f32 group `[2^23, 2^23 + 1, 2^23 + 1, 2^23 + 1]` has a rounded
+  mean of 2^23 + 1 and becomes about `[-2, 0, 0, 0]` instead of `[-1.73, 0.58, 0.58, 0.58]`.
+- **Wide groups are scaled.** Beyond half a range of 1e15, a group is multiplied by a power of two and epsilon by its square, so squares stay finite.
+  Groups with the largest numbers of both types have finite values and slopes.
+- **Scale and shift are left to `mul` and `add`,** because weights are ordinary nodes. **Epsilon must be above zero,** as in Adam. PyTorch accepts zero and
+  gives NaN for a constant group. No new error variants.
+- **No `View.layer_norm`.** The contract asks for arrays and graphs only for scores and images. A graph without `gradient` predicts, with the same bits
+  as training.
+- **NumPy.** 704 groups in 48 arrays, half in each type, against closed formulas for the value, the slope and the second derivative. The largest errors, relative to the
+  sum of the absolute terms, are 4.8e-16 in f64 and 1.3e-7 in f32. The limits are 1e-12 and 1e-5. 144 dropout cases agree within 8 machine epsilons.
+  PyTorch itself was not run.
+- **Fraction dropped.** Over 60,000 elements at rates 0.1, 0.5 and 0.9, it is within five standard deviations of the rate.
+- **Deliberate faults.** 27, among them a wrong sign, missing factors, the wrong axes and the sample variance. The Blood tests caught 24 at first. Missed were two errors in the scaling
+  of epsilon and a shift far from the mean. Two new tests catch them. The NumPy comparison caught 12.
+- **Failed attempts.** Only compiler refusals in the tests and the comparison: needless conversions, a view used after a move, and a graph call inside another call's arguments.

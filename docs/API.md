@@ -344,6 +344,8 @@ higher derivatives.
 of each element and zero. Its slope is zero at zero, and an element it switches off has gradient zero, even behind an infinite
 or NaN slope. A NaN stays NaN and passes its slope through.
 
+`layer_norm(x, axes, epsilon)` and `dropout(x, rate, mut rng)` are described in [layers for training](#layers-for-training).
+
 `reshape(x, shape)`, `permute(x, order)`, `transpose(x)`, `broadcast_to(x, shape)`, `slice(x, axis, s)` and
 `take(x, axis, positions)` work like the array methods, and `concatenate(nodes, axis)` and `stack(nodes, axis)` like the
 functions. They return the same errors. Each one copies its result, so a strided input is never a problem.
@@ -453,6 +455,43 @@ for _ in 0..1000 {
 `g.inputs(weights)` copies every weight into the graph and returns the nodes in the same order. `g.values(nodes)?` borrows the arrays
 behind several nodes.
 
+### Layers for training
+
+A hidden layer with layer normalization, a learned scale and shift, and dropout. `scale` holds ones and `shift` zeros at the start, with
+one value for each column of `h`.
+
+```blood
+let rng = std.rand.seeded(1)
+// In each training step:
+let h = g.matmul(g.input(x.view()), w[0])?
+let level = g.add(g.mul(g.layer_norm(h)?, w[1])?, w[2])?
+let kept = g.dropout(g.relu(level)?, 0.1, mut rng)?
+```
+
+`g.layer_norm(x, axes, epsilon)?` treats the last `axes` axes as one group, by default only the last. It subtracts the mean of the group and
+divides by sqrt(variance + epsilon). This is `torch.nn.functional.layer_norm` over the same axes, with the population variance and the same
+default epsilon of 1e-5.
+
+- **Scale and shift** are ordinary weights. Use `mul` and `add`, as above.
+- **Constant groups** become exactly zero, and so does a group of one element.
+- **Large values are safe.** A group may span the whole range of its element type, and small differences between large values keep their digits.
+- **NaN and infinity** make their whole group NaN and leave the others alone.
+- **Refused:** `axes` of 0, and an epsilon that is not finite and above 0 in the element type, give `InvalidBounds`. More axes than `x` has give
+  `Rank`. An empty `x` gives an empty result.
+
+`g.dropout(x, rate, mut rng)?` sets each element to 0 with probability `rate` and divides the others by `1 - rate`, like PyTorch in training mode.
+
+- **Predicting.** There is no training switch. Leave the call out.
+- **Randomness.** Each element takes one number from your generator, in row-major order and also at rate 0. So the same seed gives
+  the same choice in f32 and f64, and a changed rate does not move the random numbers that follow.
+- **Dropped elements** have gradient zero, even when the element or the slope behind it is infinite or NaN.
+- **Refused:** a rate below 0, a rate of 1 or more, and NaN give `InvalidBounds`. The generator then stays where it was.
+
+To predict with the same bits as in training, use a graph for the prediction too and never call `gradient`. There is no array
+version of `layer_norm`.
+
+### Optimizers
+
 | Optimizer | Same steps in PyTorch |
 |---|---|
 | `GradientDescent.new(weights, rate, momentum)?` | `torch.optim.SGD(weights, lr=rate, momentum=momentum)`. The momentum defaults to 0. |
@@ -504,7 +543,7 @@ A project that also uses its `linalg` package directly must pick the same versio
 |---|---|
 | `.ShapeOverflow` | Capacity of the requested shape, including nonzero dimensions of empty shapes |
 | `.Length` | Expected and actual element counts for a shape, or numbers of weights or gradients for an optimizer |
-| `.Rank` | Number of indices, minimum matrix rank or target broadcast rank |
+| `.Rank` | Number of indices, minimum matrix rank, target broadcast rank or axes of `layer_norm` |
 | `.Axis`, `.Index` | Signed axis or coordinate outside its domain |
 | `.Permutation`, `.ZeroStep` | Repeated, missing or invalid axis, or a zero slice step |
 | `.NonContiguous` | A reshape would require an element copy |
@@ -519,7 +558,7 @@ A project that also uses its `linalg` package directly must pick the same versio
 | `.UnknownNode`, `.NotOneValue` | A node that the graph does not have, or a loss that holds more or less than one value |
 | `.EmptyInput`, `.JoinShape` | Joining no arrays or checking a gradient at an empty input, or joining arrays whose other axes differ |
 | `.NotSingleton` | Squeezing an axis whose size is not one |
-| `.InvalidBounds` | NaN or reversed bounds in `clip`, a nonfinite end in `linspace`, a negative or NaN tolerance, or an optimizer setting outside its range |
+| `.InvalidBounds` | NaN or reversed bounds in `clip`, a nonfinite end in `linspace`, a negative or NaN tolerance, an optimizer setting outside its range, or a setting of `layer_norm` or `dropout` outside its range |
 | `.DegreesOfFreedom` | Too few samples for the requested `ddof` |
 | `.InvalidNpy`, `.UnsupportedNpy` | Damaged NumPy data, or a valid format this version does not read |
 | `.InvalidSafetensors`, `.UnsupportedSafetensors` | A damaged safetensors file or names that it cannot hold, or an element type, rank or header size that this version does not read |
