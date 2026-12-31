@@ -1811,3 +1811,73 @@ These 27 faults made a test fail: in `pow`, a missing low part of 1/3, half of a
 low part and a range up to 720. In the others, no correction in `log1p` (both types), a lost sign of zero (`log1p` and `tan`), values below -1, wrong quadrants (three),
 no error of the cosine, a wrong shift, a lost remainder in f32 `log`, ranges that are too wide (two), a missing low part of ln(2) or π/2, wrong tails (three),
 scalar results from the wrong value (two), a lost mark for unusual lanes and a wrong coefficient. At first three passed. Fixed bits for large exponents and inputs near 88 now catch them.
+
+## Whole variances in lanes, and new results written once
+
+`variance()` and `stddev()` over a whole array read the values three times in order and divided every value twice. From 64 values on they now use
+the lanes of `sum()`. Statistics along an axis and covariances are unchanged.
+
+- **Two passes.** The first is the lane sum. It gives the mean as two f64 numbers, because one f64 is too coarse for values such as
+  2^53 and 2^53 + 2. The second adds the squared distances from that mean. f64 lanes are compensated in both passes.
+- **Range.** The squares are not scaled. If their sum is not finite, or below 1e-280, the values go through the old route, which scales them first.
+  So a standard deviation is still finite when the variance overflows, and NaN and infinities still give NaN.
+- **Equal values.** If every squared distance is zero and the mean is above 1e-100 in size, all values are the same and the variance is zero.
+  Smaller means take the old route, because there a square can also be zero by underflow.
+- **Fewer than 64 values** keep the bits of v0.5.1.
+
+`scale`, `shift` and other arithmetic between dense values and one number wrote zeros to the result, and then the values. Now they copy 1024 values at a time
+and update each block while it is in the cache. Two dense arrays of the same shape do this with up to 1024 values. The bits did not change.
+
+### Times
+
+Median time in µs per call on an Apple M4 with Blood 0.0.28, one thread: the smaller median of two runs with 11 samples each for both versions, and the median of 11 samples for NumPy 2.6.0.
+The times include making the views. The load average was 5.8 to 9.3 from earlier work, but nothing else used a processor at that time.
+
+| Function | n × n | Type | v0.5.1 | New | NumPy |
+|---|---:|---|---:|---:|---:|
+| `stddev` | 8 | f32 | 0.236 | 0.086 | 4.511 |
+| `stddev` | 8 | f64 | 0.228 | 0.105 | 3.539 |
+| `stddev` | 1024 | f32 | 3,050 | 227 | 355 |
+| `stddev` | 1024 | f64 | 2,890 | 562 | 499 |
+| `stddev`, transposed | 1024 | f32 | 7,785 | 1,609 | 353 |
+| `stddev`, transposed | 1024 | f64 | 7,924 | 1,723 | 500 |
+| `scale` | 8 | f32 | 0.138 | 0.086 | 0.323 |
+| `scale` | 8 | f64 | 0.159 | 0.095 | 0.265 |
+| `scale` | 1024 | f32 | 190 | 135 | 70 |
+| `scale` | 1024 | f64 | 381 | 247 | 139 |
+| `add` | 8 | f32 | 0.103 | 0.099 | 0.169 |
+| `add` | 8 | f64 | 0.115 | 0.104 | 0.178 |
+
+`variance` takes the time of `stddev`. `scale` still takes 1.8 to 1.9 times NumPy's time for large arrays: copying alone takes about 115 of the 247 µs.
+`is_finite` and `convert` were already faster on `main` than in v0.5.1, and did not change here: `is_finite` takes 55 µs in f32 and 105 in f64 for 1024 × 1024 values, 1.3 and 1.4 times NumPy's time.
+
+### Accuracy
+
+A temporary program compared both versions with exact fractions, on 1,086 arrays of each type with 64 to 1,000,001 values: normal, spread over
+30 powers of ten, beside offsets up to 1e8, a spread of a few last digits, an outlier in front, one value that differs and all values equal.
+
+- **f64.** The largest error of a variance was 2.47 units in the last place, and 2.34 before. For a standard deviation it was 1.46, and 1.95 before.
+- **f32.** Every result was correctly rounded, before and now.
+- Equal values gave exactly zero.
+
+### What did not work
+
+- **Copying and updating blocks for two large arrays.** `add` took 1.09 to 1.25 times as long from 128 × 128 values on, so these still fill the result first.
+- **A block of repeated values for `scale`.** It takes the shorter loop for two dense rows, but was no faster, and 8 × 8 took 10% longer.
+- **Broadcasting without expanded strides.** It saves two allocations for each call, but finding each row took longer: adding a row to 128 × 128 values took 1.23 to 1.36 times as long.
+- **Skipping the shape checks for equal shapes.** It saved about 4% on 8 × 8. The path for small arrays skips them too and saves more.
+- **A limit on the spread beside the mean.** It sent values that differ in the last digits to the old route. No test or measurement needed it.
+
+### Where the time of a small call goes
+
+An 8 × 8 `x.view().add(y.view())` makes six allocations: the shape and the strides of both views, and the shape and the values of the result. Two views alone take
+about 48 ns of 109. Removing those needs views that store a few axes without an allocation, which changes `Layout` for every file. We left that out.
+
+### Tests
+
+The generated test for sums now also compares the squares with scalar lanes, bit for bit, and variances and deviations between six layouts. New tests cover exact variances beside 2^53,
+equal values, overflow, underflow and a NaN or infinity at every position. Results in blocks are compared with one row at the ends of blocks.
+`validation/compare.py --science` has larger arrays beside 1e16, and `validation/single.py` whole variances and deviations.
+
+Of 15 faults in the lanes and the statistics that could change a result, the tests first missed three: a limit of 65 values, no check for overflow, and the limit on the spread, which
+was not needed. The other two now fail. Six more faults were in the blocks. Five made a test fail, and one showed an offset that was never used, and the offset is gone.

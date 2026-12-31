@@ -11,6 +11,8 @@
   they take between a sixth and three fifths of the time.
 - `exp`, `log`, `sin` and `cos` compute f32 arrays in f32, eight values at a time, and take less than half the time. The limit of one unit in the last
   place stays. The results were almost always the nearest f32 value before. Now the last digit can differ.
+- `variance` and `stddev` of a whole array use the lanes of `sum`. With 1024 × 1024 values they take about a thirteenth of the time in f32 and a fifth
+  in f64. The last digit of a result can change. `scale` and `shift` take about two thirds of the time.
 
 ## v0.5.1 · Faster math
 

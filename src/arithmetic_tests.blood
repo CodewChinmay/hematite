@@ -391,3 +391,44 @@ test "scale and shift keep reversed and negative-stride order" {
     assert every_other.scale(-1.0)?.into_vec() == [-5.0, -3.0, -1.0]
     assert every_other.shift(1.0)?.into_vec() == [6.0, 4.0, 2.0]
 }
+
+// The result in blocks against one row over the whole array, at the ends of blocks and vectors.
+priv fn check_blocks<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    let special = [0.0f64, -0.0, std.f64.NAN, std.f64.INFINITY, std.f64.NEG_INFINITY, 1e300, 1e-300]
+    for n in [0u64, 1, 1023, 1024, 1025, 2048, 2049 + t.pick(1100), t.pick(70)] {
+        let rng = std.rand.seeded(t.pick(1000000))
+        let a = Tensor.normal<T>([n + 3], mut rng)?
+        let b = Tensor.normal<T>([n + 3], mut rng)?
+        for k in 0..n / 9 { a.data[t.pick(n + 3)] = Element.narrow<T>(special[k % special.len()]) }
+        let part = Slice { start: .Some(2), stop: .Some(-1) }
+        let x = a.view().slice(0, part)?
+        let y = b.view().slice(0, part)?
+        let one = b.view().slice(0, Slice { start: .Some(1), stop: .Some(2) })?
+        let number = one.select(0, 0)?
+        for op in [Binary.Add, Binary.Sub, Binary.Mul, Binary.Div] {
+            for other in 0..3 {
+                let z = if other == 0 { y.slice(0, Slice {})? } else if other == 1 { one.slice(0, Slice {})? } else { number.broadcast_to([])? }
+                let want = Tensor.zeros<T>([n])?
+                x.apply_into(op, z, mut want)?
+                let got = combine(x, op, z)?
+                assert got.shape() == [n]
+                assert apply_bytes(got.as_slice()) == apply_bytes(want.as_slice())
+            }
+        }
+    }
+}
+
+test "new results have the bits of one row at every block edge" (seed: u64, mut t: std.Tape) {
+    check_blocks<f64>(mut t)?
+    check_blocks<f32>(mut t)?
+}
+
+test "one number beside an array keeps the larger rank" {
+    let a = Tensor.ones<f64>([2])?
+    let one = Tensor.ones<f64>([1, 1])?
+    assert a.view().add(one.view())?.shape() == [1, 2]
+    assert one.view().add(a.view())?.shape() == [1, 2]
+    let none = Tensor.zeros<f64>([0])?
+    assert none.view().add(one.view())?.shape() == [1, 0]
+    assert none.view().add(one.view().select(0, 0)?)?.shape() == [0]
+}

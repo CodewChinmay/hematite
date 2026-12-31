@@ -307,6 +307,10 @@ column has zero variance and NaN correlations. Default products are
 compensated. The BLAS versions can differ in the last digits, but their
 diagonal is identical.
 
+`variance` and `stddev` over at least 64 values add in the lanes of `sum()`, for the mean and for the squared distances from it. Every
+layout of the same values gives the same bits. In f64 the lanes are compensated. The last digits can differ from Hematite v0.5.1 or older,
+and from `variance_axis` or `stddev_axis` over the same values. If the squares overflow or underflow, the values are scaled and added in order as before.
+
 ## Positions, differences and running totals
 
 `v.argmin()?` and `v.argmax()?` return a flat row-major position as u64.

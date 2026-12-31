@@ -8,10 +8,10 @@ import numpy as np
 from oracles import case, operand, ZERO
 
 
-def offset_variance(rng, ddof):
+def offset_variance(rng, ddof, count):
     # The correctly rounded binary64 mean can be farther from the exact
     # mean than the distance between observations. Keep exact residuals.
-    data = 1e16 + 2.0 * rng.integers(-40, 41, int(rng.integers(3, 32)))
+    data = 1e16 + 2.0 * rng.integers(-40, 41, count)
     xs = [Fraction(float(x)) for x in data]
     mean = sum(xs) / len(xs)
     v = sum((x - mean) ** 2 for x in xs) / (len(xs) - ddof)
@@ -105,7 +105,9 @@ def scientific_cases(seed, rounds):
         for suffix in ("", "_blas"):
             yield case("cov" + suffix, a, cov, params=[ddof], check="close")
             yield case("corr" + suffix, a, corr, check="close")
-        yield from offset_variance(rng, ddof)
+        # Whole arrays take another path from 64 values on.
+        for count in (3 + choose(29), 64 + choose(200)):
+            yield from offset_variance(rng, ddof, count)
 
     # Exercise singleton, constant and nonfinite columns on both products.
     with np.errstate(all="ignore"):
