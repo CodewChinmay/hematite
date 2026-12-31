@@ -3,7 +3,7 @@
 To use Hematite in another project, read [the skill](skills/hematite/SKILL.md).
 To change Hematite itself, read this file, [the roadmap](docs/ROADMAP.md) and
 [the v0.5 contract](docs/ACCEPTANCE-v0.5.md), which keeps the [v0.4](docs/ACCEPTANCE-v0.4.md), [v0.3](docs/ACCEPTANCE-v0.3.md), [v0.2](docs/ACCEPTANCE-v0.2.md) and [v0.1](docs/ACCEPTANCE.md) guarantees.
-Public numerical code belongs in the root Blood package. Keep executable
+Public numerical code belongs in the root Blood package, whose files are in [src](src). Keep executable
 hosts and native FFI in separate workspace members. Check API changes
 against [the examples](examples) and the [consumer tests](Makefile).
 A new public function needs a `///` description and a place in
@@ -28,7 +28,7 @@ Replay oracle failures using the seed, round count and case index emitted
 by [the validator](validation/compare.py). Add a failing case as a Blood
 regression before fixing a kernel.
 
-Keep checked shape creation in tensor.blood, slice invariants in
+In `src`, keep checked shape creation in tensor.blood, slice invariants in
 view.blood, and broadcasting in broadcast.blood. For kernel edits
 test empty shapes, offsets, singleton and negative strides, SIMD tails,
 nonfinite values and output reuse. A SIMD path must keep the bits of the

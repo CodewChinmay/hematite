@@ -6,7 +6,8 @@ on:
     # Everything that can change a measured program. Other changes skip the job.
     paths:
       - '*.blood'
-      - '!*_tests.blood'
+      - 'src/**'
+      - '!src/*_tests.blood'
       - package.lock
       - 'benchmarks/*.blood'
       - benchmarks/run.py
