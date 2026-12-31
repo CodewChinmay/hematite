@@ -29,6 +29,8 @@
 
 **Upgrading from v0.4.0**
 
+- Array and graph `exp` now process four values at once. Results can differ from v0.4.0 in the last bit.
+  The error limit is one unit in the last place. Gradients that use `exp` can also change.
 - If you `match` every variant of `hematite.Error`, add `InvalidSafetensors`, `UnsupportedSafetensors` and `WindowSize`.
 
 ## v0.4.0 · Automatic differentiation

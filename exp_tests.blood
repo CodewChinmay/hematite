@@ -1,0 +1,67 @@
+namespace hematite
+
+priv fn check_exp_layout<T: Element + Copy + std.Storable>(v: View<T>) {
+    let dense = v.to_tensor()
+    let expected = dense.view().exp()
+    let actual = v.exp()
+    assert std.slice.eq(v.shape(), actual.shape())
+    for i in 0..v.len() {
+        let x = Element.wide<T>(flat(v, i))
+        let y = Element.wide<T>(Element.narrow<T>(exp_one(x))).to_bits()
+        assert Element.wide<T>(expected.as_slice()[i]).to_bits() == y
+        assert Element.wide<T>(actual.as_slice()[i]).to_bits() == y
+        if !(x.abs() <= 708.0) || Element.size<T>() == 4 {
+            assert y == Element.wide<T>(Element.narrow<T>(x.exp())).to_bits()
+        }
+    }
+}
+
+priv fn check_exp_slices<T: Element + Copy + std.Storable>(v: View<T>) fails { Error } {
+    let offset = v.slice(0, Slice { start: .Some(1) })?
+    check_exp_layout(offset)
+    check_exp_layout(offset.slice(0, Slice { step: -1 })?)
+    check_exp_layout(offset.slice(0, Slice { step: 2 })?)
+    check_exp_layout(offset.expand_dims(0)?.slice(0, Slice { step: -1 })?)
+}
+
+test "exp lanes tails and strided output agree with one value at a time" (seed: u64, mut t: std.Tape) {
+    let rng = std.rand.seeded(seed)
+    let n = 1 + t.pick(48)
+    let xs = Vec.with_capacity<f64>(n)
+    let edges: [f64; 12] = [std.f64.NAN, std.f64.INFINITY, std.f64.NEG_INFINITY, 710.0,
+        -746.0, -745.0, -709.0, -0.0, 709.782712893384, -103.0, 89.0, -104.0]
+    for i in 0..n {
+        xs.push(if i % 2 == 0 { rng.unit() * 1416.0 - 708.0 } else { edges[(i / 2 + seed % 12) % 12] })
+    }
+    let a = Tensor.from_vec<f64>([n], move xs)?
+    let b = a.view().convert<f64, f32>()
+    check_exp_slices(a.view())?
+    check_exp_slices(b.view())?
+}
+
+test "exp has fixed bits in mixed lanes and graph values" {
+    let a = Tensor.from_vec<f64>([9], [-427.4051224582964, 0.9631374562096802, -0.373803193272346,
+        272.78975326809996, -714.2285737787622, -746.0, 710.0, 0.0, 0.9631374562096802])?
+    let bits: [u64; 9] = [1829837897180624174, 4613081916843143960, 4604373184353928849,
+        6379198217545208828, 13203435048571, 0, 9218868437227405312, 4607182418800017408, 4613081916843143960]
+    let g = Graph.new<f64>()
+    let node = g.exp(g.input(a.view()))?
+    let y = a.view().exp()
+    for i in 0..9 {
+        assert y.as_slice()[i].to_bits() == bits[i]
+        assert flat(g.value(node)?, i).to_bits() == bits[i]
+    }
+    let empty = Tensor.zeros<f64>([0, 3])?
+    check_exp_layout(empty.view())
+}
+
+test "the expm1 slope recomputes the array exponential bit for bit" {
+    provide { Portable } {
+        let v = View.from_slice<f64>([5], [0.9631374562096802, -0.373803193272346, -50.0, 0.0, -37.06748868566763])?
+        let g = Graph.new<f64>()
+        let x = g.input(v)
+        let slope = g.gradient(g.sum(g.expm1(x)?)?, [x])?[0]
+        let y = v.exp()
+        for i in 0..5 { assert flat(g.value(slope)?, i).to_bits() == y.as_slice()[i].to_bits() }
+    }
+}

@@ -12,6 +12,7 @@ programs: examples compare consumer
 
 .PHONY: extended
 extended: | build
+	$(MAKE) check-exp EXP_COUNT=1000000
 	blood test --release --seeds 4096 --frozen
 	blood test --engine native --asan --frozen
 	blood test --engine native --guard=underflow --frozen
@@ -22,7 +23,7 @@ extended: | build
 
 # The parts are independent: `make -j4 verify` runs them side by side.
 .PHONY: check-docs check-lint check-debug check-release check-guard check-seeds
-check: check-docs check-lint check-debug check-release check-guard check-seeds
+check: check-docs check-lint check-debug check-release check-guard check-seeds check-exp
 
 # Public functions and types need a description, and functions a place in docs/API.md.
 # Snippets in docs/TRAINING.md must be copies of code in examples/letters.
@@ -148,3 +149,9 @@ benchmark: | build
 	$(PYTHON) benchmarks/run.py --baseline build/measure-v03 --science-baseline build/measure-science-v03
 	./build/measure-elements
 	./build/measure-products
+
+EXP_COUNT ?= 10000
+.PHONY: check-exp
+check-exp: | build
+	blood build --release --frozen validation.exp.main -o build/check-exp
+	$(PYTHON) validation/exp.py $(EXP_COUNT)
