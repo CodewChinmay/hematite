@@ -174,6 +174,8 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 | – | `np.nanmax(w)` | `w.nan_reduce(.Max)?` | As `nanmean`. Prefers +0. |
 | – | `np.nanvar(w)` | `w.nan_variance()?` | Divides by the count of numbers. Pass 1 for one less. For one axis, `nan_variance_axis`. |
 | – | `np.nanstd(w)` | `w.nan_stddev()?` | As `nanvar`. For one axis, `nan_stddev_axis`. |
+| – | `np.nanmedian(w)` | `w.nan_median()?` | Only NaN gives NaN, without a warning. Empty input gives an error. For one axis, `nan_quantile_axis(axis, 0.5)`. |
+| – | `np.nanquantile(w, 0.25)` | `w.nan_quantile(0.25)?` | As `nanmedian`. The default linear method only. For one axis, `nan_quantile_axis`. |
 | 96 | `np.percentile(a, 25)` | `a.quantile(0.25)?` | Fractions from 0 to 1, as `np.quantile`. The default linear method only. |
 
 ## Products and linear algebra

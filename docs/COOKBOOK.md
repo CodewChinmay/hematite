@@ -30,7 +30,7 @@ passing test with the same name in
 | parsing or writing `.npy` bytes | `Tensor.from_npy(bytes)?`, `x.to_npy()?` | exchange a NumPy file |
 | unpacking an `.npz` file of several arrays | `Tensor.from_npz(bytes, "x")?` for one, `hematite.from_npz(bytes)?` for all, `hematite.to_npz(arrays)?` | exchange several arrays in one NumPy file |
 | splitting lines of a CSV file and parsing each number | `Tensor.from_text<f64>(text, ',', 1)?` skips one header line, `x.to_text()?` writes | read and write a table as text |
-| a median or percentile that skips NaN | `x.select_where(x.is_finite())?.view().median()?`, also without infinities. For one column, start from `x.select(1, j)?` | median without missing values |
+| a median or percentile that skips NaN | `x.nan_median()?`, `x.nan_quantile(0.9)?`. For each column, `x.nan_quantile_axis(0, 0.5)?` | median without missing values |
 | softmax over each row | `x.log_softmax()?.view().exp()`. For a loss use `x.cross_entropy(classes)?`, not the logarithm of a softmax | row probabilities |
 | filling an array from a random generator | `Tensor.normal(shape, mut rng)?` | repeatable random start |
 

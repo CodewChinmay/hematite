@@ -1,4 +1,4 @@
-// Reductions that skip NaN, products and masks along an axis, for the arrays that nan.py sends. Reads NPY files, each preceded
+// Reductions and quantiles that skip NaN, products and masks along an axis, for the arrays that nan.py sends. Reads NPY files, each preceded
 // by its length as eight little-endian bytes, and writes results the same way.
 namespace validation.nan
 
@@ -37,6 +37,9 @@ fn answer<T: hematite.Element + Copy + std.Storable>(input: [u8], mut at: u64, m
         put(mut out, hematite.Tensor.scalar<T>(v.nan_stddev(ddof)?))?
     }
     put(mut out, hematite.Tensor.scalar<T>(v.product()))?
+    put(mut out, hematite.Tensor.scalar<T>(v.nan_median()?))?
+    let fractions = [0.0f64, 0.3, 0.5, 1.0]
+    for q in fractions { put(mut out, hematite.Tensor.scalar<T>(v.nan_quantile(q)?))? }
     let m = v.is_nan()
     for axis in 0..3i64 {
         for op in ops { put(mut out, v.nan_reduce_axis(axis, op)?)? }
@@ -45,6 +48,7 @@ fn answer<T: hematite.Element + Copy + std.Storable>(input: [u8], mut at: u64, m
             put(mut out, v.nan_stddev_axis(axis, ddof)?)?
         }
         put(mut out, v.product_axis(axis)?)?
+        for q in fractions { put(mut out, v.nan_quantile_axis(axis, q)?)? }
         put_mask(mut out, m.any_axis(axis)?)?
         put_mask(mut out, m.all_axis(axis)?)?
         put_counts(mut out, m.count_true_axis(axis)?)?

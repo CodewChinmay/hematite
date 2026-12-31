@@ -117,6 +117,8 @@ def operators():
         "np.nanmax(w)": np.nanmax(w),
         "np.nanvar(w)": np.nanvar(w),
         "np.nanstd(w)": np.nanstd(w),
+        "np.nanmedian(w)": np.nanmedian(w),
+        "np.nanquantile(w, 0.25)": np.nanquantile(w, 0.25),
         "np.prod(a)": np.prod(a),
         "np.prod(a, axis=0)": np.prod(a, axis=0),
         "np.any(n, axis=0)": np.any(n, axis=0),

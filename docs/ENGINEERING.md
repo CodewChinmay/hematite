@@ -2485,3 +2485,63 @@ An independent reviewer, another coding agent, tried to break everything that is
   `rtol = 1.5`. NumPy 2.6.0 does the same. We kept it and documented it.
 
 The reviewer also ran 4,096 cases each against f32 column sums, math lanes, views with five axes, extremes, `einsum`, histograms and sets, without a difference.
+
+## Quantiles that skip NaN, and faster products of columns (#162)
+
+For [#162](https://github.com/desboisGIT/hematite/issues/162). New on `View`: `nan_median`, `nan_quantile` and `nan_quantile_axis`. `product_axis` takes less time.
+**No existing result changed.**
+
+### Decisions
+
+- **The rule of #153.** `nan_` before the existing name, the same arguments, and NaN for a group of only NaN. A group without places still fails.
+- **One path for both forms.** `quantile` and `nan_quantile` copy a group, sort it and interpolate with the same code. With `nan_`, a NaN is not copied.
+  So without NaN the bits are equal, and with NaN they are those of `quantile` for the numbers that remain.
+- **Products are split only when needed.** Before, all products were split after 6 rows of f32 or 32 rows of f64. Now they are only tested there, and
+  split if one is below 2^-128 or above 2^255. From inside these limits, six f32 values cannot leave the range of f64. A split product starts again at
+  2^64, in the middle.
+- **Fewer tests per step in f64.** An overflow stays infinite or turns into NaN, so the end of the 32 rows shows it. Only an underflow can hide behind a later
+  factor. So we keep the smallest size, but no longer the largest.
+- **Only the column that failed is multiplied again,** not its three neighbours. This helps arrays with NaN.
+
+### Times
+
+Median µs of `product_axis(0)` on 1024 × 1024 normal values, on an Apple M4 with Blood 0.0.28 and NumPy 2.6.0, on one thread. Each number is the median of
+six runs with 9 calls each, old, new and NumPy in turn. Another program was running on the computer.
+
+| Type | NaN | Before | After | NumPy | After / NumPy |
+|---|---|---:|---:|---:|---:|
+| f32 | none | 187 | 136 | 69 | 1.97 |
+| f32 | 1% | 187 | 125 | 68 | 1.83 |
+| f64 | none | 309 | 176 | 138 | 1.28 |
+| f64 | 1% | 463 | 231 | 135 | 1.71 |
+
+- **The aim of at most twice NumPy's time is met,** in f32 without NaN only just. A single run can be above it.
+- **Slower for tiny f32 values.** If every value is near 1e-10, each test leads to a split, and a call takes about 260 µs instead of 183. In f64 such an array
+  takes 1.7 ms, as before, because every 32 rows underflow.
+
+[nan.py](../benchmarks/nan.py) now also times medians. One run, in ms:
+
+| Call | Over | NaN | f32 | NumPy f32 | f64 | NumPy f64 |
+|---|---|---|---:|---:|---:|---:|
+| `nan_median` | all | none | 11.9 | 7.8 | 11.8 | 8.3 |
+| `nan_median` | all | 1% | 11.2 | 8.6 | 11.6 | 8.1 |
+| `nan_quantile_axis(0, 0.5)` | axis 0 | none | 13.5 | 15.0 | 14.0 | 14.3 |
+| `nan_quantile_axis(0, 0.5)` | axis 0 | 1% | 13.4 | 15.8 | 13.9 | 16.2 |
+| `nan_quantile_axis(1, 0.5)` | axis 1 | none | 13.5 | 13.4 | 13.7 | 12.9 |
+| `nan_quantile_axis(1, 0.5)` | axis 1 | 1% | 13.1 | 14.5 | 13.6 | 14.3 |
+
+### What did not work
+
+Fastest of 400 calls in f32 without NaN, where NumPy takes 68 µs. Without any test the loop takes about 90 µs, but then it can overflow.
+
+- **A test for each vector, with a mask for zeros and NaN,** took 191 µs. Taking the smallest and the largest size of all 16 products took 164.
+- **The f32 loop in a function of its own** keeps the products in registers. Alone it gained little (157 µs). With two comparisons per vector in place of
+  the smallest and largest size it took 138, and with the limits of zeros and NaN opened instead of a mask 134.
+- **A fixed count of six rows,** to let the compiler unroll the loop, gained nothing.
+
+### Tests
+
+Quantiles are compared with the existing functions on the numbers that remain, in six layouts, with ties, infinities, both zeros and few or many NaNs.
+`validation/nan.py` compares them with NumPy, and leaves out quantiles where NumPy gives NaN because of an infinity. Products are compared with a loop that splits every factor, for
+sizes from the whole range. The old and the new kernel gave the same bits, NaN included, for 8,192 generated arrays of each type. We planted fourteen faults. At first
+the tests missed the limits for f32 and the count of six rows. They now have a test of their own, and all fourteen faults are found.
