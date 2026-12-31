@@ -239,6 +239,14 @@ test "the mean of large pixels does not overflow in f32 and keeps small terms" {
     assert big.view().mean_pool2d(2)?.as_slice() == big.as_slice()[0..1]
     let lost = conv_grid<f64>([1, 1, 2, 2], [1.0e16, 1.0, 1.0, -1.0e16])?
     assert lost.view().mean_pool2d(2)?.as_slice() == [0.5]
+    // The first row overflows before the second one can cancel it, so pixels are added in reading order.
+    let most = std.f64.MAX
+    let order = conv_grid<f64>([1, 1, 2, 2], [most, most, -most, -most])?
+    assert order.view().reduce(.Mean)? == std.f64.INFINITY
+    assert order.view().mean_pool2d(2)?.as_slice() == [std.f64.INFINITY]
+    let g = Graph.new<f64>()
+    let made = g.mean_pool2d(g.input(order.view()), 2)?
+    assert g.value(made)?.as_slice() is .Some(xs) && xs == [std.f64.INFINITY]
 }
 
 // sqrt has an infinite slope at 0, a NaN slope at NaN and 1/4 at 4.

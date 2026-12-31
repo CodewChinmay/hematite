@@ -171,6 +171,21 @@ let y = x.view().conv2d(filters.view(), 1, 1)?
 - `.Rank`: an array without four axes. `.Contraction`: different numbers of channels. `.ZeroStep`: a zero stride.
   `.WindowSize`: a filter without rows or columns, or larger than the padded image. `.ShapeOverflow`: a result, padding or patch matrix that is too large.
 
+`x.max_pool2d(size, stride)?` replaces each square of `size` by `size` pixels with its largest pixel, and `x.mean_pool2d(size, stride)?`
+with its mean. Without a stride the squares lie side by side.
+
+```blood
+let half = images.view().max_pool2d(2)?
+let dense = images.view().mean_pool2d(3, .Some(1))?
+```
+
+- Images are `[batch, channels, height, width]`. The result is `[batch, channels, down, across]`, with `down = (height - size) / stride + 1`
+  rounded down, and the same for `across`.
+- Rows and columns left over at the bottom and the right are dropped. There is no padding.
+- NaN in a square gives NaN. The maximum of -0 and +0 is +0. Means are compensated sums, rounded once. Both follow `reduce`.
+- Any view works. An empty batch gives an empty result. No `blas` provider is needed.
+- `.Rank`: an array without four axes. `.ZeroStep`: a stride of zero. `.WindowSize`: a size of zero, or larger than the image.
+
 ## Masks and selection
 
 `x.compare(op, y)?` broadcasts two views and returns a `hematite.Mask`.
@@ -370,6 +385,11 @@ or NaN slope. A NaN stays NaN and passes its slope through.
 
 `conv2d(x, filters, stride, padding)` gives the same bits and errors as the array method, and has gradients for the images and the
 filters. A pixel that no place uses has gradient zero, even behind an infinite or NaN slope. The gradient holds no copy of the patches.
+
+`max_pool2d(x, size, stride)` and `mean_pool2d(x, size, stride)` give the same bits and errors as the array methods. The largest pixel of
+a square gets its whole gradient. Of equal pixels the first in reading order gets it, as in `argmax`, but +0 counts as larger than -0. In a square with
+NaN it goes to the first NaN. This differs from `reduce_axis`, where equal elements share the gradient. A mean gives each pixel an
+equal part. Pixels that lost or were dropped have gradient zero, even behind an infinite or NaN slope.
 
 `layer_norm(x, axes, epsilon)` and `dropout(x, rate, mut rng)` are described in [layers for training](#layers-for-training).
 
@@ -572,13 +592,13 @@ A project that also uses its `linalg` package directly must pick the same versio
 | `.Length` | Expected and actual element counts for a shape, or numbers of weights or gradients for an optimizer |
 | `.Rank` | Number of indices, minimum matrix rank, target broadcast rank or axes of `layer_norm` |
 | `.Axis`, `.Index` | Signed axis or coordinate outside its domain |
-| `.Permutation`, `.ZeroStep` | Repeated, missing or invalid axis, a zero slice step, or a zero stride in `conv2d` |
+| `.Permutation`, `.ZeroStep` | Repeated, missing or invalid axis, a zero slice step, or a zero stride in `conv2d`, `max_pool2d` or `mean_pool2d` |
 | `.NonContiguous` | A reshape would require an element copy |
 | `.Broadcast` | Incompatible extents and their aligned output axis |
 | `.OutputShape` | Incorrect reused destination, even when element counts match, or a weight or gradient whose shape the optimizer does not expect |
 | `.EmptyReduction` | At least one empty group lacks an identity, or `cross_entropy` got no rows |
 | `.Contraction` | Unequal inner matrix dimensions, or images and filters with different numbers of channels |
-| `.WindowSize` | A filter without rows or columns, or larger than the padded image, with the image axis and both sizes |
+| `.WindowSize` | A filter without rows or columns, or larger than the padded image, or a pool of size zero or larger than the image, with the image axis and both sizes |
 | `.MaskShape` | A mask whose shape differs from the view it selects from |
 | `.NotSquare`, `.RightSide` | A matrix that must be square, or a right-hand side with the wrong number of rows |
 | `.NotFinite` | NaN or infinity given to a solver, in the input or loss of `check_gradient`, or in a gradient given to an optimizer |

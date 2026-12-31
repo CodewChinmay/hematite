@@ -1,4 +1,4 @@
-// Convolutions with their slopes and second derivatives, for images.py to check. Writes NPY arrays, each preceded by its
+// Convolutions and pools with their slopes and second derivatives, for images.py to check. Writes NPY arrays, each preceded by its
 // length as eight little-endian bytes.
 namespace validation.images
 
@@ -40,6 +40,34 @@ fn probe<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, x: [u64], 
     for n in [w, slopes[0], slopes[1], u, v, first[0], first[1], second[0], second[1]] { put(mut out, g.value(n)?)? }
 }
 
+// The input x, and for the maximum and then the mean: the values y, weights w for y, the slope of sum(w y) for x, weights u
+// for that slope, and the slope of sum(u dx) for w. With `holes`, some pixels are NaN.
+fn probe_pools<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, shape: [u64], size: u64, stride: u64, whole: bool, holes: bool, mut rng: std.rand.Rng) needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let plan = [size.to_f64(), stride.to_f64(), if whole { 1.0 } else { 0.0 }, if holes { 1.0 } else { 0.0 }]
+    put(mut out, hematite.View.from_slice<f64>([4], plan)?)?
+    let x = draw<T>(shape, whole, mut rng)?
+    if holes {
+        let xs = x.as_slice().to_vec()
+        for i in 0..xs.len() { if rng.below(20) == 0 { xs[i] = hematite.Element.narrow<T>(std.f64.NAN) } }
+        x = hematite.Tensor.from_vec<T>(shape, xs)?
+    }
+    put(mut out, x.view())?
+    for max in [true, false] {
+        // The stride is left out when it is the size.
+        let step: Option<u64> = if stride == size { .None } else { .Some(stride) }
+        let y = if max { x.view().max_pool2d(size, step)? } else { x.view().mean_pool2d(size, step)? }
+        let g = hematite.Graph.new<T>()
+        let a = g.input(x.view())
+        let w = g.input(draw<T>(y.shape(), whole, mut rng)?.view())
+        let made = if max { g.max_pool2d(a, size, step)? } else { g.mean_pool2d(a, size, step)? }
+        let slope = g.gradient(g.sum(g.mul(made, w)?)?, [a])?[0]
+        let u = g.input(draw<T>(shape, whole, mut rng)?.view())
+        let second = g.gradient(g.sum(g.mul(slope, u)?)?, [w])?[0]
+        put(mut out, y.view())?
+        for n in [made, w, slope, u, second] { put(mut out, g.value(n)?)? }
+    }
+}
+
 pub fn main() fails { std.sys.IoError, hematite.Error, blas.Error } {
     provide { std.sys.Host, hematite.Portable } {
         let rng = std.rand.seeded(20261231)
@@ -65,6 +93,17 @@ pub fn main() fails { std.sys.IoError, hematite.Error, blas.Error } {
             probe<f32>(mut out, [32, 1, 28, 28], [16, 1, 3, 3], 1, 0, whole, mut rng)?
             probe<f64>(mut out, [8, 16, 26, 26], [16, 16, 3, 3], 2, 1, whole, mut rng)?
             probe<f32>(mut out, [8, 16, 26, 26], [16, 16, 3, 3], 2, 1, whole, mut rng)?
+        }
+        for round in 0..150 {
+            let size = rng.below(4) + 1
+            let shape = [rng.below(4), rng.below(4) + 1, size + rng.below(9), size + rng.below(9)]
+            let stride = if round % 3 == 0 { size } else { rng.below(6) + 1 }
+            probe_pools<f64>(mut out, shape, size, stride, round % 2 == 0, round % 5 == 0, mut rng)?
+            probe_pools<f32>(mut out, shape, size, stride, round % 2 == 0, round % 5 == 0, mut rng)?
+        }
+        for whole in [true, false] {
+            probe_pools<f64>(mut out, [32, 16, 28, 28], 2, 2, whole, false, mut rng)?
+            probe_pools<f32>(mut out, [32, 16, 28, 28], 2, 2, whole, false, mut rng)?
         }
         std.sys.Stdio.write_out(out)?
     }

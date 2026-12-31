@@ -6,6 +6,7 @@
 
 - `log_softmax` and `cross_entropy` for arrays and graphs. Both are safe for large scores.
 - `conv2d` for arrays and graphs: two-dimensional convolution with a stride and padding, and gradients for the images and the filters.
+- `max_pool2d` and `mean_pool2d` for arrays and graphs: the largest or mean pixel of each square of an image, with a stride.
 - `Graph.relu`, with slope zero at zero.
 - `Graph.layer_norm` over the last axes, with the formula of PyTorch. Learned scales and shifts are ordinary weights.
 - `Graph.dropout`, with a random generator that you pass in. Leave the call out to predict.
@@ -15,7 +16,7 @@
 - `Graph.inputs` and `Graph.values` pass a whole list of weights into a graph and their gradients out of it.
 - `from_safetensors` and `to_safetensors` read and write the weights of a model in f32 or f64. Python's `safetensors` package uses the
   same files.
-- `hematite.Error` has three new variants: `InvalidSafetensors`, `UnsupportedSafetensors`, and `WindowSize` for a filter that does not fit in its image.
+- `hematite.Error` has three new variants: `InvalidSafetensors`, `UnsupportedSafetensors`, and `WindowSize` for a filter or pool that does not fit in its image.
 
 **Upgrading from v0.4.0**
 
