@@ -38,7 +38,7 @@ pub fn initial<T: hematite.Element + Copy + std.Storable>(width: u64, mut rng: s
     let inputs = CONTEXT * EMBEDDING
     [
         hematite.NamedTensor { name: "embedding", value: random<T>([letters, EMBEDDING], 1.0, mut rng)? }
-        hematite.NamedTensor { name: "hidden", value: random<T>([inputs, width], (2.0 / inputs.to_f64()).sqrt(), mut rng)? }
+        hematite.NamedTensor { name: "hidden", value: hematite.Tensor.he_normal<T>([inputs, width], mut rng)? }
         hematite.NamedTensor { name: "scale", value: hematite.Tensor.ones<T>([width])? }
         hematite.NamedTensor { name: "shift", value: hematite.Tensor.zeros<T>([width])? }
         hematite.NamedTensor { name: "output", value: random<T>([width, letters], 0.01, mut rng)? }

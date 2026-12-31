@@ -14,6 +14,7 @@
 - `Graph.dropout`, with a random generator that you pass in. Leave the call out to predict.
 - `GradientDescent`, with optional momentum, and `Adam`. One optimizer updates all weights of a model in place, with the same steps as
   `torch.optim`. A refused step, such as one with a NaN gradient, changes nothing.
+- `Tensor.he_normal` and `Tensor.xavier_uniform` draw starting weights with the usual size for a layer, dense or convolutional.
 - `NamedTensor`, a name and a tensor. A model is a list of them.
 - `Graph.inputs` and `Graph.values` pass a whole list of weights into a graph and their gradients out of it.
 - `from_safetensors` and `to_safetensors` read and write the weights of a model in f32 or f64. Python's `safetensors` package uses the

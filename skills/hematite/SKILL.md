@@ -80,6 +80,7 @@ Use another package for broader SciPy-style routines
 | Gradient of a loss for weights `w` | See [gradients](#gradients) |
 | Join or stack tensors `a`, `b` | `hematite.concatenate([a.view(), b.view()], 0)?`, `hematite.stack([a.view(), b.view()], 0)?` |
 | Ranges and random values | `Tensor.arange<f64>(0, 10)?`, `Tensor.linspace<f64>(0.0, 1.0, 5)?`, `Tensor.normal<f32>([2, 3], mut rng)?` |
+| Starting weights of a layer, `[inputs, outputs]` | `Tensor.he_normal<f32>([784, 128], mut rng)?` before relu, `Tensor.xavier_uniform<f32>([784, 128], mut rng)?` before tanh or sigmoid |
 | NumPy file bytes | `Tensor.from_npy<f64>(bytes)?`, `x.to_npy()?` |
 
 Math methods return a `Tensor`, so chain through `.view()`:
