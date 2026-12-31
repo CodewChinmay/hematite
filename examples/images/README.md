@@ -8,13 +8,13 @@ From the repository root, run these commands with Blood 0.0.28.
 
 ```sh
 blood pkg fetch
-mkdir -p build/images
+mkdir -p build/image-weights
 blood build --release --frozen images.train.main -o build/train-images
 blood build --release --frozen images.predict.main -o build/predict-images
 data=examples/digits/data/digits.csv
-build/train-images "$data" build/images 1437 1 30
-build/predict-images "$data" build/images/model.safetensors 1437 build/images/reload.npy
-cmp build/images/scores.npy build/images/reload.npy
+build/train-images "$data" build/image-weights 1437 1 30
+build/predict-images "$data" build/image-weights/model.safetensors 1437 build/image-weights/reload.npy
+cmp build/image-weights/scores.npy build/image-weights/reload.npy
 ```
 
 The last three training arguments are the number of training rows, seed and epochs.

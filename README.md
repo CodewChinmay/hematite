@@ -156,7 +156,7 @@ The [view example](examples/views.blood) reads two interleaved channels,
 reverses time, subtracts a baseline and handles an incompatible shape.
 All examples build and run in [CI](.github/workflows/ci.yml).
 
-Five complete programs show the library at work:
+These programs show the library at work.
 
 | Program | What it does |
 |---|---|
