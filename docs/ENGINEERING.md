@@ -680,3 +680,22 @@ gradient descent, with a loss that uses `cholesky` and `solve`. The data is synt
 - Wrote the [v0.5 criteria](ACCEPTANCE-v0.5.md) before any code. A model is a list of named tensors that the graph, the optimizer and the file share.
 - `.npz` moves from v0.5 to v0.7, where the roadmap already lists it. Safetensors is enough to exchange weights with Python.
 - Batch normalization waits. It is the only planned layer with hidden state between steps.
+
+## 2026-12-31 · Log-softmax and cross-entropy
+
+- **Values.** The largest score is subtracted, and the other terms go through `log1p`. The loss of one row halves its scores and divides by the
+  number of rows before adding, so a mean that fits is finite even when the loss of one row is not.
+- **Two graph steps.** A first version used only existing operations: subtract a fixed maximum, `exp`, sum, `log`, `take` and mean.
+  For the scores `[40, 0]` it gave a loss of 0 instead of 4.2e-18, and in f32 for `[20, 0]` 0 instead of 2.1e-9. In f32 a loss of 0.0247 was off by 2e-8
+  relative. With one row beyond the largest number and three easy rows it gave infinity instead of a finite mean.
+  It was also slower: one loss and gradient for 32 x 10 scores took 10.8 µs instead of 5.9 µs, and 455 µs instead of 310 µs for 256 x 100. Keeping the small terms with existing operations
+  would need a mask of the largest elements and a gradient through the maximum, so that version was not built.
+- **Rules.** The slopes are s - softmax · sum(s) and s · (softmax - target) / rows. They are graph operations, so second derivatives follow.
+- **`relu` needs no step.** It is `where` with a fixed mask, which already hides the slopes behind the elements it switches off.
+- **Independent check.** `validation/scores.py` compares 20 matrices in each type with 50-digit decimals. The largest value errors are 1.8e-15 in f64 and
+  6.0e-8 in f32, relative up to score scale 10. At scale 1000 an absolute error of that size also counts. Slopes and second derivatives
+  are within 6.9e-15 and 1.8e-6 of the sum of the absolute terms.
+- **Deliberate faults.** The tests caught 13 of 15 at once. One needed a new test: a cross-entropy rule that ignored the slope it received.
+  The other removed a NaN check that changed nothing, so the check is gone.
+- **Digit reader.** With `relu` and `cross_entropy` it still reads 328 of 360 held-out digits. The median paired time ratio is 1.05 over nine pairs, with
+  another job on the same machine. The first-step gradients differ from the manual ones by at most 7.5e-9 in f32 and 1.4e-17 in f64.
