@@ -457,7 +457,8 @@ let smooth = signal.convolve(filter.view(), .Same)?
 | `.Valid` | Where the shorter one lies completely inside the longer one | max(m, n) − min(m, n) + 1 |
 
 - If there are two middles, `.Same` takes the one that NumPy takes.
-- Products are added in f64 in the order of the shorter input, without compensation, and rounded once. The bits of a place do not depend on the mode or the
+- Products are added in f64 in the order of the shorter input, without compensation, and rounded once. If both have the same length, it is the order of `v`,
+  so `a.convolve(v)?` and `v.convolve(a)?` can then differ in the last digit. The bits of a place do not depend on the mode or the
   layout. NumPy adds f32 values in f32.
 - NaN and infinity reach every place that they overlap, and no other.
 - An empty input gives `.EmptyInput`, more than one axis `.Rank`, and a result that is too long `.ShapeOverflow`.

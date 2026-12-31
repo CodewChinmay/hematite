@@ -71,7 +71,7 @@ priv fn overlapped<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>, mod
 }
 
 /// Slide the reversed `v` over `a` and add the products at each place, like `np.convolve`. Both have one axis. The result has
-/// all places by default. The order of the two inputs does not matter. Empty inputs fail with `EmptyInput`.
+/// all places by default. Swapping two inputs of the same length can change the last digit. Empty inputs fail with `EmptyInput`.
 pub fn View.convolve<T: Element + Copy + std.Storable>(a: View<T>, v: View<T>, mode: Overlap = .Full) -> Tensor<T> fails { Error } {
     overlapped(a, v, mode, false)?
 }
