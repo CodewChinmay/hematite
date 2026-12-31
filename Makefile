@@ -4,7 +4,11 @@ PYTHON ?= python3
 SEEDS ?= 256
 ROUNDS ?= 128
 
-verify: check examples compare consumer
+# CI runs these two halves on separate machines, because Blood already uses every processor.
+verify: check programs
+
+.PHONY: programs
+programs: examples compare consumer
 
 .PHONY: extended
 extended: | build

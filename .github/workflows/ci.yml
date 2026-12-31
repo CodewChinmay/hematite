@@ -16,15 +16,20 @@ env:
   VECLIB_MAXIMUM_THREADS: "1"
 
 jobs:
+  # `make verify` is `make check` and `make programs`. Blood already uses every
+  # processor, so the halves run on separate machines and not side by side.
   verify:
     strategy:
       fail-fast: false
-      matrix: &systems
+      matrix:
+        platform: [linux-x86_64, macos-arm64]
+        part: [check, programs]
         include:
-          - os: ubuntu-24.04
-            platform: linux-x86_64
-          - os: macos-15
-            platform: macos-arm64
+          - platform: linux-x86_64
+            os: ubuntu-24.04
+          - platform: macos-arm64
+            os: macos-15
+    name: ${{ matrix.part }} (${{ matrix.platform }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -35,14 +40,20 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           platform: ${{ matrix.platform }}
-      # The parts are independent, so they share the processors.
-      - run: make -j4 verify
+      - run: make ${{ matrix.part }}
 
-  # Timings need a machine of their own, so nothing else runs beside them.
+  # Timings get a machine of their own.
   benchmark:
+    if: github.event_name == 'push'
     strategy:
       fail-fast: false
-      matrix: *systems
+      matrix:
+        include:
+          - platform: linux-x86_64
+            os: ubuntu-24.04
+          - platform: macos-arm64
+            os: macos-15
+    name: benchmark (${{ matrix.platform }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
