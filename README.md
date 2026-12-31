@@ -27,7 +27,9 @@ views that copy nothing, and a wrong shape is an error your program can handle, 
 | Training, saved weights | `adam.step(mut weights, g.values(slopes)?)?`, `hematite.to_safetensors(weights)?` |
 | Random arrays, `.npy` files | `Tensor.normal<f32>([2, 3], mut rng)?`, `Tensor.from_npy<f64>(bytes)?` |
 
-<a href="benchmarks/README.md#exp-log-sin-and-cos"><img src="site/speed.png" width="838" alt="Faster math. Against raw Blood: exp 2.2x, log 2.4x, sin 2.0x, cos 2.0x. Against NumPy: exp 1.6x, log 1.1x, sin 1.4x, cos 1.4x. f64, 1024 by 1024 values, one thread, Apple M4."></a>
+<a href="benchmarks/README.md#exp-log-sin-and-cos"><img src="site/speed-numpy.png" width="838" alt="Faster math. Milliseconds for one call on 1024 by 1024 f64 values, Hematite against NumPy: exp 0.96 and 1.59, log 1.74 and 1.86, sin 1.69 and 2.30, cos 1.69 and 2.30. One thread, Apple M4."></a>
+
+<a href="benchmarks/README.md#exp-log-sin-and-cos"><img src="site/speed-blood.png" width="838" alt="2x raw Blood. Times as fast as a plain Blood loop: exp 2.2x, log 2.4x, sin 2.0x, cos 2.0x. f64, 1024 by 1024 values, one thread, Apple M4."></a>
 
 Raw Blood is a plain loop that calls `exp`, `ln`, `sin` or `cos` on each number. In f32, `exp` is still faster than NumPy, but `log`, `sin` and `cos`
 take 1.1 to 1.3 times as long. [All numbers](benchmarks/README.md#exp-log-sin-and-cos),
