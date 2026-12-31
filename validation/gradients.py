@@ -9,6 +9,11 @@ A product, a sum and a mean are linear in each input. Their exact slope for one
 element is therefore the loss with that element set to one and the others to
 zero, which needs no derivative rule. Shape operations are linear in all their
 inputs together, so the NumPy operation applied to a single one gives their slope.
+
+For solve and cholesky each input element is moved on its own, and the change of the
+result comes from the differentiated equation, a dx = db - da x or dl l^T + l dl^T = da.
+The second is written out as a plain linear system for the elements of dl. The limit is
+multiplied by the condition number.
 """
 
 from fractions import Fraction as Q
@@ -21,6 +26,7 @@ import numpy as np
 LIMIT = {np.dtype("f8"): 1e-12, np.dtype("f4"): 1e-5}
 CASES = 20
 PRODUCTS = 16
+EQUATIONS = 32
 REDUCTIONS = 72
 
 # The slopes of each operation for a and for b.
@@ -176,6 +182,52 @@ def check_shapes(out, worst):
                         compare(got, at, total(terms), total(abs(terms)), worst, (name, "ab"[side]))
 
 
+def near(got, want, condition, worst, where):
+    error = np.abs(got.astype(np.float64) - want).max(initial=0) / max(np.abs(want).max(initial=0), 1e-300) / condition
+    key = f"{got.dtype} equations"
+    worst[key] = max(worst.get(key, 0), float(error))
+    assert error <= LIMIT[got.dtype], (*where, got.dtype, error)
+
+
+def check_equations(out, worst):
+    for case in range(EQUATIONS):
+        a, b, w, da, db, c, v, dc = (next(out) for _ in range(8))
+        assert (da.shape, db.shape, dc.shape) == (a.shape, b.shape, c.shape)
+        assert {x.dtype for x in (a, b, w, da, db, c, v, dc)} == {np.dtype("f8" if case % 2 == 0 else "f4")}
+        n = len(a)
+        if n == 0:
+            continue
+        a, b, w, v = (x.astype(np.float64) for x in (a, b, w, v))
+        x = np.linalg.solve(a, b)
+        want = [np.zeros(a.shape), np.zeros(b.shape), np.zeros(c.shape)]
+        for at in np.ndindex(a.shape):
+            e = np.zeros(a.shape)
+            e[at] = 1
+            want[0][at] = np.sum(w * np.linalg.solve(a, -e @ x))
+        for at in np.ndindex(b.shape):
+            e = np.zeros(b.shape)
+            e[at] = 1
+            want[1][at] = np.sum(w * np.linalg.solve(a, e))
+        near(da, want[0], np.linalg.cond(a), worst, ("solve a", b.shape))
+        near(db, want[1], np.linalg.cond(a), worst, ("solve b", b.shape))
+        # One equation and one unknown for each place in the lower triangle.
+        mirrored = np.tril(c).astype(np.float64)
+        mirrored += np.tril(mirrored, -1).T
+        l = np.linalg.cholesky(mirrored)
+        places = list(zip(*np.tril_indices(n)))
+        system = np.zeros((len(places), len(places)))
+        for k, at in enumerate(places):
+            e = np.zeros((n, n))
+            e[at] = 1
+            change = e @ l.T + l @ e.T
+            system[:, k] = [change[p] for p in places]
+        for k, at in enumerate(places):
+            moved = np.linalg.solve(system, np.eye(len(places))[k])
+            want[2][at] = sum(v[p] * m for p, m in zip(places, moved))
+        assert not np.triu(dc, 1).any()
+        near(dc, want[2], np.linalg.cond(mirrored), worst, ("cholesky", n))
+
+
 def check_reductions(out, worst):
     seen = 0
     while (x := next(out, None)) is not None:
@@ -228,10 +280,12 @@ def main():
     check_products(out, worst)
     check_math(out, worst)
     check_shapes(out, worst)
+    check_equations(out, worst)
     check_reductions(out, worst)
     print(f"gradients: {CASES} shape pairs with {len(RULES)} formulas, {PRODUCTS} products including masked and mixed derivatives, {len(SHAPES)} shape operations with second derivatives and {REDUCTIONS} reductions agree with exact fractions; "
-          f"{CASES} math and choice cases agree with NumPy; "
-          + ", ".join(f"{d} error at most {e:.1e} (limit {LIMIT[d]:.0e})" for d, e in worst.items()))
+          f"{CASES} math and choice cases and {EQUATIONS} solve and cholesky cases agree with NumPy; "
+          + ", ".join(f"{d} error at most {e:.1e}" for d, e in worst.items())
+          + " (limits 1e-12 in f64 and 1e-5 in f32, times the condition number for equations)")
 
 
 if __name__ == "__main__":

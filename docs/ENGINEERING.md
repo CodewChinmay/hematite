@@ -585,3 +585,29 @@ This closes the gap noted above. The rule multiplied losing elements by zero but
 an infinite slope of an earlier step turned the zero into NaN. `min` and `max` now pass on the same record as `where` and
 `clip`. Tied elements share the gradient as before, and a winner with an infinite slope or a NaN still shows it.
 Two of the three new tests fail on the previous rule. The third checks the values that must not change.
+
+## 2026-12-31 · Gradients of solve and cholesky
+
+For a x = b with slope s, the rule solves aᵀ t = s. The slope of b is t and that of a is -t xᵀ. For `cholesky` it
+takes the lower triangle of lᵀ s, halves its diagonal and solves with lᵀ from both sides. No inverse is formed.
+`cholesky` never reads above the diagonal, so the gradient there is zero and an element below it gets the slope of both
+mirrored places. This is the derivative of what the function computes, and central differences agree with it.
+
+- **What can contribute.** A selected element of `solve` uses all of a and its column of b. The other columns are separate
+  problems and are excluded. In `cholesky`, element (i, j) uses the leading j + 1 rows and the start of row i, not all of a.
+- **A first version was wrong.** It excluded the right elements from the first derivative of `cholesky`, but solved with the
+  whole factor. The second derivative then reached unused elements again and gave NaN behind sqrt(0). The rule now works
+  on the leading block and on the used rows below it. A test caught this before review.
+- **Infinite slopes.** The solver refuses them. The rule gives NaN for that column and solves the others, so the problem stays visible.
+- **Checks.** 32 `solve` and `cholesky` cases agree with the differentiated equations solved in NumPy, one input element at a time.
+  Divided by the condition number, the largest error is 1.6e-16 in f64 and 8.8e-8 in f32. First and second derivatives
+  match central differences, also for a Gaussian likelihood and a least squares fit.
+- **Deliberate faults.** Of 18 in the final rules, 17 made a test fail at once. The other lost the record of the used part of a row,
+  and now fails an extended test.
+- **Speed.** The digit reader takes 1.112 times the manual time on Apple M4, the median of nine pairs (143.3 and 129.0 ms).
+
+Known limit: `solve` does not look for zeros in a. A triangular a, such as a Cholesky factor, still counts as used in full.
+The `cholesky` rule solves with triangular matrices too. If only some elements of its gradient are differentiated again, an
+unused element behind sqrt(0) can get NaN instead of zero. An independent review found this in 48 of 8,994 random selections.
+Whole gradients had no such case, and no used singular slope was hidden. A solve that knows its matrix is triangular would fix it.
+A new test covers the second derivatives of a good column of `solve` beside an infinite one, which no earlier test did.
