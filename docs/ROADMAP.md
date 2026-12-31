@@ -69,11 +69,12 @@ Already done:
 - Arithmetic that updates an array in place, with `Tensor.apply`.
 - Gradients of many slices of one array, without a full copy for each slice.
 - The full checks on Linux on ARM.
+- Large matrix products on several threads, with [a provider to copy](../examples/threads.blood).
 - [Slowdowns shown in the pull request](../benchmarks/README.md#speed-of-a-pull-request) that causes them.
 
 Still to do:
 
-- Products and large reductions on several threads, chosen by the program and never by surprise.
+- Large reductions on several threads, chosen by the program and never by surprise.
 - SIMD versions of `log`, `sin`, `cos` and `tan` with stated error limits.
 - Fewer allocations for small arrays.
 

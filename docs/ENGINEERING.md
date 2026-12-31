@@ -1232,6 +1232,19 @@ The system Python lacked NumPy. With the Blood project's Python on PATH,
 `python3 benchmarks/pull_request.py --base origin/main` measured 0.98 times the base time for
 `train_digits` and 1.01 for `train_images`. The array and science binaries were identical.
 
+## 2026-12-31 · Matrix products on several threads (#43)
+
+- **Result.** [A provider to copy](../examples/threads.blood), not a function of the library. It splits the rows into blocks and calls `Portable` for each block.
+  Blocks are multiples of the six rows of a tile, and each one is large enough to be packed, so no bit changes.
+- **Why it is not in the package.** A first version was `hematite.PortableThreads`, a layer that needs `std.tasks.Tasks`. It passed every local test. Then a
+  program that installed Hematite from Git was refused, with or without `caps: [.Scheduler]` on its dependency: Blood 0.0.28 also asks for `.Scheduler` in Hematite's own
+  `caps`. Then Hematite would no longer have empty capabilities. An installed package also gets checks that a workspace member does not, so test such a design with `make consumer` first.
+- **Layouts that Blood 0.0.28 refuses.** A `threads` package in this repository cannot depend on the package at the root. The root package cannot depend on a
+  `kernel` folder of its own repository. A layer cannot split the work of the provider around it, because `blas.Blas` is not shareable between threads.
+- **Checks.** The bit tests compare f32 and f64 for six shapes, both transposes, offsets, padding, NaN, infinities, beta 0 and 1, and limits of 0, 1, 2, 3, 4 and the
+  largest `u64`. Starting every block at row zero made them fail, and so did leaving out the last row of a block. `make consumer` runs the file in a program that installs Hematite.
+- **Not met.** The issue asked for at most 10% at every size from 1 to 64. At 1 × 1 the extra call costs about 1 ns, up to 19%. Inlining the size check did not help.
+
 ## 2026-12-31 · v0.5.0 pages
 
 - **Why.** A coding agent with only the public pages built a working text model. Yet the README, `llms.txt` and the skill still said that Hematite has no

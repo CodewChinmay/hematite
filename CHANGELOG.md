@@ -42,10 +42,12 @@ all take the same list. Start with [a small complete program](README.md#train-a-
 
 **Speed and memory**
 
+- A [provider to copy](examples/threads.blood) runs large matrix products on several threads, with the same bits as `hematite.Portable`. Four threads
+  multiplied two 1024 × 1024 f64 matrices in 13.4 ms instead of 44.6 ms on an Apple M4. The package itself never starts a thread.
 - Slices of one graph node share one gradient array. For 2,000 rows of 100 f64 values, peak memory fell from 3.90 GB to 20.87 MB on an
   Apple M4. This matters when a program cuts one large array into many slices. Higher derivatives can round differently.
 
-**Not included:** GPU support, threads, batch normalization, and recurrent and attention layers. The state of an optimizer cannot be saved yet.
+**Not included:** GPU support, batch normalization, and recurrent and attention layers. The state of an optimizer cannot be saved yet.
 
 **Upgrading from v0.4.0**
 

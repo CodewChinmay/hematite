@@ -196,7 +196,7 @@ gram <i>=</i> centered<i>.</i>T <i>@</i> centered
         <dt>files</dt><dd>reads and writes NumPy .npy files, and safetensors files for weights.</dd>
         <dt>checked</dt><dd><span class="stamp">139,000+</span> comparisons with NumPy and exact arithmetic.</dd>
         <dt>speed</dt><dd>512 × 512 products with native BLAS ran level with NumPy on an Apple M4. <a href="https://github.com/desboisGIT/hematite/blob/main/benchmarks/README.md">raw results ↗</a></dd>
-        <dt class="rust">not yet</dt><dd>no GPU, one thread, f32 and f64 only. no batch normalization, recurrent or attention layers yet. see <a href="#roadmap">what comes next</a>.</dd>
+        <dt class="rust">not yet</dt><dd>no GPU, f32 and f64 only. one thread, except for large matrix products if you <a href="https://github.com/desboisGIT/hematite/blob/main/examples/threads.blood">copy one file ↗</a>. no batch normalization, recurrent or attention layers yet. see <a href="#roadmap">what comes next</a>.</dd>
       </dl>
     </div>
   </section>

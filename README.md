@@ -55,7 +55,8 @@ network reads it in your browser. It was [trained and runs in Blood](examples/di
   service. Choose fast portable Blood or native Accelerate / OpenBLAS in the app.
 
 **Scope of v0.5** · Blood 0.0.28 is pre-alpha. Hematite runs on the CPU, on one thread, in f32 and f64 only. There is no GPU support, and there are
-no batch normalization, recurrent or attention layers yet. Only a native BLAS that you choose may use more threads. Hematite checks shapes and values, accepts views and both element types, and
+no batch normalization, recurrent or attention layers yet. For large matrix products on several threads, copy
+[one file](examples/threads.blood) into your program, or choose a native BLAS. Hematite checks shapes and values, accepts views and both element types, and
 returns typed errors around solvers from [blood-numerics](https://github.com/gamenerds/blood-numerics), which it installs for you.
 That project also has packages for FFT, sorting, sparse matrices and other SciPy-style work.
 

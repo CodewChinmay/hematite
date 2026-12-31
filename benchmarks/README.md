@@ -24,7 +24,6 @@ python3 benchmarks/pull_request.py --base origin/main --head HEAD
 
 This compares commits, so commit your work first. [The log](../docs/ENGINEERING.md) has the measurements behind the limit.
 
-<<<<<<< HEAD
 ## v0.5.0
 
 Measured on an Apple M4 on 2026-12-31, one thread.
@@ -34,7 +33,26 @@ Both read 93.83% of the unseen digits on average ([raw samples](results/apple-m4
 
 **Updates in place.** Training the dense digit reader with `Tensor.apply` takes 0.96 of the time without it, in the median pair
 ([raw samples](results/apple-m4-in-place.json)).
-=======
+
+## Products on several threads
+
+Measured on an Apple M4 with 10 cores on 2026-12-31, with [the provider to copy](../examples/threads.blood) and `hematite.Portable` in alternating
+order. Median milliseconds for one square product ([raw samples](results/apple-m4-threads.csv)):
+
+| Type | n | `Portable` | 1 thread | 2 threads | 4 threads |
+|---|---:|---:|---:|---:|---:|
+| f32 | 512 | 3.08 | 3.09 | 1.59 | 0.85 |
+| f64 | 512 | 6.13 | 6.12 | 3.14 | 1.70 |
+| f32 | 1024 | 21.76 | 21.50 | 11.15 | 5.99 |
+| f64 | 1024 | 44.56 | 43.59 | 22.09 | 13.36 |
+| f32 | 2048 | 160.37 | 159.65 | 83.08 | 53.06 |
+| f64 | 2048 | 320.86 | 322.51 | 167.04 | 111.93 |
+
+**Small products.** The extra call costs about 1 ns. That is 10% to 19% of a 1 × 1 product and about 10% of a 2 × 2 product. From 3 × 3 up
+to 64 × 64 no median was more than 5% slower. Peak memory at n = 2048 was 173 MB, matrices included.
+
+Build with `blood build --release examples.threads_timing.main -o build/threads`, then run `build/threads 1 64 9` or `build/threads 1024 1024 13`.
+
 ## Linux on ARM
 
 First run on the hosted `ubuntu-24.04-arm` machine, on 2026-12-31 at
@@ -45,7 +63,6 @@ First run on the hosted `ubuntu-24.04-arm` machine, on 2026-12-31 at
 - **Slower:** the standard deviation by column took 5.3 times as long, column sums 6.7 times, a full sum 9.6 times, and a sum of a
   transposed array 10.8 times. Hematite's sums are compensated, which costs time on every machine. The cost is larger here.
 - **Matrix products** with OpenBLAS took 0.99 of NumPy's time at n = 128 and 1.10 at n = 512.
->>>>>>> origin/main
 
 ## v0.4.0
 

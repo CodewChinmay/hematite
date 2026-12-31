@@ -7,7 +7,8 @@ description: "NumPy-style arrays for Blood (.blood) code, with automatic differe
 
 CPU arrays of f32 or f64 for Blood, with gradients and neural network training. Tested on Blood 0.0.28. Keep the project's `toolchain` pin.
 
-**Not in v0.5:** no GPU, one thread, f32 and f64 only. No batch normalization, recurrent or attention layers yet. No integer arrays, sort or
+**Not in v0.5:** no GPU, f32 and f64 only. One thread, except for large matrix products if you copy
+[threads.blood](https://github.com/desboisGIT/hematite/blob/v0.5.0/examples/threads.blood) into your program. No batch normalization, recurrent or attention layers yet. No integer arrays, sort or
 matrix printing.
 
 ## Add it to a project

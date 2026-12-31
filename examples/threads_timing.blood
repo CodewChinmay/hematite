@@ -1,0 +1,78 @@
+// Time threads.blood against hematite.Portable. Arguments: first size, last size, samples.
+namespace examples.threads_timing
+
+@inline(never)
+priv fn step(a: [f64], b: [f64], mut c: [f64], n: u64) needs { blas.Blas } fails { blas.Error } {
+    blas.Blas.dgemm(.NoTrans, .NoTrans, n, n, n, 1.0, a, n, b, n, 0.0, mut c, n)?
+}
+
+@inline(never)
+priv fn step32(a: [f32], b: [f32], mut c: [f32], n: u64) needs { blas.Blas } fails { blas.Error } {
+    blas.Blas.sgemm(.NoTrans, .NoTrans, n, n, n, 1.0f32, a, n, b, n, 0.0f32, mut c, n)?
+}
+
+priv fn sample(a: [f64], b: [f64], mut c: [f64], s: [f32], t: [f32], mut d: [f32], n: u64, reps: u64)
+    -> (u64, u64) needs { blas.Blas, std.sys.Host } fails { blas.Error } {
+    let start = std.perf.now_ns()
+    for i in 0..reps { step(a, b, mut c, n)? }
+    let middle = std.perf.now_ns()
+    for i in 0..reps { step32(s, t, mut d, n)? }
+    (middle - start, std.perf.now_ns() - middle)
+}
+
+priv fn measure(n: u64, reps: u64, samples: u64) needs { std.tasks.Tasks, std.sys.Host } fails { std.sys.IoError, blas.Error } {
+    let a = Vec.with_capacity<f64>(n * n)
+    let b = Vec.with_capacity<f64>(n * n)
+    let s = Vec.with_capacity<f32>(n * n)
+    let t = Vec.with_capacity<f32>(n * n)
+    for i in 0..n * n {
+        a.push(((i % 17).to_f64() - 8.0) * 0.125)
+        b.push(((i % 13).to_f64() - 6.0) * 0.125)
+        s.push(a[i].to_f32())
+        t.push(b[i].to_f32())
+    }
+    let c: Vec<f64> = Vec.filled(n * n, 0.0)
+    let d: Vec<f32> = Vec.filled(n * n, 0.0f32)
+    // The inputs repeat every 17 rows and 13 columns respectively.
+    let expected = Vec.filled(17 * 13, 0.0f64)
+    for i in 0..std.num.min(n, 17) {
+        for j in 0..std.num.min(n, 13) {
+            for p in 0..n { expected[i * 13 + j] += a[i * n + p] * b[p * n + j] }
+        }
+    }
+    for pass in 0..samples + 4 {
+        for slot in 0..4 {
+            let order = [0u64, 1, 2, 4]
+            let threads = order[if pass % 2 == 0 { slot } else { 3 - slot }]
+            let rounds = if pass < 4 { 1u64 } else { reps }
+            let (wide, single) = if threads == 0 {
+                provide { hematite.Portable } { sample(a, b, mut c, s, t, mut d, n, rounds)? }
+            } else {
+                provide { examples.threads.Threads(threads) } { sample(a, b, mut c, s, t, mut d, n, rounds)? }
+            }
+            if pass == 0 {
+                for i in 0..n { for j in 0..n {
+                    let value = expected[(i % 17) * 13 + j % 13]
+                    assert c[i * n + j] == value && d[i * n + j] == value.to_f32()
+                } }
+            }
+            if pass >= 4 { std.sys.Stdio.write_out("$n,$threads,$reps,$wide,$single\n")? }
+        }
+    }
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow, blas.Error } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        assert args.len() == 3
+        let width = std.tasks.Tasks.width()
+        if width < 4 { std.sys.Stdio.eprintln("This machine runs $width threads at most, so the larger limits use $width.") }
+        let first = std.num.parse_u64(args[0])?
+        let last = std.num.parse_u64(args[1])?
+        let samples = std.num.parse_u64(args[2])?
+        for n in first..last + 1 {
+            let reps = std.num.max(1u64, 60000000 / (512 + n * n * n))
+            measure(n, reps, samples)?
+        }
+    }
+}

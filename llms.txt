@@ -11,7 +11,7 @@ Add it to a Blood package:
 
 For training: `Graph` with `gradient`, `relu`, `conv2d`, `max_pool2d`, `mean_pool2d`, `layer_norm`, `dropout`, `log_softmax` and `cross_entropy`. `Adam` and `GradientDescent` with momentum. `to_safetensors` and `from_safetensors` for weights. A dense layer is `matmul` and `add`, and an embedding is `take`.
 
-Not in v0.5.0: no GPU, one thread, f32 and f64 only. No batch normalization, recurrent or attention layers yet. No integer arrays or sorting.
+Not in v0.5.0: no GPU, f32 and f64 only. One thread, except for large matrix products if you copy [threads.blood](https://github.com/desboisGIT/hematite/blob/v0.5.0/examples/threads.blood). No batch normalization, recurrent or attention layers yet. No integer arrays or sorting.
 
 ## Use it
 

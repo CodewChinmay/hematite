@@ -7,6 +7,8 @@ that a change in the compiler's output cannot make this pass by finding nothing.
 
 Every Blood snippet in docs/TRAINING.md must be a run of whole lines from examples/letters,
 which `make examples` compiles and runs. Only the indentation may differ.
+
+No tracked file may hold the conflict markers of an unfinished merge.
 """
 
 from pathlib import Path
@@ -51,7 +53,17 @@ def untested_snippets():
             if not any(unindented(lines[i:i + len(s)]) == unindented(s) for lines in code for i in range(len(lines)))]
 
 
+def conflicts():
+    """Lines that an unfinished merge left in a tracked file."""
+    run = subprocess.run(["git", "grep", "-nE", "^(<{7}|>{7}) "], capture_output=True, text=True)
+    if run.returncode > 1:
+        sys.exit(run.stderr)
+    return run.stdout.splitlines()
+
+
 def main():
+    if left := conflicts():
+        sys.exit("unfinished merge:\n" + "\n".join(left))
     files = sources()
     text = compiler_map(files)
     items = [ITEM.fullmatch(line).groups() for line in text.splitlines()
