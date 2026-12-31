@@ -197,3 +197,26 @@ test "agent skill calls for solving and factoring work as written" {
     assert a.cholesky()?.get([0, 0])? == 2.0
     assert a.eigen_symmetric()?.values.as_slice()[0] < a.eigen_symmetric()?.values.as_slice()[1]
 }
+
+// The same code as in docs/API.md, under "Training a model".
+test "train weights with Adam" {
+    provide { hematite.Portable } {
+        let x = hematite.Tensor.from_vec<f32>([4, 1], [0.0, 1.0, 2.0, 3.0])?
+        let y = hematite.Tensor.from_vec<f32>([4, 1], [1.0, 3.0, 5.0, 7.0])?
+        let weights: Vec<hematite.NamedTensor<f32>> = [
+            hematite.NamedTensor { name: "slope", value: hematite.Tensor.zeros<f32>([1, 1])? }
+            hematite.NamedTensor { name: "offset", value: hematite.Tensor.zeros<f32>([1])? }
+        ]
+        let adam = hematite.Adam.new(weights, 0.05)?
+        for _ in 0..1000 {
+            let g = hematite.Graph.new<f32>()
+            let w = g.inputs(weights)
+            let error = g.sub(g.add(g.matmul(g.input(x.view()), w[0])?, w[1])?, g.input(y.view()))?
+            let loss = g.reduce(g.mul(error, error)?, .Mean)?
+            let slopes = g.gradient(loss, w)?
+            adam.step(mut weights, g.values(slopes)?)?
+        }
+        assert (weights[0].value.as_slice()[0] - 2.0f32).abs() < 1.0e-3f32
+        assert (weights[1].value.as_slice()[0] - 1.0f32).abs() < 1.0e-3f32
+    }
+}

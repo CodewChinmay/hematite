@@ -1,0 +1,217 @@
+namespace hematite
+
+// Weights of different shapes, with a scalar and an empty one.
+priv fn model<T: Element + Copy + std.Storable>() -> Vec<NamedTensor<T>> fails { Error } {
+    [
+        NamedTensor { name: "matrix", value: Tensor.iota<T>([2, 3])? }
+        NamedTensor { name: "scalar", value: Tensor.scalar<T>(Element.narrow<T>(4.0)) }
+        NamedTensor { name: "empty", value: Tensor.zeros<T>([2, 0])? }
+        NamedTensor { name: "bias", value: Tensor.full<T>([3], Element.narrow<T>(-2.0))? }
+    ]
+}
+
+priv fn same(a: [NamedTensor<f64>], b: [NamedTensor<f64>]) -> bool {
+    if a.len() != b.len() { return false }
+    for k in 0..a.len() {
+        if !std.slice.eq(a[k].value.dims, b[k].value.dims) || !std.slice.eq(a[k].value.data.view_of(), b[k].value.data.view_of()) { return false }
+    }
+    true
+}
+
+priv fn close_to(x: f64, y: f64) -> bool { (x - y).abs() <= 1.0e-14 * (1.0 + y.abs()) }
+
+test "momentum follows a calculation by hand" {
+    let weights: Vec<NamedTensor<f64>> = [NamedTensor { name: "w", value: Tensor.from_vec<f64>([2], [1.0, -1.0])? }]
+    let o = GradientDescent.new(weights, 0.25, 0.5)?
+    let g = Tensor.from_vec<f64>([2], [4.0, -8.0])?
+    // Velocities 4, 6, 7 and twice that with the other sign.
+    o.step(mut weights, [g.view()])?
+    assert weights[0].value.as_slice() == [0.0, 1.0]
+    o.step(mut weights, [g.view()])?
+    assert weights[0].value.as_slice() == [-1.5, 4.0]
+    o.step(mut weights, [g.view()])?
+    assert weights[0].value.as_slice() == [-3.25, 7.5]
+}
+
+test "the momentum defaults to zero" {
+    let weights: Vec<NamedTensor<f32>> = [NamedTensor { name: "w", value: Tensor.scalar<f32>(1.0) }]
+    let o = GradientDescent.new(weights, 0.25)?
+    let g = Tensor.scalar<f32>(2.0)
+    for _ in 0..3 { o.step(mut weights, [g.view()])? }
+    assert weights[0].value.as_slice() == [-0.5f32]
+}
+
+test "bias correction makes the first Adam steps full steps" {
+    let weights: Vec<NamedTensor<f64>> = [NamedTensor { name: "w", value: Tensor.zeros<f64>([3])? }]
+    let o = Adam.new(weights, 0.5, 0.5, 0.75, 1.0)?
+    let g = Tensor.from_vec<f64>([3], [3.0, -1.0, 0.0])?
+    // With an equal gradient the corrected averages are g and g², so each step is rate · g / (|g| + epsilon).
+    for n in 1..=3 {
+        o.step(mut weights, [g.view()])?
+        let w = weights[0].value.as_slice()
+        assert close_to(w[0], -0.375 * n.to_f64())
+        assert close_to(w[1], 0.25 * n.to_f64())
+        assert w[2] == 0.0
+    }
+    // Then a zero gradient: mean 3 · 0.4375 / 0.9375, square 9 · 0.43359375 / 0.68359375.
+    let zero = Tensor.zeros<f64>([3])?
+    o.step(mut weights, [zero.view()])?
+    let mean: f64 = 3.0 * 0.4375 / 0.9375
+    let square: f64 = 9.0 * 0.43359375 / 0.68359375
+    assert close_to(weights[0].value.as_slice()[0], -1.125 - 0.5 * mean / (square.sqrt() + 1.0))
+}
+
+test "the Adam defaults are 0.9, 0.999 and 1e-8" {
+    let a = model<f64>()?
+    let b = model<f64>()?
+    let o = Adam.new(a, 0.01)?
+    let p = Adam.new(b, 0.01, 0.9, 0.999, 1.0e-8)?
+    for _ in 0..3 {
+        let g = model<f64>()?
+        o.step(mut a, [g[0].value.view(), g[1].value.view(), g[2].value.view(), g[3].value.view()])?
+        p.step(mut b, [g[0].value.view(), g[1].value.view(), g[2].value.view(), g[3].value.view()])?
+    }
+    assert same(a, b)
+    assert !same(a, model<f64>()?)
+}
+
+test "extreme f32 gradients still give full Adam steps" {
+    let weights: Vec<NamedTensor<f32>> = [NamedTensor { name: "w", value: Tensor.zeros<f32>([2])? }]
+    let o = Adam.new(weights, 0.5, 0.9, 0.999, 1.0e-40)?
+    // In f32 the squares would be infinite and zero.
+    let g = Tensor.from_vec<f32>([2], [1.0e30f32, -1.0e-30f32])?
+    o.step(mut weights, [g.view()])?
+    assert (weights[0].value.as_slice()[0] + 0.5f32).abs() < 1.0e-6f32
+    assert (weights[0].value.as_slice()[1] - 0.5f32).abs() < 1.0e-6f32
+}
+
+test "strided and repeated gradients match dense copies" {
+    let base = Tensor.iota<f64>([3, 2])?
+    let one = Tensor.from_vec<f64>([1], [0.7])?
+    let turned = base.view().transpose()?.slice(1, Slice { step: -1 })?
+    let spread = one.view().broadcast_to([3])?
+    let x = Tensor.scalar<f64>(2.0)
+    let none = Tensor.zeros<f64>([2, 0])?
+    let dense_turned = turned.to_tensor()
+    let dense_spread = spread.to_tensor()
+    let a = model<f64>()?
+    let b = model<f64>()?
+    let o = GradientDescent.new(a, 0.1, 0.9)?
+    let p = GradientDescent.new(b, 0.1, 0.9)?
+    let q = Adam.new(a, 0.1)?
+    let r = Adam.new(b, 0.1)?
+    let strided = [turned, x.view(), none.view(), spread]
+    let dense = [dense_turned.view(), x.view(), none.view(), dense_spread.view()]
+    for _ in 0..2 {
+        o.step(mut a, strided)?
+        p.step(mut b, dense)?
+        assert same(a, b)
+        q.step(mut a, strided)?
+        r.step(mut b, dense)?
+        assert same(a, b)
+    }
+}
+
+test "a refused step changes neither weights nor state" {
+    let good = model<f64>()?
+    let huge = Tensor.from_vec<f64>([3], [1.0, 2.0, 1.1e154])?
+    let flat = Tensor.ones<f64>([6])?
+    let column = Tensor.ones<f64>([3, 1])?
+    let a = model<f64>()?
+    let b = model<f64>()?
+    let o = GradientDescent.new(a, 0.1, 0.9)?
+    let p = GradientDescent.new(b, 0.1, 0.9)?
+    let q = Adam.new(a, 0.1)?
+    let r = Adam.new(b, 0.1)?
+    for _ in 0..3 {
+        // `a` and its optimizers see every refusal. `b` and its own never do.
+        let short = [good[0].value.view(), good[1].value.view(), good[2].value.view()]
+        assert (try o.step(mut a, short)) is .Err(.Length { expected: 4, actual: 3 })
+        assert (try q.step(mut a, short)) is .Err(.Length { expected: 4, actual: 3 })
+        for x in [std.f64.NAN, std.f64.INFINITY, -std.f64.INFINITY] {
+            let last = Tensor.from_vec<f64>([3], [1.0, 2.0, x])?
+            let list = [good[0].value.view(), good[1].value.view(), good[2].value.view(), last.view()]
+            assert (try o.step(mut a, list)) is .Err(.NotFinite)
+            assert (try q.step(mut a, list)) is .Err(.NotFinite)
+        }
+        assert (try q.step(mut a, [good[0].value.view(), good[1].value.view(), good[2].value.view(), huge.view()])) is .Err(.NotFinite)
+        let wide = [good[0].value.view(), good[1].value.view(), good[2].value.view(), column.view()]
+        assert (try o.step(mut a, wide)) is .Err(.OutputShape)
+        assert (try q.step(mut a, wide)) is .Err(.OutputShape)
+        // The same number of elements is not enough.
+        let line = [flat.view(), good[1].value.view(), good[2].value.view(), good[3].value.view()]
+        assert (try o.step(mut a, line)) is .Err(.OutputShape)
+        assert (try q.step(mut a, line)) is .Err(.OutputShape)
+        // Weights that do not belong to this optimizer.
+        let fine = [good[0].value.view(), good[1].value.view(), good[2].value.view(), good[3].value.view()]
+        let other: Vec<NamedTensor<f64>> = [NamedTensor { name: "w", value: Tensor.ones<f64>([1])? }]
+        assert (try o.step(mut other, fine)) is .Err(.Length { expected: 4, actual: 1 })
+        assert (try q.step(mut other, fine)) is .Err(.Length { expected: 4, actual: 1 })
+        assert other[0].value.as_slice() == [1.0]
+        let reshaped = model<f64>()?
+        reshaped[0].value.reshape([3, 2])?
+        assert (try o.step(mut reshaped, fine)) is .Err(.OutputShape)
+        assert (try q.step(mut reshaped, fine)) is .Err(.OutputShape)
+        assert same(a, b)
+        o.step(mut a, fine)?
+        p.step(mut b, fine)?
+        q.step(mut a, fine)?
+        r.step(mut b, fine)?
+        assert same(a, b)
+    }
+}
+
+test "unusable settings are refused" {
+    let w = model<f64>()?
+    for rate in [-0.1f64, std.f64.NAN, std.f64.INFINITY] {
+        assert (try GradientDescent.new(w, rate)) is .Err(.InvalidBounds)
+        assert (try Adam.new(w, rate)) is .Err(.InvalidBounds)
+        assert (try Adam.new(w, 0.1, 0.9, 0.999, rate)) is .Err(.InvalidBounds)
+    }
+    for decay in [-0.1f64, 1.0, std.f64.NAN] {
+        assert (try GradientDescent.new(w, 0.1, decay)) is .Err(.InvalidBounds)
+        assert (try Adam.new(w, 0.1, decay)) is .Err(.InvalidBounds)
+        assert (try Adam.new(w, 0.1, 0.9, decay)) is .Err(.InvalidBounds)
+    }
+    assert (try Adam.new(w, 0.1, 0.9, 0.999, 0.0)) is .Err(.InvalidBounds)
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn both_steps(mut o: GradientDescent<f32>, mut q: Adam<f32>, mut weights: [NamedTensor<f32>], gradients: [View<f32>]) fails { Error } {
+    o.step(mut weights, gradients)?
+    q.step(mut weights, gradients)?
+}
+
+test "steps allocate nothing, from the first one" {
+    let weights = model<f32>()?
+    let g = model<f32>()?
+    let turned = Tensor.iota<f32>([3, 2])?
+    let gradients = [turned.view().transpose()?, g[1].value.view(), g[2].value.view(), g[3].value.view()]
+    let o = GradientDescent.new(weights, 0.1, 0.9)?
+    let q = Adam.new(weights, 0.1)?
+    for _ in 0..3 { both_steps(mut o, mut q, mut weights, gradients)? }
+}
+
+test "a graph takes the weights and returns their gradients in order" {
+    provide { Portable } {
+        let weights = model<f32>()?
+        let adam = Adam.new(weights, 0.1)?
+        for step in 0..300 {
+            let g = Graph.new<f32>()
+            let w = g.inputs(weights)
+            assert w.len() == 4
+            let loss = g.sum(g.mul(w[0], w[0])?)?
+            for k in 1..4 { loss = g.add(loss, g.sum(g.mul(w[k], w[k])?)?)? }
+            let slopes = g.values(g.gradient(loss, w)?)?
+            for k in 0..4 {
+                assert slopes[k].shape() == weights[k].value.shape()
+                if step == 0 { for i in 0..slopes[k].len() { assert flat(slopes[k], i) == 2.0f32 * weights[k].value.as_slice()[i] } }
+            }
+            adam.step(mut weights, slopes)?
+        }
+        for w in weights { for x in w.value.as_slice() { assert x.abs() < 1.0e-3f32 } }
+        let g = Graph.new<f32>()
+        assert (try g.values([Node { at: 0 }])) is .Err(.UnknownNode)
+        assert g.values([])?.is_empty()
+    }
+}
