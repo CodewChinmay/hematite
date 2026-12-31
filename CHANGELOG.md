@@ -6,6 +6,11 @@
   nothing gives zeros. [The guide](docs/TRAINING.md#use-attention) shows several heads, and [an example](examples/recall.blood) shows what attention changes.
 - New: `Graph.batch_norm` for training, which also gives the mean and variance of the batch, and `Graph.batch_norm_saved` for use after training. See
   [the guide](docs/TRAINING.md#use-batch-normalization). Values, slopes and second derivatives of both layers are compared with saved results of PyTorch.
+- `solve`, `inverse`, `determinant`, `cholesky`, `eigen_symmetric`, `svd` and `least_squares` are faster on larger matrices. On an Apple M4 with 512 rows,
+  `eigen_symmetric` takes a third of the time and `svd` about two fifths. `solve`, `inverse` and `cholesky` take between three fifths and three quarters there, and between 45% and 61% with 128 rows.
+  From 4 to 512 rows, all but `determinant` and `least_squares`, which we did not compare, take less than twice NumPy's time. See [the measurements](benchmarks/README.md#equations-and-factorizations-against-numpy).
+  The last digits of results can change from 16 rows on, and so can the signs of singular vectors and eigenvectors. The errors are the same. `svd` and `eigen_symmetric` take the old time
+  when some rows or columns are more than a thousand times smaller than others.
 - `Graph.batch_norm` and `Graph.layer_norm` share one faster step. On an Apple M4, a training step with `layer_norm` on 1,024 rows of 256 values takes a third of the
   time in f64 and a quarter in f32. `batch_norm` takes less time than the same formula written with other graph operations. The last bits of `layer_norm` can differ
   from v0.5.1.

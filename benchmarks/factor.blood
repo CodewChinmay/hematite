@@ -1,0 +1,46 @@
+// Time equations and factorizations of square matrices, for factor.py.
+// Each row gives the job, rows, element bytes, and the best and median ns per call.
+namespace benchmarks.factor
+
+@inline(never)
+fn run<T: hematite.Element + Copy + std.Storable>(a: hematite.View<T>, b: hematite.View<T>, s: hematite.View<T>, job: u64) -> f64 fails { hematite.Error } {
+    let first = match job {
+        0 => a.solve(b)?.as_slice()[0],
+        1 => a.inverse()?.as_slice()[0],
+        2 => s.cholesky()?.as_slice()[0],
+        3 => s.eigen_symmetric()?.values.as_slice()[0],
+        4 => a.svd()?.values.as_slice()[0],
+        _ => a.qr()?.r.as_slice()[0],
+    }
+    hematite.Element.wide<T>(first)
+}
+
+fn measure<T: hematite.Element + Copy + std.Storable>(bytes: u64) needs { std.sys.Host } fails { std.sys.IoError, hematite.Error, blas.Error } {
+    for n in [4u64, 8, 16, 32, 64, 128, 256, 512] {
+        let rng = std.rand.seeded(5)
+        let a = hematite.Tensor.normal<f64>([n, n], mut rng)?
+        let b = hematite.Tensor.normal<f64>([n], mut rng)?.view().convert<f64, T>()
+        let s = (provide { hematite.Portable } { a.view().transpose()?.matmul(a.view())? }).view().convert<f64, T>()
+        let x = a.view().convert<f64, T>()
+        // Enough calls per sample that the clock does not matter.
+        let calls: u64 = if n <= 16 { 200 } else if n <= 64 { 10 } else { 1 }
+        for job in 0..6u64 {
+            let times: Vec<u64> = []
+            for sample in 0..(if n == 512 { 6u64 } else { 16u64 }) {
+                let start = std.perf.now_ns()
+                for _ in 0..calls { let _ = run(x.view(), b.view(), s.view(), job)?.black_box() }
+                // The first sample only warms the caches.
+                if sample != 0 { times.push((std.perf.now_ns() - start) / calls) }
+            }
+            times.sort()
+            std.sys.Stdio.write_out("$job $n $bytes ${times[0]} ${times[times.len() / 2]}\n")?
+        }
+    }
+}
+
+pub fn main() fails { std.sys.IoError, hematite.Error, blas.Error } {
+    provide { std.sys.Host } {
+        measure<f64>(8)?
+        measure<f32>(4)?
+    }
+}

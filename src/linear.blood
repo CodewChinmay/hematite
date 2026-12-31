@@ -1,7 +1,8 @@
 namespace hematite
 
-// Equations and factorizations. The solvers are those of blood-numerics and
-// work in f64. f32 matrices are widened first and results rounded once.
+// Equations and factorizations. Small matrices and `qr` use the solvers of blood-numerics.
+// Larger ones use factor.blood, symmetric.blood and singular.blood.
+// All work in f64. f32 matrices are widened first and results rounded once.
 // Every input is checked before any work starts.
 
 priv struct Dense {
@@ -72,27 +73,27 @@ priv fn as_columns<T: Element + Copy + std.Storable>(rows: [f64], count: u64, si
 pub fn View.solve<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } {
     let m = square_matrix(a)?
     let rhs = right_side(b, m.rows)?
-    let x = linalg.solve(m.data, rhs.data, m.rows, rhs.columns) catch { e => fail refusal(e) }
+    let x = factor_solve(move m.data, move rhs.data, m.rows, rhs.columns) catch { e => fail refusal(e) }
     rounded(b.shape(), x)?
 }
 
 /// Inverse of a square matrix. Prefer `solve` when you only need a product with the inverse.
 pub fn View.inverse<T: Element + Copy + std.Storable>(a: View<T>) -> Tensor<T> fails { Error } {
     let m = square_matrix(a)?
-    let x = linalg.inv(m.data, m.rows) catch { e => fail refusal(e) }
+    let x = factor_inverse(move m.data, m.rows) catch { e => fail refusal(e) }
     rounded(a.shape(), x)?
 }
 
 /// Can overflow or underflow for large matrices. The empty matrix has determinant 1.
 pub fn View.determinant<T: Element + Copy + std.Storable>(a: View<T>) -> T fails { Error } {
     let m = square_matrix(a)?
-    Element.narrow<T>(linalg.det(m.data, m.rows))
+    Element.narrow<T>(factor_determinant(move m.data, m.rows))
 }
 
 /// Lower triangular L with a = L Lᵀ. Reads the lower triangle of `a` only.
 pub fn View.cholesky<T: Element + Copy + std.Storable>(a: View<T>) -> Tensor<T> fails { Error } {
     let m = lower_triangle(a)?
-    let x = linalg.cholesky(m.data, m.rows) catch { e => fail refusal(e) }
+    let x = factor_cholesky(move m.data, m.rows) catch { e => fail refusal(e) }
     rounded(a.shape(), x)?
 }
 
@@ -114,10 +115,10 @@ pub fn View.least_squares<T: Element + Copy + std.Storable>(a: View<T>, b: View<
     let rhs = right_side(b, m.rows)?
     let cut = tolerance ?? (Element.precision<T>() * std.num.max(m.rows, m.columns).to_f64())
     if !(cut >= 0.0) { fail .InvalidBounds }
-    let f = linalg.lstsq(m.data, rhs.data, m.rows, m.columns, rhs.columns, cut) catch { e => fail refusal(e) }
+    let (x, rank, values) = factor_least_squares(move m.data, rhs.data, m.rows, m.columns, rhs.columns, cut) catch { e => fail refusal(e) }
     let shape = b.shape().to_vec()
     shape[0] = m.columns
-    LeastSquares { x: rounded(shape, f.x)?, rank: f.rank, singular_values: rounded([f.values.len()], f.values)? }
+    LeastSquares { x: rounded(shape, x)?, rank, singular_values: rounded([values.len()], values)? }
 }
 
 /// Result of `qr`.
@@ -148,7 +149,7 @@ pub struct Svd<T> {
 /// a = U diag(values) Vᵀ. Signs of paired vectors can differ from other libraries.
 pub fn View.svd<T: Element + Copy + std.Storable>(a: View<T>) -> Svd<T> fails { Error } {
     let m = dense_matrix(a)?
-    let f = linalg.svd(m.data, m.rows, m.columns) catch { e => fail refusal(e) }
+    let f = factor_svd(move m.data, m.rows, m.columns) catch { e => fail refusal(e) }
     Svd { u: as_columns(f.u, f.few, m.rows)?, values: rounded([f.few], f.values)?, vt: rounded([f.few, m.columns], f.v)? }
 }
 
@@ -164,6 +165,6 @@ pub struct Eigen<T> {
 /// so an asymmetric matrix is treated as if its lower triangle were mirrored.
 pub fn View.eigen_symmetric<T: Element + Copy + std.Storable>(a: View<T>) -> Eigen<T> fails { Error } {
     let m = lower_triangle(a)?
-    let f = linalg.eigh(m.data, m.rows) catch { e => fail refusal(e) }
+    let f = factor_eigen(move m.data, m.rows) catch { e => fail refusal(e) }
     Eigen { values: rounded([m.rows], f.values)?, vectors: as_columns(f.rows, m.rows, m.rows)? }
 }
