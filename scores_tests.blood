@@ -287,3 +287,19 @@ test "a group of log-softmax that nothing selects keeps singular slopes out" {
         assert same_scores(g.value(g.gradient(kept, [n])?[0])?, table<f64>(1, 2, [0.0, 0.0])?.view())
     }
 }
+
+test "a mean of the largest losses does not round up to infinity" {
+    for rows in 1u64..40 {
+        let classes: Vec<i64> = Vec.filled(rows, 1)
+        let wide = Tensor.zeros<f64>([rows, 2])?
+        let single = Tensor.zeros<f32>([rows, 2])?
+        for i in 0..rows {
+            wide.set([i.to_i64(), 0], std.f64.MAX)?
+            single.set([i.to_i64(), 0], std.f32.MAX)?
+        }
+        // The division for each row rounds, so the mean may be a little smaller.
+        let loss = wide.view().cross_entropy(classes)?
+        assert loss <= std.f64.MAX && loss > std.f64.MAX * (1.0 - 1.0e-15)
+        assert single.view().cross_entropy(classes)? == std.f32.MAX
+    }
+}

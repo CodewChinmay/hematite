@@ -44,14 +44,18 @@ pub fn View.cross_entropy<T: Element + Copy + std.Storable>(scores: View<T>, cla
     let chosen = class_columns(scores, classes)?
     let rows = groups(scores, 1, .Drop)?
     let total = initial(.Sum)
+    let largest = std.f64.NEG_INFINITY
     for i in 0..rows.count {
         let s = group_at(rows, scores, i)
         let p = peak(scores, s)
         // Half of each loss, so that a row beyond the largest f64 can still have a finite mean with the others.
         let half = (0.5 * p.top - 0.5 * sample(scores, s, chosen[i])) + 0.5 * p.rest
+        if half > largest { largest = half }
         accumulate(mut total, .Sum, half / rows.count.to_f64())
     }
-    Element.narrow<T>(2.0 * finish(total, .Sum, rows.count))
+    // Rounding can put the mean just above the largest loss, and then beyond the largest number. NaN stays NaN.
+    let mean = finish(total, .Sum, rows.count)
+    Element.narrow<T>(2.0 * (if mean > largest { largest } else { mean }))
 }
 
 // Check the arguments of `cross_entropy` and count negative classes from the end.
