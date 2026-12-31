@@ -2347,7 +2347,7 @@ every edge and the numbers right beside it, for eight numbers of bins and six ra
 Edges differ by at most three units in the last place of the largest edge, and NumPy finds the same counts when it gets our edges.
 We planted 14 faults, and 13 made a test fail. The last one skipped the search for extreme ranges, which only costs time, because the edges decide.
 
-## 2026-12-31 · Reductions that skip NaN, products, and masks along an axis
+## Reductions that skip NaN, products, and masks along an axis (#153)
 
 For [#153](https://github.com/desboisGIT/hematite/issues/153). New on `View`: `nan_sum`, `nan_reduce`, `nan_reduce_axis`, `nan_variance`, `nan_variance_axis`,
 `nan_stddev`, `nan_stddev_axis`, `product` and `product_axis`. New on `Mask`: `any_axis`, `all_axis` and `count_true_axis`. **No existing result changed.**
