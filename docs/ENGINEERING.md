@@ -871,3 +871,21 @@ Two independent reviews read the new code after it was merged. They wrote their 
   - The gradient of `log_softmax` adds its slopes. It overflows when slopes near the largest number arrive.
   - `layer_norm` can have a nonfinite gradient when epsilon and the variance are both near the smallest number of the type.
   - `Adam` loses a squared gradient below about 1e-324, which matters only for an epsilon that small, and overflows for a rate near 1e200.
+
+## 2026-12-31 · Convolutional digit reader (#59)
+
+- Used the first 1,437 rows only. Wrote them to a separate file, fit on rows 1 to 1,200 and checked on rows 1,201 to 1,437.
+  Used one padded 3 by 3 convolution to keep edge pixels, 16 filters, ReLU and 2 by 2 max pooling. The 256 features feed
+  ten scores directly. Both sets of weights start with normal draws scaled by sqrt(2 / fan-in). No biases or augmentation.
+- Used Adam at 0.01 and batches of 64 in file order, including the last short batch. This keeps both implementations
+  simple and gives them identical batches. With seed 42, five epochs gave 224/237, 15 gave 230 and 30 gave 232.
+  Kept five for the smoke test. Fixed 30 for both full runs, seeds 1 through 5, before scoring the last 360 digits.
+- Compared the first loss and all 2,704 gradients on the first 64 rows before timing. PyTorch refused to set the
+  inter-op thread count twice in one process. Check it before setting it. Each timed run gets its own process.
+- [Five pairs](../benchmarks/results/apple-m4-images.json) on Apple M4, one CPU thread each. Both averaged 93.83%.
+  Blood took 850.65 ms and PyTorch 225.47 ms at the median. Median process peaks were 10.45 and 331.27 MiB.
+  The first losses differed by at most 2.39e-7 and gradients by at most 7.46e-8. Every reload matched the score file.
+  The summaries originally replaced the Blood and PyTorch version strings. Restored both from the same environment
+  and gave them separate keys in the driver. No held-out run was repeated.
+- The model list works for training and files. Its order still matters, so the predictor checks both names.
+  The graph owns its values, so the shared prediction helper copies the scores before it returns.

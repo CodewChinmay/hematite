@@ -1,0 +1,80 @@
+namespace images.train
+
+const BATCH: u64 = 64
+
+fn he(shape: [u64], inputs: f64, mut rng: std.rand.Rng) -> hematite.Tensor<f32> fails { hematite.Error } {
+    let scale = hematite.Tensor.scalar<f32>((2.0 / inputs).sqrt().to_f32())
+    hematite.Tensor.normal<f32>(shape, mut rng)?.view().mul(scale.view())?
+}
+
+fn initial(seed: u64) -> Vec<hematite.NamedTensor<f32>> fails { hematite.Error } {
+    let rng = std.rand.seeded(seed)
+    [
+        hematite.NamedTensor { name: "filters", value: he([16, 1, 3, 3], 9.0, mut rng)? }
+        hematite.NamedTensor { name: "output", value: he([256, 10], 256.0, mut rng)? }
+    ]
+}
+
+fn train(mut weights: [hematite.NamedTensor<f32>], pixels: [f32], labels: [i64], epochs: u64) -> u64
+    needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let adam = hematite.Adam.new(weights, 0.01)?
+    let begin = std.perf.now_ns()
+    for _ in 0..epochs {
+        let start: u64 = 0
+        while start < labels.len() {
+            let end = if start + BATCH < labels.len() { start + BATCH } else { labels.len() }
+            let x = images.model.batch(pixels, start, end)?
+            let g = hematite.Graph.new<f32>()
+            let w = g.inputs(weights)
+            let scores = images.model.scores(mut g, x, w)?
+            let loss = g.cross_entropy(scores, labels[start..end])?
+            let slopes = g.gradient(loss, w)?
+            adam.step(mut weights, g.values(slopes)?)?
+            start = end
+        }
+    }
+    std.perf.now_ns() - begin
+}
+
+// Export a reference batch for the comparison, without taking an optimizer step.
+fn reference(dir: str, weights: [hematite.NamedTensor<f32>], pixels: [f32], labels: [i64])
+    needs { blas.Blas, std.sys.Fs } fails { hematite.Error, blas.Error, std.sys.IoError } {
+    std.sys.Fs.write("$dir/start.safetensors", hematite.to_safetensors(weights)?)?
+    let g = hematite.Graph.new<f32>()
+    let w = g.inputs(weights)
+    let scores = images.model.scores(mut g, images.model.batch(pixels, 0, BATCH)?, w)?
+    let loss = g.cross_entropy(scores, labels[0..BATCH])?
+    let slopes = g.gradient(loss, w)?
+    std.sys.Fs.write("$dir/loss.npy", g.value(loss)?.to_npy()?)?
+    for i in 0..w.len() {
+        std.sys.Fs.write("$dir/${weights[i].name}.npy", g.value(slopes[i])?.to_npy()?)?
+    }
+}
+
+/// Usage: train CSV DIRECTORY TRAIN_ROWS SEED EPOCHS. Zero epochs exports the first batch.
+pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host, hematite.Portable } {
+        let args = std.os.args()
+        assert args.len() == 5
+        let (pixels, labels) = images.model.data(std.sys.Fs.read_text(args[0])?)?
+        let dir = args[1]
+        let cut = std.num.parse_u64(args[2])?
+        let weights = initial(std.num.parse_u64(args[3])?)?
+        let epochs = std.num.parse_u64(args[4])?
+        assert cut >= BATCH && cut < labels.len()
+        if epochs == 0 {
+            reference(dir, weights, pixels, labels)?
+            return
+        }
+        let ns = train(mut weights, pixels, labels[0..cut], epochs)?
+        std.sys.Fs.write("$dir/model.safetensors", hematite.to_safetensors(weights)?)?
+        let y = images.model.predict(weights, images.model.batch(pixels, cut, labels.len())?)?
+        std.sys.Fs.write("$dir/scores.npy", y.view().to_npy()?)?
+        let guesses = y.view().argmax_axis(1)?
+        let hits: u64 = 0
+        for i in 0..labels.len() - cut {
+            if guesses.as_slice()[i].to_i64() == labels[cut + i] { hits += 1 }
+        }
+        std.sys.Stdio.write_out("{\"nanoseconds\":$ns,\"correct\":$hits,\"total\":${labels.len() - cut}}\n")?
+    }
+}

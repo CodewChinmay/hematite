@@ -29,6 +29,9 @@ except `log_softmax`, which comes with v0.5.
 | softmax over each row | `x.log_softmax()?.view().exp()`. For a loss use `x.cross_entropy(classes)?`, not the logarithm of a softmax | row probabilities |
 | filling an array from a random generator | `Tensor.normal(shape, mut rng)?` | repeatable random start |
 
+For a complete training loop with convolution, pooling and automatic gradients, see the
+[convolutional digit reader](../examples/images). It saves both weight tensors in one safetensors file.
+
 For distances between two sets of points, see the complete
 [nearest-type example](../examples/nearest.blood). Run it with
 `blood run --release examples.nearest.main`.

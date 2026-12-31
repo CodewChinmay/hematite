@@ -1,0 +1,15 @@
+namespace images.predict
+
+/// Usage: predict CSV MODEL TRAIN_ROWS OUTPUT. Write scores for all rows after TRAIN_ROWS.
+pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host, hematite.Portable } {
+        let args = std.os.args()
+        assert args.len() == 4
+        let (pixels, labels) = images.model.data(std.sys.Fs.read_text(args[0])?)?
+        let weights = hematite.from_safetensors<f32>(std.sys.Fs.read(args[1])?)?
+        let cut = std.num.parse_u64(args[2])?
+        assert cut < labels.len()
+        let y = images.model.predict(weights, images.model.batch(pixels, cut, labels.len())?)?
+        std.sys.Fs.write(args[3], y.view().to_npy()?)?
+    }
+}

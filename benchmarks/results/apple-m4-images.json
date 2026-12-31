@@ -1,0 +1,258 @@
+{
+  "commit": "f559b3e7b7890daee8070f5ba28d37a275d399aa",
+  "tracked_changes": false,
+  "cpu": "Apple M4",
+  "system": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+  "cores": 10,
+  "blood": {
+    "mean_accuracy": 0.9383333333333334,
+    "median_ns": 850646417,
+    "median_peak_rss_bytes": 10960896
+  },
+  "build": [
+    [
+      "blood",
+      "build",
+      "--release",
+      "--frozen",
+      "images.train.main",
+      "-o",
+      "build/train-images"
+    ],
+    [
+      "blood",
+      "build",
+      "--release",
+      "--frozen",
+      "images.predict.main",
+      "-o",
+      "build/predict-images"
+    ]
+  ],
+  "clang": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+  "python": "3.15.2",
+  "torch": {
+    "mean_accuracy": 0.9383333333333334,
+    "median_ns": 225474375,
+    "median_peak_rss_bytes": 347357184
+  },
+  "numpy": "2.6.0",
+  "safetensors": "0.8.0",
+  "threads": {
+    "VECLIB_MAXIMUM_THREADS": "1",
+    "OPENBLAS_NUM_THREADS": "1",
+    "MKL_NUM_THREADS": "1",
+    "OMP_NUM_THREADS": "1"
+  },
+  "provider": "hematite.Portable",
+  "train_rows": 1437,
+  "batch": 64,
+  "epochs": 30,
+  "adam": {
+    "lr": 0.01,
+    "betas": [
+      0.9,
+      0.999
+    ],
+    "eps": 1e-08
+  },
+  "pairs": [
+    {
+      "seed": 1,
+      "first": {
+        "blood_loss": 2.3965513706207275,
+        "torch_loss": 2.3965513706207275,
+        "loss_error": 0.0,
+        "filters_max_abs_error": 7.450580596923828e-08,
+        "output_max_abs_error": 2.9802322387695312e-08
+      },
+      "order": [
+        "blood",
+        "torch"
+      ],
+      "blood": {
+        "nanoseconds": 853237042,
+        "correct": 336,
+        "total": 360,
+        "peak_rss_bytes": 10960896,
+        "accuracy": 0.9333333333333333,
+        "load_before": [
+          4.52783203125,
+          4.2294921875,
+          3.6591796875
+        ]
+      },
+      "torch": {
+        "nanoseconds": 225474375,
+        "correct": 336,
+        "total": 360,
+        "peak_rss_bytes": 347406336,
+        "accuracy": 0.9333333333333333,
+        "load_before": [
+          4.52783203125,
+          4.2294921875,
+          3.6591796875
+        ]
+      },
+      "identical_scores": true
+    },
+    {
+      "seed": 2,
+      "first": {
+        "blood_loss": 2.8226640224456787,
+        "torch_loss": 2.822664260864258,
+        "loss_error": 2.384185791015625e-07,
+        "filters_max_abs_error": 5.960464477539063e-08,
+        "output_max_abs_error": 2.9802322387695312e-08
+      },
+      "order": [
+        "torch",
+        "blood"
+      ],
+      "torch": {
+        "nanoseconds": 225632708,
+        "correct": 337,
+        "total": 360,
+        "peak_rss_bytes": 347357184,
+        "accuracy": 0.9361111111111111,
+        "load_before": [
+          4.52783203125,
+          4.2294921875,
+          3.6591796875
+        ]
+      },
+      "blood": {
+        "nanoseconds": 850646417,
+        "correct": 337,
+        "total": 360,
+        "peak_rss_bytes": 10960896,
+        "accuracy": 0.9361111111111111,
+        "load_before": [
+          4.52783203125,
+          4.2294921875,
+          3.6591796875
+        ]
+      },
+      "identical_scores": true
+    },
+    {
+      "seed": 3,
+      "first": {
+        "blood_loss": 2.5337507724761963,
+        "torch_loss": 2.533750534057617,
+        "loss_error": 2.384185791015625e-07,
+        "filters_max_abs_error": 5.960464477539063e-08,
+        "output_max_abs_error": 1.4901161193847656e-08
+      },
+      "order": [
+        "blood",
+        "torch"
+      ],
+      "blood": {
+        "nanoseconds": 859738792,
+        "correct": 338,
+        "total": 360,
+        "peak_rss_bytes": 10960896,
+        "accuracy": 0.9388888888888889,
+        "load_before": [
+          4.4853515625,
+          4.2255859375,
+          3.6611328125
+        ]
+      },
+      "torch": {
+        "nanoseconds": 225202833,
+        "correct": 338,
+        "total": 360,
+        "peak_rss_bytes": 347013120,
+        "accuracy": 0.9388888888888889,
+        "load_before": [
+          4.4853515625,
+          4.2255859375,
+          3.6611328125
+        ]
+      },
+      "identical_scores": true
+    },
+    {
+      "seed": 4,
+      "first": {
+        "blood_loss": 2.6003899574279785,
+        "torch_loss": 2.6003899574279785,
+        "loss_error": 0.0,
+        "filters_max_abs_error": 5.21540641784668e-08,
+        "output_max_abs_error": 5.960464477539063e-08
+      },
+      "order": [
+        "torch",
+        "blood"
+      ],
+      "torch": {
+        "nanoseconds": 226459292,
+        "correct": 341,
+        "total": 360,
+        "peak_rss_bytes": 347095040,
+        "accuracy": 0.9472222222222222,
+        "load_before": [
+          4.4853515625,
+          4.2255859375,
+          3.6611328125
+        ]
+      },
+      "blood": {
+        "nanoseconds": 849932792,
+        "correct": 341,
+        "total": 360,
+        "peak_rss_bytes": 10960896,
+        "accuracy": 0.9472222222222222,
+        "load_before": [
+          4.4853515625,
+          4.2255859375,
+          3.6611328125
+        ]
+      },
+      "identical_scores": true
+    },
+    {
+      "seed": 5,
+      "first": {
+        "blood_loss": 2.8651890754699707,
+        "torch_loss": 2.8651890754699707,
+        "loss_error": 0.0,
+        "filters_max_abs_error": 5.960464477539063e-08,
+        "output_max_abs_error": 2.9802322387695312e-08
+      },
+      "order": [
+        "blood",
+        "torch"
+      ],
+      "blood": {
+        "nanoseconds": 849704875,
+        "correct": 337,
+        "total": 360,
+        "peak_rss_bytes": 10960896,
+        "accuracy": 0.9361111111111111,
+        "load_before": [
+          4.4853515625,
+          4.2255859375,
+          3.6611328125
+        ]
+      },
+      "torch": {
+        "nanoseconds": 225394334,
+        "correct": 337,
+        "total": 360,
+        "peak_rss_bytes": 347439104,
+        "accuracy": 0.9361111111111111,
+        "load_before": [
+          4.3662109375,
+          4.205078125,
+          3.6572265625
+        ]
+      },
+      "identical_scores": true
+    }
+  ],
+  "blood_version": "blood 0.0.28 (#43475fb3, store vintage #b6a0044a)",
+  "torch_version": "2.16.0"
+}
