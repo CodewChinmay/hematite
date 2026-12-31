@@ -610,6 +610,13 @@ test "numpy std" {
     assert (got - 1.299038105677).abs() < 1.0e-11
 }
 
+test "numpy median" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let a = t.view()
+    let got = a.median()?
+    assert (got - 2.0).abs() < 1.0e-11
+}
+
 test "numpy cov" {
     let u = hematite.Tensor.from_vec<f64>([2, 2], [2.0, 3.0, 4.0, 5.0])?
     let b = u.view()
@@ -623,6 +630,13 @@ test "numpy var" {
     let a = t.view()
     let got = a.variance()?
     assert (got - 1.6875).abs() < 1.0e-11
+}
+
+test "numpy percentile" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let a = t.view()
+    let got = a.quantile(0.25)?
+    assert (got - 1.0).abs() < 1.0e-11
 }
 
 test "numpy dot" {

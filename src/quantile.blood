@@ -1,0 +1,52 @@
+namespace hematite
+
+// Between two neighbours, with the formula of NumPy's default method so that the bits agree.
+priv fn between(a: f64, b: f64, t: f64) -> f64 {
+    if t == 0.0 || a == b { return a }
+    let gap = b - a
+    // One of them is infinite, or their distance overflows. NumPy gives NaN or an infinity for some of these.
+    if gap.is_infinite() { return a * (1.0 - t) + b * t }
+    if t < 0.5 { a + gap * t } else { b - gap * (1.0 - t) }
+}
+
+// Copies the group to xs, which has its size, and sorts it there.
+priv fn group_quantile<T: Element + Copy + std.Storable>(v: View<T>, s: Series, q: f64, mut xs: Vec<f64>) -> f64 {
+    for i in 0..s.size { xs[i] = sample(v, s, i) }
+    std.slice.sort_f64(mut xs.view_of_mut())
+    let last = s.size - 1
+    // NaN sorts after every number.
+    if xs[last].is_nan() { return std.f64.NAN }
+    let position = q * last.to_f64()
+    let i = position.floor().to_u64()
+    if i >= last { return xs[last] }
+    between(xs[i], xs[i + 1], position - i.to_f64())
+}
+
+priv fn require_fraction(q: f64) fails { Error } {
+    // False for NaN.
+    if !(q >= 0.0 && q <= 1.0) { fail .InvalidBounds }
+}
+
+/// The middle value, or the mean of the two middle ones. The same as quantile(0.5).
+pub fn View.median<T: Element + Copy + std.Storable>(v: View<T>) -> T fails { Error } {
+    v.quantile(0.5)?
+}
+
+/// The value below which a fraction q of all values lies, from 0 (smallest) to 1 (largest). Interpolates between neighbours, as NumPy does by default. NaN propagates.
+pub fn View.quantile<T: Element + Copy + std.Storable>(v: View<T>, q: f64) -> T fails { Error } {
+    require_fraction(q)?
+    if v.is_empty() { fail .EmptyReduction }
+    let xs = Vec.filled(v.len(), 0.0f64)
+    Element.narrow<T>(group_quantile(v, whole(v), q, mut xs))
+}
+
+/// The quantile of each group along the axis. A NaN affects only its own group.
+pub fn View.quantile_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, q: f64, dims: Dimensions = .Drop) -> Tensor<T> fails { Error } {
+    require_fraction(q)?
+    let g = groups(v, axis, dims)?
+    if g.size == 0 && g.count != 0 { fail .EmptyReduction }
+    let data = Vec.with_capacity<T>(g.count)
+    let xs = Vec.filled(g.size, 0.0f64)
+    for i in 0..g.count { data.push(Element.narrow<T>(group_quantile(v, group_at(g, v, i), q, mut xs))) }
+    Tensor { data, dims: g.shape }
+}

@@ -336,6 +336,8 @@ Observations are rows and variables are columns.
 |---|---|
 | `v.variance(ddof)?`, `v.stddev(ddof)?` | One value over all elements. |
 | `v.variance_axis(axis, ddof, dims)?`, `v.stddev_axis(axis, ddof, dims)?` | One value per group. Pass `.Keep` to retain the axis. |
+| `v.median()?`, `v.quantile(q)?` | One value over all elements. `q` goes from 0, the smallest value, to 1, the largest. |
+| `v.quantile_axis(axis, q, dims)?` | One value per group. Pass `.Keep` to retain the axis. |
 | `v.covariance(ddof)?`, `v.correlation()?` | A symmetric matrix over the columns of a matrix. |
 | `v.covariance_blas(ddof)?`, `v.correlation_blas()?` | The same, using your BLAS provider for the products. Much faster on large inputs with a native provider. |
 
@@ -354,6 +356,15 @@ diagonal is identical.
 `variance` and `stddev` over at least 64 values add in the lanes of `sum()`, for the mean and for the squared distances from it. Every
 layout of the same values gives the same bits. In f64 the lanes are compensated. The last digits can differ from Hematite v0.5.1 or older,
 and from `variance_axis` or `stddev_axis` over the same values. If the squares overflow or underflow, the values are scaled and added in order as before.
+
+A quantile between two values is interpolated, with the default method of `np.quantile`. For n values, `q` stands for position
+q × (n − 1) in sorted order. Groups are copied and sorted in f64, so the input never changes and an f32 result is rounded once. A group with a NaN gives
+NaN. Infinities are ordinary values: a point
+between a number and an infinity gives that infinity, and one between −∞ and +∞ gives NaN. A `q` outside 0 to 1, or NaN, returns `.InvalidBounds`, and no
+values at all is `.EmptyReduction`.
+
+NumPy 2.6.0 differs in two cases. `np.quantile([1, 2, inf], 0.5)` is NaN, and here it is 2. Between two finite values so far apart that their difference
+overflows, NumPy can give an infinity, and here the result is finite.
 
 ## Positions, differences and running totals
 
