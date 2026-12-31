@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `sin` and `cos` now compute four values at a time within one unit in the last place, including in graphs.
 - `log` and `Graph.log` compute four values at a time with an error limit of one unit in the last place.
 
 ## v0.5.0 · Neural networks

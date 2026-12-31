@@ -1,18 +1,20 @@
-// Compare allocating exp (0), log_softmax (1), cross_entropy (2) and log (3).
+// Compare allocating exp (0), log_softmax (1), cross_entropy (2), log (3), sin (4) and cos (5).
 // Each row gives the operation, side length, element bytes and ns per call.
 namespace benchmarks.expbench
 
 @inline(never)
 fn run<T: hematite.Element + Copy + std.Storable>(v: hematite.View<T>, job: u64, labels: [i64], mut z: hematite.Tensor<T>) -> T fails { hematite.Error } {
     if job == 2 { return v.cross_entropy(labels)? }
-    z = if job == 0 { v.exp() } else if job == 3 { v.log() } else { v.log_softmax()? }
+    z = if job == 0 { v.exp() } else if job == 3 { v.log() } else if job == 4 { v.sin() }
+        else if job == 5 { v.cos() } else { v.log_softmax()? }
     z.as_slice()[0]
 }
 
 fn measure<T: hematite.Element + Copy + std.Storable>(n: u64, job: u64) needs { std.sys.Host } fails { hematite.Error, std.sys.IoError } {
     let a = Vec.with_capacity<T>(n * n)
     let shift = if job == 3 { 1.0f64 } else { -8.0f64 }
-    for i in 0..n * n { a.push(hematite.Element.narrow<T>(((i % 17).to_f64() + shift) * 0.125)) }
+    for i in 0..n * n { a.push(hematite.Element.narrow<T>(if job >= 4 { (1 + i % 1240).to_f64() / 100.0 }
+        else { ((i % 17).to_f64() + shift) * 0.125 })) }
     let x = hematite.Tensor.from_vec<T>([n, n], move a)?
     let v = x.view()
     let z = hematite.Tensor.zeros<T>([1])?
@@ -36,6 +38,10 @@ pub fn main() fails { hematite.Error, std.sys.IoError } {
             measure<f64>(n, 2)?
             measure<f32>(n, 3)?
             measure<f64>(n, 3)?
+            for job in [4u64, 5] {
+                measure<f32>(n, job)?
+                measure<f64>(n, job)?
+            }
         }
     }
 }

@@ -14,6 +14,7 @@ programs: examples compare consumer
 extended: | build
 	$(MAKE) check-exp EXP_COUNT=1000000
 	$(MAKE) check-log LOG_COUNT=1000000
+	$(MAKE) check-sincos SINCOS_COUNT=1000000
 	blood test --release --seeds 4096 --frozen
 	blood test --engine native --asan --frozen
 	blood test --engine native --guard=underflow --frozen
@@ -24,7 +25,7 @@ extended: | build
 
 # The parts are independent: `make -j4 verify` runs them side by side.
 .PHONY: check-docs check-lint check-debug check-release check-guard check-seeds
-check: check-docs check-lint check-debug check-release check-guard check-seeds check-exp check-log
+check: check-docs check-lint check-debug check-release check-guard check-seeds check-exp check-log check-sincos
 
 # Public functions and types need a description, and functions a place in docs/API.md.
 # Snippets in docs/TRAINING.md must be copies of code in examples/letters.
@@ -175,3 +176,9 @@ LOG_COUNT ?= 10000
 check-log: | build
 	blood build --release --frozen validation.log.main -o build/check-log
 	$(PYTHON) validation/log.py $(LOG_COUNT)
+
+SINCOS_COUNT ?= 10000
+.PHONY: check-sincos
+check-sincos: | build
+	blood build --release --frozen validation.sincos.main -o build/check-sincos
+	$(PYTHON) validation/sincos.py $(SINCOS_COUNT)
