@@ -41,16 +41,141 @@ priv fn mirror(mut x: [f64]) -> (f64, f64) {
     (back[0], tau)
 }
 
-// Mirrors whose vectors are the `count` rows of v, each `n` long: H₀ H₁ ... = I - vᵀ t v with t an upper triangle.
+// y += aᵀ x for a matrix of m rows and n columns at `at`, whose rows are `row` apart. Eight rows in one pass over y.
 @overflow(wrap)
-priv fn mirror_table(v: [f64], taus: [f64], count: u64, n: u64) -> Vec<f64> {
+priv fn add_down(a: [f64], at: u64, row: u64, m: u64, n: u64, x: [f64], mut y: [f64]) {
+    let i: u64 = 0
+    while i + 8 <= m {
+        let from = at + i * row
+        let r0 = a[from + 0 * row..from + 0 * row + n]
+        let x0 = all4(x[i + 0])
+        let r1 = a[from + 1 * row..from + 1 * row + n]
+        let x1 = all4(x[i + 1])
+        let r2 = a[from + 2 * row..from + 2 * row + n]
+        let x2 = all4(x[i + 2])
+        let r3 = a[from + 3 * row..from + 3 * row + n]
+        let x3 = all4(x[i + 3])
+        let r4 = a[from + 4 * row..from + 4 * row + n]
+        let x4 = all4(x[i + 4])
+        let r5 = a[from + 5 * row..from + 5 * row + n]
+        let x5 = all4(x[i + 5])
+        let r6 = a[from + 6 * row..from + 6 * row + n]
+        let x6 = all4(x[i + 6])
+        let r7 = a[from + 7 * row..from + 7 * row + n]
+        let x7 = all4(x[i + 7])
+        let k: u64 = 0
+        while k + 4 <= n {
+            let s = fused4(read4(r0, k), x0, read4(y, k))
+            s = fused4(read4(r1, k), x1, s)
+            s = fused4(read4(r2, k), x2, s)
+            s = fused4(read4(r3, k), x3, s)
+            s = fused4(read4(r4, k), x4, s)
+            s = fused4(read4(r5, k), x5, s)
+            s = fused4(read4(r6, k), x6, s)
+            s = fused4(read4(r7, k), x7, s)
+            write4(s, mut y, k)
+            k += 4
+        }
+        while k < n {
+            let s = r0[k].fma(x[i], y[k])
+            s = r1[k].fma(x[i + 1], s)
+            s = r2[k].fma(x[i + 2], s)
+            s = r3[k].fma(x[i + 3], s)
+            s = r4[k].fma(x[i + 4], s)
+            s = r5[k].fma(x[i + 5], s)
+            s = r6[k].fma(x[i + 6], s)
+            s = r7[k].fma(x[i + 7], s)
+            y[k] = s
+            k += 1
+        }
+        i += 8
+    }
+    while i < m {
+        linalg.add_run_from(mut y, 0, x[i], a, at + i * row, n)
+        i += 1
+    }
+}
+
+// y = a x for the same kind of matrix.
+@overflow(wrap)
+priv fn product_across(a: [f64], at: u64, row: u64, m: u64, n: u64, x: [f64], mut y: [f64]) {
+    let i: u64 = 0
+    while i + 8 <= m {
+        let from = at + i * row
+        let r0 = a[from + 0 * row..from + 0 * row + n]
+        let a0 = all4(0.0)
+        let r1 = a[from + 1 * row..from + 1 * row + n]
+        let a1 = all4(0.0)
+        let r2 = a[from + 2 * row..from + 2 * row + n]
+        let a2 = all4(0.0)
+        let r3 = a[from + 3 * row..from + 3 * row + n]
+        let a3 = all4(0.0)
+        let r4 = a[from + 4 * row..from + 4 * row + n]
+        let a4 = all4(0.0)
+        let r5 = a[from + 5 * row..from + 5 * row + n]
+        let a5 = all4(0.0)
+        let r6 = a[from + 6 * row..from + 6 * row + n]
+        let a6 = all4(0.0)
+        let r7 = a[from + 7 * row..from + 7 * row + n]
+        let a7 = all4(0.0)
+        let k: u64 = 0
+        while k + 4 <= n {
+            let v = read4(x, k)
+            a0 = fused4(read4(r0, k), v, a0)
+            a1 = fused4(read4(r1, k), v, a1)
+            a2 = fused4(read4(r2, k), v, a2)
+            a3 = fused4(read4(r3, k), v, a3)
+            a4 = fused4(read4(r4, k), v, a4)
+            a5 = fused4(read4(r5, k), v, a5)
+            a6 = fused4(read4(r6, k), v, a6)
+            a7 = fused4(read4(r7, k), v, a7)
+            k += 4
+        }
+        let s0 = std.simd.f64x4.reduce_add(a0)
+        let s1 = std.simd.f64x4.reduce_add(a1)
+        let s2 = std.simd.f64x4.reduce_add(a2)
+        let s3 = std.simd.f64x4.reduce_add(a3)
+        let s4 = std.simd.f64x4.reduce_add(a4)
+        let s5 = std.simd.f64x4.reduce_add(a5)
+        let s6 = std.simd.f64x4.reduce_add(a6)
+        let s7 = std.simd.f64x4.reduce_add(a7)
+        while k < n {
+            s0 = r0[k].fma(x[k], s0)
+            s1 = r1[k].fma(x[k], s1)
+            s2 = r2[k].fma(x[k], s2)
+            s3 = r3[k].fma(x[k], s3)
+            s4 = r4[k].fma(x[k], s4)
+            s5 = r5[k].fma(x[k], s5)
+            s6 = r6[k].fma(x[k], s6)
+            s7 = r7[k].fma(x[k], s7)
+            k += 1
+        }
+        y[i + 0] = s0
+        y[i + 1] = s1
+        y[i + 2] = s2
+        y[i + 3] = s3
+        y[i + 4] = s4
+        y[i + 5] = s5
+        y[i + 6] = s6
+        y[i + 7] = s7
+        i += 8
+    }
+    while i < m {
+        y[i] = linalg.dot_run(a, at + i * row, x, 0, n)
+        i += 1
+    }
+}
+
+// Mirrors whose vectors are rows of v from `at` on, `row` apart and `n` long: H₀ H₁ ... = I - vᵀ t v with t an upper triangle.
+@overflow(wrap)
+priv fn mirror_table(v: [f64], at: u64, row: u64, taus: [f64], count: u64, n: u64) -> Vec<f64> {
     let t = Vec.filled(count * count, 0.0f64)
     let z = Vec.filled(count, 0.0f64)
     for c in 0..count {
         t[c * count + c] = taus[c]
         if taus[c] == 0.0 { continue }
         // Row c of v starts with c zeros.
-        for p in 0..c { z[p] = -taus[c] * linalg.dot_run(v, p * n + c, v, c * n + c, n - c) }
+        for p in 0..c { z[p] = -taus[c] * linalg.dot_run(v, at + p * row + c, v, at + c * row + c, n - c) }
         for r in 0..c {
             let sum = 0.0f64
             for p in r..c { sum = t[r * count + p].fma(z[p], sum) }
@@ -60,17 +185,16 @@ priv fn mirror_table(v: [f64], taus: [f64], count: u64, n: u64) -> Vec<f64> {
     t
 }
 
-// Multiply the rows of z, columns from `left` on, by mirrors: each row r becomes H₀ H₁ ... r.
+// Multiply the rows of z, columns from `left` on, by mirrors as in `mirror_table`: each row r becomes H₀ H₁ ... r.
 @overflow(wrap)
-priv fn mirror_rows(mut z: [f64], rows: u64, cols: u64, left: u64, v: [f64], taus: [f64], count: u64, mut w: Panels) {
+priv fn mirror_rows(mut z: [f64], rows: u64, cols: u64, left: u64, v: [f64], at: u64, row: u64, taus: [f64], count: u64, mut w: Panels) {
     let n = cols - left
-    let t = mirror_table(v, taus, count, n)
-    let flat = Place { at: 0, down: n, along: 1 }
-    let part = Place { at: left, down: cols, along: 1 }
+    let t = mirror_table(v, at, row, taus, count, n)
+    let flat = Place { at, down: row, along: 1 }
+    let thin = Place { at: 0, down: count, along: 1 }
     let a = Vec.filled(rows * count, 0.0f64)
     let b = Vec.filled(rows * count, 0.0f64)
-    let thin = Place { at: 0, down: count, along: 1 }
-    hold_left(mut w, z, part, rows, n)
+    hold_left(mut w, z, Place { at: left, down: cols, along: 1 }, rows, n)
     hold_right(mut w, v, place_turned(flat), n, count)
     add_panels(mut w, 1.0, mut a, 0, count, rows, n, count)
     hold_left(mut w, a, thin, rows, count)

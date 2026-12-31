@@ -14,6 +14,9 @@ SIZES = (1, 2, 3, 7, 8, 9, 16, 23, 24, 25, 31, 32, 33, 34, 40, 41, 47, 48, 49, 6
 SHAPES = ((9, 4), (4, 9), (40, 33), (33, 40), (65, 64), (64, 65), (120, 35), (35, 120), (129, 70), (70, 129), (300, 40), (40, 300), (130, 1), (1, 130), (200, 33))
 ERRORS = {1: "Singular", 2: "NotPositiveDefinite", 3: "NotConverged", 4: "NotFinite", 9: "other"}
 LIMIT = 10.0
+LARGE_LIMIT = 1.5
+# The least singular value of a scaled matrix, in a range that f32 can hold.
+SMALLEST = 1e-30
 
 
 def npy(x):
@@ -38,6 +41,10 @@ def symmetric(rng, values):
     return (s + s.T) / 2
 
 
+def steps_of(n):
+    return np.arange(n)
+
+
 def families(rng, m, n):
     """Name, a general matrix and, for square shapes, a symmetric one."""
     k = min(m, n)
@@ -58,6 +65,11 @@ def families(rng, m, n):
     across = 10.0 ** (-12.0 * np.arange(n) / max(1, n - 1))
     yield pair("graded down", down[:, None] * noise, down[:, None] * (noise @ noise.T) * down if square else None)
     yield pair("graded up", down[::-1, None] * noise * across[::-1], down[::-1, None] * (noise @ noise.T) * down[::-1] if square else None)
+    # Orthogonal rows or columns, each with its own size: even the smallest singular value is known to all digits.
+    even = orthogonal(rng, m, k)
+    yield pair("scaled columns", even * np.geomspace(1, SMALLEST, k) if k == n else even @ np.eye(k, n))
+    even = orthogonal(rng, n, k).T
+    yield pair("scaled rows", even * np.geomspace(1, SMALLEST, k)[:, None] if k == m else np.eye(m, k) @ even)
     half = max(1, k // 2)
     low = rng.standard_normal((m, half)) @ rng.standard_normal((half, n))
     yield pair("half rank", low, low @ low.T if square else None)
@@ -84,6 +96,13 @@ def families(rng, m, n):
     blocks[: m // 2, n // 2:] = 0
     blocks[m // 2:, : n // 2] = 0
     yield pair("two blocks", blocks, blocks @ blocks.T if square else None)
+    # Blocks of very different size, which divide and conquer meets on their own.
+    for power in (-60, -110, -170, -290):
+        size = np.where(steps_of(m)[:, None] < m // 3, 1.0, 10.0 ** power) * (steps_of(m)[:, None] // max(1, m // 3) == steps_of(n) // max(1, n // 3))
+        yield pair(f"blocks down to 1e{power}", noise * size, (noise + noise.T) * size if square else None)
+    powers = 10.0 ** rng.uniform(-250, 0, max(m, n))
+    ragged = np.where(away == 0, powers[:m, None], np.where(away == 1, powers[np.minimum(np.arange(m)[:, None], np.arange(n))], 0.0))
+    yield pair("diagonals of all sizes", ragged)
     late = noise.copy()
     late[:, :half] = 0
     yield pair("zero columns", late, late @ late.T if square else None)
@@ -179,7 +198,12 @@ def check(path, prepared):
         record("svd: u s vT - a", kind, name, a.shape, (u * values) @ vt - a, unit * norm)
         record("svd: uT u - 1", kind, name, a.shape, u.T @ u - np.eye(k), unit)
         record("svd: vT v - 1", kind, name, a.shape, vt @ vt.T - np.eye(k), unit)
-        record("svd: s - NumPy", kind, name, a.shape, values - sv, unit * norm)
+        # A step from 1 to 1e-30 between two rows is too much for any of the solvers here.
+        if k > 32 and (name == "scaled columns" and m >= n or name == "scaled rows" and n >= m):
+            record("svd: small values", kind, name, a.shape, values * size / np.geomspace(1, SMALLEST, k) - 1, unit)
+        # NumPy with Apple's library gives NaN for one of these matrices. The other checks still hold it to account.
+        if np.isfinite(sv).all():
+            record("svd: s - NumPy", kind, name, a.shape, values - sv, unit * norm)
     assert out.at == len(raw)
     return worst, errors
 
@@ -218,6 +242,7 @@ def main():
     top = max(v[0] for v in worst.values())
     print(f"factorizations: {len(prepared)} matrices, {len(errors)} refused, worst error {top:.2g} units, limit {LIMIT}")
     assert top <= LIMIT
+    assert max(v[0] for key, v in worst.items() if key[2] and key[0] != "svd: small values") <= LARGE_LIMIT
 
 
 if __name__ == "__main__":

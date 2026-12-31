@@ -15,13 +15,13 @@ priv struct Place {
     along: u64
 }
 
-@inline(always)
+@inline(always) @overflow(wrap)
 priv fn place(p: Place, i: u64, j: u64) -> u64 { p.at + i * p.down + j * p.along }
 
-@inline(always)
+@inline(always) @overflow(wrap)
 priv fn place_part(p: Place, i: u64, j: u64) -> Place { Place { at: place(p, i, j), down: p.down, along: p.along } }
 
-@inline(always)
+@inline(always) @overflow(wrap)
 priv fn place_turned(p: Place) -> Place { Place { at: p.at, down: p.along, along: p.down } }
 
 @inline(always)
@@ -458,6 +458,48 @@ priv fn into_range(mut x: [f64]) -> i64 {
     k
 }
 
+// Whether some rows or columns are much smaller than others, in an m by n matrix or a symmetric one given by its upper triangle.
+// Divide and conquer finds values to the precision of the largest one. When the matrix itself has such rows, its small values
+// can be known far better than that, and the slower steps of blood-numerics keep those digits.
+@overflow(wrap)
+priv fn uneven(x: [f64], m: u64, n: u64, symmetric: bool) -> bool {
+    let down = Vec.filled(m, 0.0f64)
+    let across = Vec.filled(n, 0.0f64)
+    for i in 0..m {
+        let row = x[i * n..(i + 1) * n]
+        let top = all4(0.0)
+        let j: u64 = 0
+        while j + 4 <= n {
+            let v = std.simd.f64x4.abs(read4(row, j))
+            top = std.simd.f64x4.max(top, v)
+            write4(std.simd.f64x4.max(read4(across, j), v), mut across, j)
+            j += 4
+        }
+        for v in top.to_array() { down[i] = std.f64.max(down[i], v) }
+        while j < n {
+            down[i] = std.f64.max(down[i], row[j].abs())
+            across[j] = std.f64.max(across[j], row[j].abs())
+            j += 1
+        }
+    }
+    if symmetric {
+        for i in 0..n { down[i] = std.f64.max(down[i], across[i]) }
+        return far_apart(down)
+    }
+    far_apart(down) || far_apart(across)
+}
+
+// Rows of zeros do not count.
+priv fn far_apart(sizes: [f64]) -> bool {
+    let top = 0.0f64
+    let low = std.f64.INFINITY
+    for v in sizes {
+        top = std.f64.max(top, v)
+        if v > 0.0 { low = std.f64.min(low, v) }
+    }
+    low < 1.0e-3 * top
+}
+
 // x 2^k in two steps, because 2^k alone can be out of range.
 priv fn stretch(mut x: [f64], k: i64) {
     if k == 0 { return }
@@ -467,8 +509,8 @@ priv fn stretch(mut x: [f64], k: i64) {
 }
 
 // From this many rows on, the code here is faster than blood-numerics.
-priv const LU_FROM: u64 = 24
-priv const CHOLESKY_FROM: u64 = 24
+priv const LU_FROM: u64 = 16
+priv const CHOLESKY_FROM: u64 = 20
 
 priv fn factor_solve(move a: Vec<f64>, move b: Vec<f64>, n: u64, cols: u64) -> Vec<f64> fails { linalg.Error } {
     if n < LU_FROM { return linalg.solve(a, b, n, cols)? }

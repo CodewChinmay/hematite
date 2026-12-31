@@ -134,6 +134,8 @@ compare-numerics: | build
 	$(PYTHON) validation/einsum.py
 	blood build --release --frozen validation.linear.main -o build/linear
 	$(PYTHON) validation/linear.py
+	blood build --release --frozen validation.factor.main -o build/factor-check
+	$(PYTHON) validation/factor.py
 	blood build --release --frozen validation.single.main -o build/single
 	$(PYTHON) validation/single.py
 	blood build --release --frozen validation.gradients.main -o build/gradients

@@ -1,0 +1,312 @@
+namespace hematite
+
+// Around the sizes where the code changes: the first size of each blocked routine, whole leaves of 8, pieces of 16 and panels of 32.
+priv const BLOCK_EDGES: [u64; 22] = [15, 16, 17, 18, 19, 20, 21, 24, 25, 31, 32, 33, 34, 40, 41, 48, 49, 63, 64, 65, 66, 97]
+
+priv fn normal_matrix(m: u64, n: u64, seed: u64) -> Tensor<f64> fails { Error } {
+    let rng = std.rand.seeded(seed)
+    Tensor.normal<f64>([m, n], mut rng)?
+}
+
+// The largest difference between c and a b.
+priv fn product_gap(a: View<f64>, b: View<f64>, c: View<f64>) -> f64 fails { Error, blas.Error } { gap(times(a, b)?.view(), c)? }
+
+priv fn check_eigen(a: View<f64>, limit: f64) fails { Error, blas.Error } {
+    let n = a.shape()[0]
+    let e = a.eigen_symmetric()?
+    assert e.values.shape() == [n] && e.vectors.shape() == [n, n]
+    let size = std.f64.max(largest(e.values.view())?, 1.0e-300)
+    assert identity_gap(e.vectors.view())? < limit
+    assert product_gap(a, e.vectors.view(), e.vectors.view().mul(e.values.view())?.view())? <= limit * size
+    for i in 1..n { assert e.values.as_slice()[i - 1] <= e.values.as_slice()[i] }
+}
+
+priv fn check_svd(a: View<f64>, limit: f64) fails { Error, blas.Error } {
+    let m = a.shape()[0]
+    let n = a.shape()[1]
+    let k = std.num.min(m, n)
+    let s = a.svd()?
+    assert s.u.shape() == [m, k] && s.values.shape() == [k] && s.vt.shape() == [k, n]
+    let size = std.f64.max(s.values.as_slice()[0], 1.0e-300)
+    assert identity_gap(s.u.view())? < limit
+    assert identity_gap(s.vt.view().transpose()?)? < limit
+    assert product_gap(s.u.view().mul(s.values.view())?.view(), s.vt.view(), a)? <= limit * size
+    for i in 1..k { assert s.values.as_slice()[i - 1] >= s.values.as_slice()[i] }
+    assert s.values.as_slice()[k - 1] >= 0.0
+}
+
+test "solve, inverse and determinant hold at every block edge" {
+    for n in BLOCK_EDGES {
+        let a = normal_matrix(n, n, n)?
+        let size = largest(a.view())? * n.to_f64()
+        let x = a.view().inverse()?
+        assert product_gap(a.view(), x.view(), Tensor.eye<f64>(n)?.view())? < 1.0e-15 * size * largest(x.view())? * n.to_f64()
+        // One column, a few and many take different paths.
+        for cols in [1u64, 3, 4, 5, 9] {
+            let b = normal_matrix(n, cols, n + 1)?
+            let y = a.view().solve(b.view())?
+            assert product_gap(a.view(), y.view(), b.view())? < 1.0e-15 * size * std.f64.max(1.0, largest(y.view())?)
+        }
+        let d = a.view().determinant()?
+        assert (d / linalg.det(a.as_slice(), n) - 1.0).abs() < 1.0e-10
+        // A row of zeros meets a zero pivot, whatever the block it is in.
+        for q in [3u64, 12, n / 2, n - 1] {
+            let data = a.as_slice().to_vec()
+            for j in 0..n { data[q * n + j] = 0.0 }
+            let flat = Tensor.from_vec<f64>([n, n], data)?
+            assert (try flat.view().inverse()) is .Err(.Singular)
+            assert (try flat.view().solve(flat.view())) is .Err(.Singular)
+            assert flat.view().determinant()? == 0.0
+        }
+    }
+}
+
+test "cholesky holds at every block edge and finds a bad pivot in each block" {
+    for n in BLOCK_EDGES {
+        let x = normal_matrix(n + 4, n, n)?
+        let a = times(x.view().transpose()?, x.view())?
+        let l = a.view().cholesky()?
+        assert product_gap(l.view(), l.view().transpose()?, a.view())? < 2.0e-15 * n.to_f64() * largest(a.view())?
+        for i in 0..n {
+            assert l.as_slice()[i * n + i] > 0.0
+            for j in i + 1..n { assert l.as_slice()[i * n + j] == 0.0 }
+        }
+        for at in [0u64, 7, 8, n / 2, n - 1] {
+            let data = a.as_slice().to_vec()
+            data[at * n + at] = -1.0
+            assert (try Tensor.from_vec<f64>([n, n], data)?.view().cholesky()) is .Err(.NotPositiveDefinite)
+        }
+    }
+}
+
+test "eigenvalues and singular values hold at every block edge" {
+    for n in BLOCK_EDGES {
+        let a = normal_matrix(n, n, n)?
+        check_eigen(a.view().add(a.view().transpose()?)?.view(), 1.0e-13)?
+        check_svd(a.view(), 1.0e-13)?
+    }
+    for (m, n) in [(33u64, 34u64), (40, 33), (33, 40), (100, 33), (33, 100), (66, 64), (70, 1), (32, 80)] {
+        check_svd(normal_matrix(m, n, m + n)?.view(), 1.0e-13)?
+    }
+}
+
+test "matrices with equal, missing and very different values keep orthonormal vectors" {
+    for n in [35u64, 50, 68] {
+        let q = normal_matrix(n, n, n)?.view().qr()?.q
+        let kinds: Vec<Vec<f64>> = [[], [], [], [], [], []]
+        for i in 0..n {
+            let x = i.to_f64()
+            kinds[0].push(if i % 2 == 0 { 1.0 } else { -1.0 })
+            kinds[1].push(if i < n / 2 { 0.0 } else { 1.0 })
+            kinds[2].push(1.0 + 1.0e-15 * x)
+            kinds[3].push(std.f64.pow(10.0, -12.0 * x / n.to_f64()))
+            kinds[4].push(std.f64.pow(10.0, -300.0 * x / n.to_f64()))
+            kinds[5].push(if i == 0 { 1.0e300 } else { 1.0e290 })
+        }
+        for values in kinds {
+            let v = Tensor.from_vec<f64>([n], values.clone())?
+            let a = times(q.view().mul(v.view())?.view(), q.view().transpose()?)?
+            check_eigen(a.view(), 1.0e-13)?
+            check_svd(a.view(), 1.0e-13)?
+            // As a diagonal matrix, where nothing is left to reduce and the exact values must come back.
+            let d = Tensor.eye<f64>(n)?.view().mul(v.view())?
+            check_eigen(d.view(), 1.0e-13)?
+            check_svd(d.view(), 1.0e-13)?
+        }
+        check_eigen(Tensor.zeros<f64>([n, n])?.view(), 1.0e-15)?
+        check_svd(Tensor.zeros<f64>([n, n + 3])?.view(), 1.0e-15)?
+        check_eigen(Tensor.ones<f64>([n, n])?.view(), 1.0e-13)?
+        check_svd(Tensor.ones<f64>([n + 3, n])?.view(), 1.0e-13)?
+    }
+}
+
+test "blocks of very small numbers are solved at their own size" {
+    let n: u64 = 60
+    for power in [-60.0f64, -110.0, -170.0, -290.0] {
+        let x = normal_matrix(n, n, 3)?
+        let data = Vec.filled(n * n, 0.0f64)
+        let small = std.f64.pow(10.0, power)
+        for i in 0..n {
+            for j in 0..n {
+                if i / 20 != j / 20 { continue }
+                let v = x.as_slice()[i * n + j] + x.as_slice()[j * n + i]
+                data[i * n + j] = if i < 20 { v } else { v * small }
+            }
+        }
+        let a = Tensor.from_vec<f64>([n, n], data)?
+        check_eigen(a.view(), 1.0e-13)?
+        check_svd(a.view(), 1.0e-13)?
+        // The small blocks alone give the small values, with nearly all their digits. Below that they may turn to zero.
+        if power < -200.0 { continue }
+        let part = a.view().slice(0, Slice { start: .Some(20) })?.slice(1, Slice { start: .Some(20) })?
+        let all = a.view().svd()?.values
+        let own = part.svd()?.values
+        for i in 0..40u64 { assert (all.as_slice()[20 + i] - own.as_slice()[i]).abs() <= 1.0e-14 * own.as_slice()[0] }
+    }
+}
+
+test "a tridiagonal or bidiagonal piece keeps its vectors at any size" {
+    let n: u64 = 70
+    let x = normal_matrix(2, n, 9)?
+    for power in [0i64, -400, -560, 400] {
+        let unit = std.f64.pow(2.0, power.to_f64())
+        let room = Joining { gaps: [], turned: [], gathered: [], out: [], panels: new_panels() }
+        let (d, e) = (x.as_slice()[0..n].to_vec(), x.as_slice()[n..2 * n].to_vec())
+        let data = Vec.filled(n * n, 0.0f64)
+        let both = Vec.filled(n * n, 0.0f64)
+        for i in 0..n {
+            data[i * n + i] = d[i]
+            both[i * n + i] = d[i]
+            if i + 1 < n {
+                data[i * n + i + 1] = e[i]
+                both[i * n + i + 1] = e[i]
+                both[(i + 1) * n + i] = e[i]
+            }
+            d[i] *= unit
+            e[i] *= unit
+        }
+        let (c, f) = (d.clone(), e.clone())
+        let u = Vec.filled(n * n, 0.0f64)
+        let v = Vec.filled(n * n, 0.0f64)
+        divide_two(mut d, mut e, mut u, mut v, n, 0, n, false, mut room)?
+        let z = Vec.filled(n * n, 0.0f64)
+        divide(mut c, mut f, mut z, n, 0, n, mut room)?
+        for i in 0..n {
+            d[i] /= unit
+            c[i] /= unit
+        }
+        let left = Tensor.from_vec<f64>([n, n], u)?
+        let right = Tensor.from_vec<f64>([n, n], v)?
+        let rows = Tensor.from_vec<f64>([n, n], z)?
+        assert identity_gap(left.view())? < 1.0e-13 && identity_gap(right.view())? < 1.0e-13 && identity_gap(rows.view())? < 1.0e-13
+        let scaled = left.view().transpose()?.mul(Tensor.from_vec<f64>([n], d)?.view())?
+        assert product_gap(scaled.view(), right.view(), Tensor.from_vec<f64>([n, n], data)?.view())? < 1.0e-13
+        let turned = rows.view().transpose()?.mul(Tensor.from_vec<f64>([n], c)?.view())?
+        assert product_gap(turned.view(), rows.view(), Tensor.from_vec<f64>([n, n], both)?.view())? < 1.0e-13
+    }
+}
+
+test "glued Wilkinson matrices have many values that agree to all digits" {
+    for n in [42u64, 63, 84] {
+        let data = Vec.filled(n * n, 0.0f64)
+        for i in 0..n {
+            data[i * n + i] = ((i % 21).to_f64() - 10.0).abs()
+            if i + 1 < n {
+                let beside = if i % 21 == 20 { 1.0e-8 } else { 1.0 }
+                data[i * n + i + 1] = beside
+                data[(i + 1) * n + i] = beside
+            }
+        }
+        let a = Tensor.from_vec<f64>([n, n], data)?
+        check_eigen(a.view(), 1.0e-13)?
+        check_svd(a.view(), 1.0e-13)?
+    }
+}
+
+test "views with offsets and strides give the bits of a dense copy" {
+    let n: u64 = 41
+    let big = normal_matrix(2 * n + 3, n + 5, 8)?
+    let part = big.view().slice(0, Slice { start: .Some(1), stop: .Some(2 * n.to_i64() + 1), step: 2 })?.slice(1, Slice { start: .Some(3), stop: .Some(n.to_i64() + 3) })?
+    for v in [part, part.transpose()?, part.slice(0, Slice { step: -1 })?.slice(1, Slice { step: -1 })?] {
+        let a = v.to_tensor()
+        assert a.shape() == [n, n]
+        same_bits(v.solve(v)?.view(), a.view().solve(a.view())?.view())
+        same_bits(v.inverse()?.view(), a.view().inverse()?.view())
+        let (e, f) = (v.eigen_symmetric()?, a.view().eigen_symmetric()?)
+        same_bits(e.values.view(), f.values.view())
+        same_bits(e.vectors.view(), f.vectors.view())
+        let (s, r) = (v.svd()?, a.view().svd()?)
+        same_bits(s.u.view(), r.u.view())
+        same_bits(s.values.view(), r.values.view())
+        same_bits(s.vt.view(), r.vt.view())
+    }
+}
+
+test "larger matrices are read below the diagonal only, and f32 is rounded once" {
+    let n: u64 = 45
+    let x = normal_matrix(n + 4, n, 4)?
+    let clean = times(x.view().transpose()?, x.view())?
+    let data = clean.as_slice().to_vec()
+    for i in 0..n { for j in i + 1..n { data[i * n + j] = if (i + j) % 2 == 0 { std.f64.NAN } else { std.f64.INFINITY } } }
+    let a = Tensor.from_vec<f64>([n, n], data)?
+    let tidy = clean.as_slice().to_vec()
+    for i in 0..n { for j in i + 1..n { tidy[i * n + j] = 0.0 } }
+    let b = Tensor.from_vec<f64>([n, n], tidy)?
+    same_factors(a.view(), b.view())?
+    let short = clean.view().convert<f64, f32>()
+    let wide = short.view().convert<f32, f64>()
+    same_bits(short.view().inverse()?.view(), wide.view().inverse()?.view().convert<f64, f32>().view())
+    same_bits(short.view().cholesky()?.view(), wide.view().cholesky()?.view().convert<f64, f32>().view())
+    same_bits(short.view().eigen_symmetric()?.vectors.view(), wide.view().eigen_symmetric()?.vectors.view().convert<f64, f32>().view())
+    same_bits(short.view().svd()?.u.view(), wide.view().svd()?.u.view().convert<f64, f32>().view())
+}
+
+test "least squares with many columns finds the rank and the shortest answer" {
+    let (m, n) = (90u64, 40u64)
+    let a = normal_matrix(m, n, 5)?
+    let b = normal_matrix(m, 2, 6)?
+    let f = a.view().least_squares(b.view())?
+    assert f.rank == n && f.x.shape() == [n, 2]
+    let rest = b.view().sub(times(a.view(), f.x.view())?.view())?
+    assert largest(times(a.view().transpose()?, rest.view())?.view())? < 1.0e-11
+    // Half the rank: the answer lies in the space of the rows, so a projection does not change it.
+    let low = times(normal_matrix(m, 20, 7)?.view(), normal_matrix(20, n, 8)?.view())?
+    let g = low.view().least_squares(b.view())?
+    assert g.rank == 20 && g.singular_values.shape() == [n]
+    let vt = low.view().svd()?.vt.view().slice(0, Slice { stop: .Some(20) })?.to_tensor()
+    let inside = times(vt.view().transpose()?, times(vt.view(), g.x.view())?.view())?
+    assert gap(inside.view(), g.x.view())? < 1.0e-12
+}
+
+test "one leaf of a triangle gives the same bits in lanes and one at a time" (seed: u64, mut t: std.Tape) {
+    let rng = std.rand.seeded(seed)
+    let cols = 1 + t.pick(13)
+    let row = cols + t.pick(3)
+    let table = [0.0f64; 64]
+    for i in 0..8u64 {
+        for k in 0..i { table[i * 8 + k] = rng.unit() - 0.5 }
+        table[i * 8 + i] = 1.0 + rng.unit()
+    }
+    let b: Vec<f64> = []
+    for _ in 0..8 * row + 2 { b.push(rng.unit() - 0.5) }
+    for back in [false, true] {
+        let whole = b.clone()
+        solve_leaf(mut whole, 2, row, back, cols, table, 8)
+        let single = b.clone()
+        // One column at a time never fills four lanes.
+        for j in 0..cols { solve_leaf(mut single, 2 + j, row, back, 1, table, 8) }
+        for i in 0..b.len() { assert whole[i].to_bits() == single[i].to_bits() }
+    }
+}
+
+test "eight rows at once give the bits of one row at a time" (seed: u64, mut t: std.Tape) {
+    let rng = std.rand.seeded(seed)
+    let m = t.pick(20)
+    let n = 1 + t.pick(11)
+    let row = n + t.pick(3)
+    let a: Vec<f64> = []
+    for _ in 0..m * row + 3 { a.push(rng.unit() - 0.5) }
+    let x: Vec<f64> = []
+    for _ in 0..m { x.push(rng.unit() - 0.5) }
+    let y = Vec.filled(n, 0.25f64)
+    let z = y.clone()
+    add_down(a, 3, row, m, n, x, mut y)
+    for i in 0..m { for j in 0..n { z[j] = a[3 + i * row + j].fma(x[i], z[j]) } }
+    for j in 0..n { assert y[j].to_bits() == z[j].to_bits() }
+    let sums = Vec.filled(m, 0.0f64)
+    product_across(a, 3, row, m, n, y, mut sums)
+    for i in 0..m {
+        let sum = 0.0f64
+        for j in 0..n { sum += a[3 + i * row + j] * y[j] }
+        assert (sums[i] - sum).abs() < 1.0e-14
+    }
+}
+
+test "the largest value is the first of its size" (seed: u64, mut t: std.Tape) {
+    let n = 1 + t.pick(30)
+    let x: Vec<f64> = []
+    for _ in 0..n { x.push(t.pick(5).to_f64() - 2.0) }
+    let best: u64 = 0
+    for i in 1..n { if x[i].abs() > x[best].abs() { best = i } }
+    assert largest_at(x) == best
+}
