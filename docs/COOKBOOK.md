@@ -26,6 +26,7 @@ passing test with the same name in
 | pairwise column covariances | `x.covariance()?`, or `covariance_blas()?` for speed | covariance of columns |
 | rows of several arrays pushed into one | `hematite.concatenate([t.view(), u.view()])?` for tensors `t` and `u` | join rows |
 | parsing or writing `.npy` bytes | `Tensor.from_npy(bytes)?`, `x.to_npy()?` | exchange a NumPy file |
+| unpacking an `.npz` file of several arrays | `Tensor.from_npz(bytes, "x")?` for one, `hematite.from_npz(bytes)?` for all, `hematite.to_npz(arrays)?` | exchange several arrays in one NumPy file |
 | softmax over each row | `x.log_softmax()?.view().exp()`. For a loss use `x.cross_entropy(classes)?`, not the logarithm of a softmax | row probabilities |
 | filling an array from a random generator | `Tensor.normal(shape, mut rng)?` | repeatable random start |
 

@@ -2207,3 +2207,41 @@ rounds each product. Dot products in f32 add in f64, which costs time and keeps 
 Generated tests compare random texts, sizes from 0 to 3 and layouts with plain loops over every letter, in both types: transposed, reversed, spaced and repeated
 values, offsets, NaN and infinities. Dot products are compared with `sum()` of the products, bit for bit. 4,096 seeds passed. `validation/einsum.py` compares 3,000 cases
 with NumPy, half of them exactly, and 16 refused texts. We planted eleven faults, and each made a test fail. Four of them did not at first, and got a test of their own.
+
+## NPZ files (#144)
+
+`to_npz`, `from_npz`, `Tensor.from_npz` and `npz_names` read and write the bytes of NumPy's archive of several arrays. **No existing result changed.**
+
+### Decisions
+
+- **Blood's standard library unpacks.** It has inflate and CRC-32, so files from `np.savez_compressed` can be read without a new dependency. We write files
+  without compression, as `np.savez` does.
+- **Sizes come from the directory at the end.** NumPy 2.6.0 sets both sizes in front of a file to `0xffffffff` and puts the real ones in a zip64 field. When it writes
+  to a stream they are zero, and the real ones follow the data. The directory has them in every case. The header in front of a file must repeat its name and compression.
+- **zip64 is read but not written.** Python writes these records for large files and for more than 65,535 files. `to_npz` refuses such a file.
+- **One array by name.** The structure of the whole archive is checked, but only the values of that array are read. An array of integers beside it does no harm.
+- **Stricter than Python.** We refuse bytes in front of or behind the archive, repeated names, and files that share bytes. Shared bytes would let a small file
+  unpack to a huge one.
+- **Memory for compressed arrays.** Two bits give at most 258 bytes, so a claimed size above 1,032 times the data is refused. Then the first 65,545 bytes are unpacked,
+  and the shape in them must fit the claimed size. The buffer grows with the bytes that are there, and never starts at the claimed size.
+
+### Memory
+
+Peak memory of the test program, on an Apple M4:
+
+| File | Bytes | Result | Peak |
+|---|---:|---|---:|
+| An array of two values | 182 | read | 4 MB |
+| 200 MB of zeros behind the header of two values | 194,598 | refused | 4 MB |
+| A header for 200 MB, but data for 1 MB | 1,177 | refused | 4 MB |
+| The same with random data, so that the claimed size is possible | 300,309 | refused | 5 MB |
+| An honest array of 200 MB of zeros | 194,594 | read | 672 MB |
+
+The last row holds the unpacked bytes and the array at the same time, and the buffer doubles while it grows. We did not try to lower it.
+
+### Tests
+
+The library tests cut three files at every byte, and change every byte of three files in five ways. A changed file gives an error or the same array. Other tests build
+archives with wrong sizes, offsets, checksums, flags and shared bytes, and damage files at random. `validation/files.py` exchanges files with NumPy 2.6.0 both ways: stored,
+compressed, written to a stream, and with zip64 records. We planted 17 faults. The first tests missed two: a wrong number of files, and a wrong name in front of a file.
+Both now have a test.

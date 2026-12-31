@@ -1,6 +1,6 @@
 # Security
 
-Hematite reads `.npy` and safetensors files, which may come from strangers. A damaged or hostile file must give a typed error. It must never
+Hematite reads `.npy`, `.npz` and safetensors files, which may come from strangers. A damaged or hostile file must give a typed error. It must never
 crash the program, read outside an array or use a lot of memory before it is refused.
 
 If you find a file or an input that breaks this, please
