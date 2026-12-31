@@ -43,7 +43,8 @@ make verify
 | `make check` | Frozen check, lint, development, release, guarded native and 256 seeds per generated property |
 | `make check SEEDS=4096` | Extended property run. The separate seed pass selects seeded tests only. |
 | `blood test --engine native --asan` | Additional native AddressSanitizer run |
-| `make check-docs` | Every public function and type has a `///` description, and every public function is named in `docs/API.md`. Part of `make check` and a separate CI step. |
+| `make check-docs` | Every public function and type has a `///` description, and every public function is named in `docs/API.md`. Part of `make check`. |
+| `make check-snippets` | The code in the README and the skill matches the example files. Part of `make examples`. |
 | `make examples` | Check the code in the README and the skill against the source, then build and execute the example programs |
 | `make consumer` | Install the local Git HEAD into an isolated consumer, run it and expect compiler rejection for a dangling view and for aliased output |
 | `make compare` | Release build and deterministic differential checks against NumPy and math.fsum |
@@ -101,6 +102,7 @@ test. Reduce the input and keep a regression in the sibling
 3. Update public contracts and executable examples together. Run
    `make verify` and submit a focused pull request with the verification
    commands and platform. All three hosted systems must pass: Linux on x86-64, Linux on ARM and macOS on ARM.
+   A change to documentation, pictures or the website only runs one short job, `docs`.
 4. For a release, tag the exact verified commit, push that tag, then add
    the public tag in a fresh consumer with a separate package cache.
    Run the portable and native examples and confirm the locked commit.
