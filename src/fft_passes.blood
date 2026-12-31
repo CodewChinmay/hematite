@@ -1,0 +1,368 @@
+namespace hematite
+
+// The arithmetic of a transform, for one f64 or for four at a time. Both do the same steps, so the bits agree.
+priv trait Lane {
+    fn width() -> u64
+    fn read(xs: [f64], at: u64) -> Self
+    fn write(x: Self, mut out: [f64], at: u64)
+    fn all(x: f64) -> Self
+    // Values that lie `step` apart.
+    fn pick(xs: [f64], at: u64, step: u64) -> Self
+    fn lane(x: Self, i: u64) -> f64
+    fn plus(x: Self, y: Self) -> Self
+    fn minus(x: Self, y: Self) -> Self
+    fn times(x: Self, y: Self) -> Self
+    // x * y + z and x * y - z, each rounded once.
+    fn fused(x: Self, y: Self, z: Self) -> Self
+    fn fused_less(x: Self, y: Self, z: Self) -> Self
+}
+
+@derive(Copy)
+priv struct One { v: f64 }
+
+@derive(Copy)
+priv struct Four { v: simd<f64, 4> }
+
+priv impl Lane for One {
+    @inline(always)
+    fn width() -> u64 { 1 }
+    @inline(always)
+    fn read(xs: [f64], at: u64) -> One { One { v: xs[at] } }
+    @inline(always)
+    fn write(x: One, mut out: [f64], at: u64) { out[at] = x.v }
+    @inline(always)
+    fn all(x: f64) -> One { One { v: x } }
+    @inline(always)
+    fn pick(xs: [f64], at: u64, step: u64) -> One { One { v: xs[at] } }
+    @inline(always)
+    fn lane(x: One, i: u64) -> f64 { x.v }
+    @inline(always)
+    fn plus(x: One, y: One) -> One { One { v: x.v + y.v } }
+    @inline(always)
+    fn minus(x: One, y: One) -> One { One { v: x.v - y.v } }
+    @inline(always)
+    fn times(x: One, y: One) -> One { One { v: x.v * y.v } }
+    @inline(always)
+    fn fused(x: One, y: One, z: One) -> One { One { v: std.f64.fma(x.v, y.v, z.v) } }
+    @inline(always)
+    fn fused_less(x: One, y: One, z: One) -> One { One { v: std.f64.fma(x.v, y.v, -z.v) } }
+}
+
+priv impl Lane for Four {
+    @inline(always)
+    fn width() -> u64 { 4 }
+    @inline(always)
+    fn read(xs: [f64], at: u64) -> Four { Four { v: std.simd.f64x4.load_slice(xs, at) } }
+    @inline(always)
+    fn write(x: Four, mut out: [f64], at: u64) { std.simd.f64x4.store_slice(x.v, mut out, at) }
+    @inline(always)
+    fn all(x: f64) -> Four { Four { v: std.simd.f64x4.splat(x) } }
+    @inline(always)
+    fn pick(xs: [f64], at: u64, step: u64) -> Four {
+        if step == 1 { return Four { v: std.simd.f64x4.load_slice(xs, at) } }
+        Four { v: std.simd.f64x4.from_array([xs[at], xs[at + step], xs[at + 2 * step], xs[at + 3 * step]]) }
+    }
+    @inline(always)
+    fn lane(x: Four, i: u64) -> f64 { x.v.to_array()[i] }
+    @inline(always)
+    fn plus(x: Four, y: Four) -> Four { Four { v: x.v + y.v } }
+    @inline(always)
+    fn minus(x: Four, y: Four) -> Four { Four { v: x.v - y.v } }
+    @inline(always)
+    fn times(x: Four, y: Four) -> Four { Four { v: x.v * y.v } }
+    @inline(always)
+    fn fused(x: Four, y: Four, z: Four) -> Four { Four { v: std.simd.f64x4.fma(x.v, y.v, z.v) } }
+    @inline(always)
+    fn fused_less(x: Four, y: Four, z: Four) -> Four { Four { v: std.simd.f64x4.fma(x.v, y.v, std.simd.f64x4.neg(z.v)) } }
+}
+
+// Complex numbers, one for each lane.
+@derive(Copy)
+priv struct Pair<L> { re: L, im: L }
+
+@inline(always)
+priv fn pair_read<L: Lane + Copy>(re: [f64], im: [f64], at: u64) -> Pair<L> {
+    Pair { re: Lane.read<L>(re, at), im: Lane.read<L>(im, at) }
+}
+
+@inline(always)
+priv fn pair_write<L: Lane + Copy>(a: Pair<L>, mut re: [f64], mut im: [f64], at: u64) {
+    Lane.write(a.re, mut re, at)
+    Lane.write(a.im, mut im, at)
+}
+
+@inline(always)
+priv fn pair_add<L: Lane + Copy>(a: Pair<L>, b: Pair<L>) -> Pair<L> {
+    Pair { re: Lane.plus(a.re, b.re), im: Lane.plus(a.im, b.im) }
+}
+
+@inline(always)
+priv fn pair_sub<L: Lane + Copy>(a: Pair<L>, b: Pair<L>) -> Pair<L> {
+    Pair { re: Lane.minus(a.re, b.re), im: Lane.minus(a.im, b.im) }
+}
+
+@inline(always)
+priv fn pair_mul<L: Lane + Copy>(a: Pair<L>, w: Pair<L>) -> Pair<L> {
+    Pair { re: Lane.fused_less(a.re, w.re, Lane.times(a.im, w.im)), im: Lane.fused(a.re, w.im, Lane.times(a.im, w.re)) }
+}
+
+@inline(always)
+priv fn pair_scale<L: Lane + Copy>(a: Pair<L>, c: L) -> Pair<L> { Pair { re: Lane.times(a.re, c), im: Lane.times(a.im, c) } }
+
+// a + b c for a real number c.
+@inline(always)
+priv fn pair_step<L: Lane + Copy>(a: Pair<L>, b: Pair<L>, c: L) -> Pair<L> {
+    Pair { re: Lane.fused(b.re, c, a.re), im: Lane.fused(b.im, c, a.im) }
+}
+
+// a - i b
+@inline(always)
+priv fn pair_down<L: Lane + Copy>(a: Pair<L>, b: Pair<L>) -> Pair<L> {
+    Pair { re: Lane.plus(a.re, b.im), im: Lane.minus(a.im, b.re) }
+}
+
+// a + i b
+@inline(always)
+priv fn pair_up<L: Lane + Copy>(a: Pair<L>, b: Pair<L>) -> Pair<L> {
+    Pair { re: Lane.minus(a.re, b.im), im: Lane.plus(a.im, b.re) }
+}
+
+// The transform of a few values, in place. `r` is a constant at every call, so only one branch is compiled.
+@inline(always)
+priv fn butterfly<L: Lane + Copy>(r: u64, mut a: [Pair<L>; 5]) {
+    if r == 2 {
+        let (x, y) = (a[0], a[1])
+        a[0] = pair_add(x, y)
+        a[1] = pair_sub(x, y)
+    } else if r == 3 {
+        let sum = pair_add(a[1], a[2])
+        let gap = pair_scale(pair_sub(a[1], a[2]), Lane.all<L>(0.8660254037844386))
+        let mid = pair_step(a[0], sum, Lane.all<L>(-0.5))
+        a[0] = pair_add(a[0], sum)
+        a[1] = pair_down(mid, gap)
+        a[2] = pair_up(mid, gap)
+    } else if r == 4 {
+        let (p, q) = (pair_add(a[0], a[2]), pair_sub(a[0], a[2]))
+        let (u, v) = (pair_add(a[1], a[3]), pair_sub(a[1], a[3]))
+        a[0] = pair_add(p, u)
+        a[1] = pair_down(q, v)
+        a[2] = pair_sub(p, u)
+        a[3] = pair_up(q, v)
+    } else if r == 5 {
+        let (c1, c2) = (Lane.all<L>(0.30901699437494745), Lane.all<L>(-0.8090169943749475))
+        let (s1, s2) = (Lane.all<L>(0.9510565162951535), Lane.all<L>(0.5877852522924731))
+        let (p, q) = (pair_add(a[1], a[4]), pair_add(a[2], a[3]))
+        let (u, v) = (pair_sub(a[1], a[4]), pair_sub(a[2], a[3]))
+        let x = pair_step(pair_step(a[0], p, c1), q, c2)
+        let y = pair_step(pair_step(a[0], p, c2), q, c1)
+        let z = pair_step(pair_scale(v, s2), u, s1)
+        let w = Pair { re: Lane.fused_less(u.re, s2, Lane.times(v.re, s1)), im: Lane.fused_less(u.im, s2, Lane.times(v.im, s1)) }
+        a[0] = pair_add(pair_add(a[0], p), q)
+        a[1] = pair_down(x, z)
+        a[2] = pair_down(y, w)
+        a[3] = pair_up(y, w)
+        a[4] = pair_up(x, z)
+    }
+}
+
+// One pass of Stockham's method: `m` groups of `r` values, for `s` interleaved lines. Values m apart in a line are joined
+// and stored side by side, so no pass has to sort. Root number j of the table is exp(-2 pi i j / size).
+@derive(Copy)
+priv struct Pass {
+    r: u64
+    s: u64
+    m: u64
+    // The first root of group p is number p * step.
+    step: u64
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn wide_group<L: Lane + Copy>(p: Pass, r: u64, xr: [f64], xi: [f64], mut yr: [f64], mut yi: [f64], group: u64, w: [Pair<L>; 5], q: u64) {
+    let a: [Pair<L>; 5] = [Pair { re: Lane.all<L>(0.0), im: Lane.all<L>(0.0) }; 5]
+    let from = p.s * group + q
+    for k in 0..r { a[k] = pair_read<L>(xr, xi, from + p.s * p.m * k) }
+    butterfly(r, mut a)
+    let to = p.s * r * group + q
+    for k in 0..r {
+        let b = if k == 0 || p.m == 1 { a[k] } else { pair_mul(a[k], w[k]) }
+        Lane.write(b.re, mut yr, to + p.s * k)
+        Lane.write(b.im, mut yi, to + p.s * k)
+    }
+}
+
+// The number of steps through s lines, one or four at a time, and where step i begins. The last four overlap the ones
+// before if s is not a multiple of four, and write the same bits there again.
+@inline(always)
+priv fn lane_steps<L: Lane + Copy>(s: u64) -> u64 { (s + Lane.width<L>() - 1) / Lane.width<L>() }
+
+@inline(always)
+priv fn lane_start<L: Lane + Copy>(i: u64, s: u64) -> u64 { std.num.min(Lane.width<L>() * i, s - Lane.width<L>()) }
+
+@inline(always)
+@overflow(wrap)
+priv fn wide_groups<L: Lane + Copy>(p: Pass, r: u64, wr: [f64], wi: [f64], xr: [f64], xi: [f64], mut yr: [f64], mut yi: [f64]) {
+    let steps = lane_steps<L>(p.s)
+    for group in 0..p.m {
+        let w: [Pair<L>; 5] = [Pair { re: Lane.all<L>(0.0), im: Lane.all<L>(0.0) }; 5]
+        for k in 1..r {
+            let j = group * p.step * k
+            w[k] = Pair { re: Lane.all<L>(wr[j]), im: Lane.all<L>(wi[j]) }
+        }
+        for i in 0..steps { wide_group<L>(p, r, xr, xi, mut yr, mut yi, group, w, lane_start<L>(i, p.s)) }
+    }
+}
+
+// Several lines at once, or a later pass of one line.
+@inline(always)
+priv fn wide_pass(p: Pass, r: u64, wr: [f64], wi: [f64], xr: [f64], xi: [f64], mut yr: [f64], mut yi: [f64]) {
+    if p.s < 4 { wide_groups<One>(p, r, wr, wi, xr, xi, mut yr, mut yi) } else { wide_groups<Four>(p, r, wr, wi, xr, xi, mut yr, mut yi) }
+}
+
+// The same as wide_pass with r = 4, where s is a multiple of four. Most passes are of this kind.
+@inline(never)
+@overflow(wrap)
+priv fn four_pass(p: Pass, wr: [f64], wi: [f64], xr: [f64], xi: [f64], mut yr: [f64], mut yi: [f64]) {
+    let (s, leg) = (p.s, p.s * p.m)
+    for group in 0..p.m {
+        let j = group * p.step
+        let w1 = Pair { re: Lane.all<Four>(wr[j]), im: Lane.all<Four>(wi[j]) }
+        let w2 = Pair { re: Lane.all<Four>(wr[2 * j]), im: Lane.all<Four>(wi[2 * j]) }
+        let w3 = Pair { re: Lane.all<Four>(wr[3 * j]), im: Lane.all<Four>(wi[3 * j]) }
+        let at = group * s
+        let (ar, ai) = (xr[at..at + s], xi[at..at + s])
+        let (br, bi) = (xr[at + leg..at + leg + s], xi[at + leg..at + leg + s])
+        let (cr, ci) = (xr[at + 2 * leg..at + 2 * leg + s], xi[at + 2 * leg..at + 2 * leg + s])
+        let (dr, di) = (xr[at + 3 * leg..at + 3 * leg + s], xi[at + 3 * leg..at + 3 * leg + s])
+        let q: u64 = 0
+        while q < s {
+            let (a, b) = (pair_read<Four>(ar, ai, q), pair_read<Four>(br, bi, q))
+            let (c, d) = (pair_read<Four>(cr, ci, q), pair_read<Four>(dr, di, q))
+            let (e, f) = (pair_add(a, c), pair_sub(a, c))
+            let (g, h) = (pair_add(b, d), pair_sub(b, d))
+            let to = 4 * at + q
+            pair_write(pair_add(e, g), mut yr, mut yi, to)
+            if p.m == 1 {
+                pair_write(pair_down(f, h), mut yr, mut yi, to + s)
+                pair_write(pair_sub(e, g), mut yr, mut yi, to + 2 * s)
+                pair_write(pair_up(f, h), mut yr, mut yi, to + 3 * s)
+            } else {
+                pair_write(pair_mul(pair_down(f, h), w1), mut yr, mut yi, to + s)
+                pair_write(pair_mul(pair_sub(e, g), w2), mut yr, mut yi, to + 2 * s)
+                pair_write(pair_mul(pair_up(f, h), w3), mut yr, mut yi, to + 3 * s)
+            }
+            q += 4
+        }
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn narrow_groups<L: Lane + Copy>(p: Pass, r: u64, wr: [f64], wi: [f64], xr: [f64], xi: [f64], mut yr: [f64], mut yi: [f64], group: u64) {
+    let a: [Pair<L>; 5] = [Pair { re: Lane.all<L>(0.0), im: Lane.all<L>(0.0) }; 5]
+    for k in 0..r { a[k] = pair_read<L>(xr, xi, group + p.m * k) }
+    butterfly(r, mut a)
+    for k in 1..r {
+        let j = p.step * k
+        if p.m > 1 { a[k] = pair_mul(a[k], Pair { re: Lane.pick<L>(wr, group * j, j), im: Lane.pick<L>(wi, group * j, j) }) }
+    }
+    for i in 0..Lane.width<L>() {
+        for k in 0..r {
+            yr[r * (group + i) + k] = Lane.lane(a[k].re, i)
+            yi[r * (group + i) + k] = Lane.lane(a[k].im, i)
+        }
+    }
+}
+
+// The first pass of a single line, where the values of four neighbouring groups lie side by side.
+@inline(always)
+@overflow(wrap)
+priv fn narrow_pass(p: Pass, r: u64, wr: [f64], wi: [f64], xr: [f64], xi: [f64], mut yr: [f64], mut yi: [f64]) {
+    let group: u64 = 0
+    while p.m - group >= 4 {
+        narrow_groups<Four>(p, r, wr, wi, xr, xi, mut yr, mut yi, group)
+        group += 4
+    }
+    while group < p.m {
+        narrow_groups<One>(p, r, wr, wi, xr, xi, mut yr, mut yi, group)
+        group += 1
+    }
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn fft_pass(p: Pass, wr: [f64], wi: [f64], xr: [f64], xi: [f64], mut yr: [f64], mut yi: [f64]) {
+    match (p.s == 1, p.r) {
+        (true, 2) => narrow_pass(p, 2, wr, wi, xr, xi, mut yr, mut yi),
+        (true, 3) => narrow_pass(p, 3, wr, wi, xr, xi, mut yr, mut yi),
+        (true, 4) => narrow_pass(p, 4, wr, wi, xr, xi, mut yr, mut yi),
+        (true, 5) => narrow_pass(p, 5, wr, wi, xr, xi, mut yr, mut yi),
+        (false, 2) => wide_pass(p, 2, wr, wi, xr, xi, mut yr, mut yi),
+        (false, 3) => wide_pass(p, 3, wr, wi, xr, xi, mut yr, mut yi),
+        (false, 4) => four_pass(p, wr, wi, xr, xi, mut yr, mut yi),
+        (false, 5) => wide_pass(p, 5, wr, wi, xr, xi, mut yr, mut yi),
+        _ => prime_pass(p, wr, wi, xr, xi, mut yr, mut yi),
+    }
+}
+
+// The group of a pass for any odd prime. Values k and r - k are joined first, which halves the products. `parts` keeps
+// their sums and differences.
+@inline(always)
+@overflow(wrap)
+priv fn prime_group<L: Lane + Copy>(p: Pass, wr: [f64], wi: [f64], xr: [f64], xi: [f64], mut yr: [f64], mut yi: [f64], mut parts: [f64], group: u64, q: u64) {
+    let half = p.r / 2
+    let from = p.s * group + q
+    let to = p.s * p.r * group + q
+    let first = pair_read<L>(xr, xi, from)
+    let total = first
+    for k in 1..=half {
+        let a = pair_read<L>(xr, xi, from + p.s * p.m * k)
+        let b = pair_read<L>(xr, xi, from + p.s * p.m * (p.r - k))
+        let sum = pair_add(a, b)
+        let gap = pair_sub(a, b)
+        total = pair_add(total, sum)
+        Lane.write(sum.re, mut parts, 16 * k)
+        Lane.write(sum.im, mut parts, 16 * k + 4)
+        Lane.write(gap.re, mut parts, 16 * k + 8)
+        Lane.write(gap.im, mut parts, 16 * k + 12)
+    }
+    pair_write(total, mut yr, mut yi, to)
+    // Root number m * step of the table is the first one of r.
+    let unit = p.m * p.step
+    for k in 1..=half {
+        let x = first
+        let y = Pair { re: Lane.all<L>(0.0), im: Lane.all<L>(0.0) }
+        let j = 0u64
+        for i in 1..=half {
+            j += k
+            if j >= p.r { j -= p.r }
+            let (c, d) = (Lane.all<L>(wr[j * unit]), Lane.all<L>(-wi[j * unit]))
+            let part = parts[16 * i..16 * i + 16]
+            x = Pair { re: Lane.fused(Lane.read<L>(part, 0), c, x.re), im: Lane.fused(Lane.read<L>(part, 4), c, x.im) }
+            y = Pair { re: Lane.fused(Lane.read<L>(part, 8), d, y.re), im: Lane.fused(Lane.read<L>(part, 12), d, y.im) }
+        }
+        let low = pair_down(x, y)
+        let high = pair_up(x, y)
+        if group > 0 {
+            let j = group * p.step * k
+            let l = group * p.step * (p.r - k)
+            low = pair_mul(low, Pair { re: Lane.all<L>(wr[j]), im: Lane.all<L>(wi[j]) })
+            high = pair_mul(high, Pair { re: Lane.all<L>(wr[l]), im: Lane.all<L>(wi[l]) })
+        }
+        pair_write(low, mut yr, mut yi, to + p.s * k)
+        pair_write(high, mut yr, mut yi, to + p.s * (p.r - k))
+    }
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn prime_pass(p: Pass, wr: [f64], wi: [f64], xr: [f64], xi: [f64], mut yr: [f64], mut yi: [f64]) {
+    let parts = Vec.filled(8 * p.r + 8, 0.0f64)
+    for group in 0..p.m {
+        if p.s < 4 {
+            for q in 0..p.s { prime_group<One>(p, wr, wi, xr, xi, mut yr, mut yi, mut parts, group, q) }
+        } else {
+            for i in 0..lane_steps<Four>(p.s) { prime_group<Four>(p, wr, wi, xr, xi, mut yr, mut yi, mut parts, group, lane_start<Four>(i, p.s)) }
+        }
+    }
+}
