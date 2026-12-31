@@ -2,6 +2,7 @@ namespace hematite
 
 // A row of scores as its largest value and the logarithm of the sum of exp(x - top). The largest element adds
 // exactly 1 to that sum, so log1p of the other terms keeps results close to zero accurate.
+@derive(Copy)
 priv struct Peak {
     top: f64
     rest: f64
