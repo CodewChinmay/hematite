@@ -97,6 +97,8 @@ with `hematite.broadcast_shape(left, right)?`.
 - `x.add(y)?`, `x.sub(y)?`, `x.mul(y)?` and `x.div(y)?` allocate results.
   Use a scalar view to apply one value to every element. Division follows
   IEEE floating-point rules, including signed infinities and NaN.
+- `x.maximum(y)?` and `x.minimum(y)?` take the larger or smaller value of each pair.
+  NaN in either input gives NaN, and −0 counts as smaller than +0.
 - `x.apply_into(.Add, y, mut out)?` writes to existing, independent storage.
   The available operations are `.Add`, `.Sub`, `.Mul` and `.Div`.
   The output shape must match the broadcast result exactly. Validation

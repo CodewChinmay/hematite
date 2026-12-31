@@ -53,3 +53,35 @@ pub fn View.sub<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Ten
 pub fn View.mul<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } { combine(a, .Mul, b)? }
 /// Elementwise a / b in a new tensor. Shapes broadcast. Dividing by zero gives an infinity or NaN.
 pub fn View.div<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } { combine(a, .Div, b)? }
+
+// Widening f32 is exact, so comparing in f64 returns one of the two inputs unchanged.
+priv fn larger<T: Element + Copy + std.Storable>(x: T, y: T) -> T { Element.narrow<T>(Element.wide<T>(x).maximum(Element.wide<T>(y))) }
+priv fn smaller<T: Element + Copy + std.Storable>(x: T, y: T) -> T { Element.narrow<T>(Element.wide<T>(x).minimum(Element.wide<T>(y))) }
+
+priv fn extreme<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>, largest: bool) -> Tensor<T> fails { Error } {
+    let dims = broadcast_shape(a.shape(), b.shape())?
+    let x = a.broadcast_to(dims)?
+    let y = b.broadcast_to(dims)?
+    let data = Vec.with_capacity<T>(x.len())
+    if x.as_slice() is .Some(xs) && y.as_slice() is .Some(ys) {
+        // Empty and scalar results always take this path.
+        for i in 0..xs.len() { data.push(if largest { larger(xs[i], ys[i]) } else { smaller(xs[i], ys[i]) }) }
+    } else {
+        let width = dims[dims.len() - 1]
+        for r in 0..x.len() / width {
+            let p = logical_row(x, r)
+            let q = logical_row(y, r)
+            for i in 0..width {
+                let left = scalar(p, i)
+                let right = scalar(q, i)
+                data.push(if largest { larger(left, right) } else { smaller(left, right) })
+            }
+        }
+    }
+    Tensor { dims, data }
+}
+
+/// Elementwise larger value in a new tensor. Shapes broadcast. NaN in either input gives NaN, and -0 counts as smaller than +0.
+pub fn View.maximum<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } { extreme(a, b, true)? }
+/// Elementwise smaller value in a new tensor. Shapes broadcast. NaN in either input gives NaN, and -0 counts as smaller than +0.
+pub fn View.minimum<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } { extreme(a, b, false)? }
