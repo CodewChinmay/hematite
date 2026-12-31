@@ -1,0 +1,206 @@
+# From NumPy to Hematite
+
+Find a function by name or jump to [operators and indexing](#operators-and-indexing), [creation](#create-arrays), [shapes](#inspect-and-reshape),
+[joins](#join-and-repeat), [math](#math-on-each-element), [masks](#masks-positions-and-ordering),
+[statistics](#summaries-and-statistics) or [linear algebra](#products-and-linear-algebra).
+
+Each recipe covers the case shown. See the [API](API.md) for other axes and errors.
+Arrays hold f32 or f64. These examples use f64. A view borrows its data and cannot write it.
+A tensor owns its data. The `?` passes a Blood error to the caller.
+
+- `a` and `b` are views of matrices `t` and `u`. The tests use `[[4, 1], [1, 3]]` and `[[2, 3], [4, 5]]`.
+- `x` and `y` are views of vectors `p` and `q`, with values `[-2, 1]` and `[2, 5]`. The flat buffer `values` holds the same numbers as `x`.
+- `s` is a scalar view, `c` a column view, `z` a view with nonfinite values and `m` a boolean mask.
+  The tests supply a local random stream `rng` and the reference BLAS provider.
+
+An issue number links to planned work. **Roadmap** means a release goal without a dedicated issue.
+**Left out** means the operation does not fit Blood or the array model, or that existing calls cover it.
+
+## Operators and indexing
+
+The ranks below count function calls only, so these have none. Blood has no operators for arrays.
+
+| Rank | NumPy | Hematite | Differences and limits |
+|---:|---|---|---|
+| – | `a + b` | `a.add(b)?` | Also `sub`, `mul` and `div`. Shapes broadcast. |
+| – | `a * 2.` | `a.scale(2.0)?` | A plain number. |
+| – | `a + 2.` | `a.shift(2.0)?` | A plain number. |
+| – | `-a` | `a.scale(-1.0)?` | A NaN can keep its sign. |
+| – | `a ** 2.` | `a.pow(2.0)` | One scalar exponent for the array. |
+| – | `a @ b` | `a.matmul(b)?` | Requires a BLAS provider. |
+| – | `a > 2.` | `a.compare(.Gt, hematite.Tensor.scalar<f64>(2.0).view())?` | Returns a Mask. Also `.Lt`, `.Ge`, `.Le`, `.Eq` and `.Ne`. |
+| – | `b.T` | `b.transpose()?` | Swaps the last two axes. Borrows. |
+| – | `a[1, 0]` | `a.get([1, 0])?` | One number. Negative positions count from the end. |
+| – | `a[1]` | `a.select(0, 1)?` | A view without that axis. |
+| – | `a[:, 1]` | `a.select(1, 1)?` | A view without that axis. |
+| – | `x[::-1]` | `x.slice(0, hematite.Slice { step: -1 })?` | One axis for each call. Set `start` and `stop` with `.Some(1)`. Borrows. |
+| – | `a[[1, 0]]` | `a.take(0, [1, 0])?` | Copies the rows. |
+| – | `a[m]` | `a.keep(0, m)?` | A mask of rows. Copies. |
+
+To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the tensor.
+
+## Create arrays
+
+| Rank | NumPy | Hematite | Differences and limits |
+|---:|---|---|---|
+| 1 | `np.array(values)` | `hematite.Tensor.from_vec<f64>([2], move values)?` | Moves a flat vector. Give the shape and element type. |
+| 3 | `np.asarray(values)` | `hematite.View.from_slice<f64>([2], values)?` | Borrows the buffer. Keep it alive. No dtype conversion. |
+| 4 | `np.zeros((2, 3))` | `hematite.Tensor.zeros<f64>([2, 3])?` | Dense C order. |
+| 6 | `np.arange(1, 6, 2)` | `hematite.Tensor.arange<f64>(1, 6, 2)?` | Integer arguments, floating result. Stop excluded. |
+| 11 | `np.ones((2, 3))` | `hematite.Tensor.ones<f64>([2, 3])?` | Dense C order. |
+| 12 | `np.empty((2, 3))` | Left out | New tensors always have initialized values. |
+| 15 | `np.eye(3)` | `hematite.Tensor.eye<f64>(3)?` | Square identity only. |
+| 18 | `np.linspace(0., 1., 5)` | `hematite.Tensor.linspace<f64>(0.0, 1.0, 5)?` | Includes the endpoint. Nonfinite bounds give an error. |
+| 34 | `np.zeros_like(a)` | `a.zeros_like()` | Keeps shape and type. Always dense. |
+| 41 | `np.full((2, 3), 7.)` | `hematite.Tensor.full<f64>([2, 3], 7.0)?` | Specify the type even for an integer fill. |
+| 46 | `np.asanyarray(a)` | Left out | Blood has no ndarray subclass to preserve. |
+| 57 | `np.random.randn(2, 3)` | `hematite.Tensor.normal<f64>([2, 3], mut rng)?` | Pass a shape and a local stream. Samples differ. |
+| 58 | `np.random.normal(size=(2, 3))` | `hematite.Tensor.normal<f64>([2, 3], mut rng)?` | Standard normal only. Samples differ. |
+| 59 | `np.empty_like(a)` | Left out | Use an initialized buffer for output reuse. |
+| 64 | `np.ascontiguousarray(a)` | `a.to_tensor()` | Always copies. A scalar stays rank zero. |
+| 68 | `np.copy(a)` | `a.to_tensor()` | Independent copy in logical C order. |
+| 72 | `np.ones_like(a)` | `a.ones_like()` | Keeps shape and type. Always dense. |
+| 85 | `np.random.seed(7)` | Left out | Blood uses local random streams. No global seed. |
+| 93 | `np.full_like(a, 7.)` | `a.full_like(7.0)` | Keeps the input type. Always dense. |
+
+## Inspect and reshape
+
+| Rank | NumPy | Hematite | Differences and limits |
+|---:|---|---|---|
+| 24 | `np.atleast_1d(s)` | `s.expand_dims(0)?` | For a scalar only. Leave higher ranks alone. |
+| 26 | `np.squeeze(c)` | `c.squeeze()` | Drops all singleton axes. Read-only view. |
+| 40 | `np.size(a)` | `a.len()` | Total element count as u64. |
+| 47 | `np.reshape(a, (4,))` | `a.reshape([4])?` | Borrows contiguous data. No inferred dimension or implicit copy. |
+| 48 | `np.isscalar(s)` | Left out | Blood distinguishes a number from a tensor by type. |
+| 51 | `np.iterable(a)` | Left out | Iteration depends on the Blood type. |
+| 54 | `np.atleast_2d(x)` | `x.expand_dims(0)?` | For a vector. Borrows it as one row. |
+| 60 | `np.issubdtype(a.dtype, float)` | Left out | The element type is a compile-time parameter. |
+| 61 | `np.ravel(a)` | `a.reshape([a.len()])?` | Contiguous view only. NumPy can copy. |
+| 62 | `np.shape(a)` | `a.shape()` | Borrows a slice of u64 extents. |
+| 67 | `np.transpose(b)` | `b.transpose()?` | Swaps the last two axes. NumPy reverses all axes by default. |
+| 94 | `np.ndim(a)` | `a.rank()` | Number of axes as u64. |
+
+## Join and repeat
+
+| Rank | NumPy | Hematite | Differences and limits |
+|---:|---|---|---|
+| 13 | `np.concatenate([a, b])` | `hematite.concatenate([t.view(), u.view()])?` | Copies along axis 0 by default. Use fresh views. |
+| 14 | `np.column_stack([x, y])` | `hematite.stack([p.view(), q.view()], 1)?` | For vectors. Matrices need concatenation along axis 1. |
+| 30 | `np.hstack([a, b])` | `hematite.concatenate([t.view(), u.view()], 1)?` | For matrices. Vectors join on axis 0. |
+| 33 | `np.vstack([a, b])` | `hematite.concatenate([t.view(), u.view()], 0)?` | For matrices. Stack vectors on a new axis. |
+| 53 | `np.repeat(x, 2)` | `x.take(0, [0, 0, 1, 1])?` | Explicit positions for this vector. Copies. |
+| 65 | `np.stack([a, b])` | `hematite.stack([t.view(), u.view()])?` | Copies equal shapes along a new axis. Default is 0. |
+| 77 | `np.tile(x, 2)` | `hematite.concatenate([p.view(), p.view()])?` | Two copies of a vector. No repetition counts. |
+| 78 | `np.append(a, b, axis=0)` | `hematite.concatenate([t.view(), u.view()], 0)?` | Copies. NumPy flattens if you omit the axis. |
+| 80 | `np.meshgrid(x, y)` | [#110](https://github.com/desboisGIT/hematite/issues/110) | No coordinate grid builder. |
+| 81 | `np.ix_([0, 1], [1])` | Left out | Call `take` once for each axis. |
+| 91 | `np.pad(a, 1)` | [#109](https://github.com/desboisGIT/hematite/issues/109) | No general border padding. |
+
+## Math on each element
+
+| Rank | NumPy | Hematite | Differences and limits |
+|---:|---|---|---|
+| 5 | `np.sqrt(a)` | `a.sqrt()` | Negative inputs give NaN without a warning. |
+| 7 | `np.log(a)` | `a.log()` | Natural log. Zero gives negative infinity without a warning. |
+| 9 | `np.abs(x)` | `x.abs()` | Real values only. Negative zero becomes positive zero. |
+| 10 | `np.exp(a)` | `a.exp()` | Overflow gives positive infinity without a warning. |
+| 23 | `np.clip(a, 2., 3.)` | `a.clip(2.0, 3.0)?` | Keeps NaNs. Reversed or NaN bounds give an error. |
+| 35 | `np.maximum(a, b)` | `a.maximum(b)?` | Propagates NaN. Prefers +0 over -0. |
+| 39 | `np.sin(a)` | `a.sin()` | Radians. Computes in f64. |
+| 42 | `np.power(a, 3.)` | `a.pow(3.0)` | One scalar exponent for the array. |
+| 50 | `np.cos(a)` | `a.cos()` | Radians. Computes in f64. |
+| 56 | `np.ceil(a)` | [#105](https://github.com/desboisGIT/hematite/issues/105) | No elementwise ceiling. |
+| 73 | `np.round(a)` | [#105](https://github.com/desboisGIT/hematite/issues/105) | No array rounding to decimal places. |
+| 74 | `np.floor(a)` | [#105](https://github.com/desboisGIT/hematite/issues/105) | No elementwise floor. |
+| 76 | `np.sign(x)` | [#105](https://github.com/desboisGIT/hematite/issues/105) | No array sign function. |
+| 79 | `np.deg2rad(a)` | `a.scale(std.f64.PI / 180.0)?` | Scale degrees by a scalar. Rounding can differ. |
+| 84 | `np.minimum(a, b)` | `a.minimum(b)?` | Propagates NaN. Prefers -0 over +0. |
+| 89 | `np.log10(a)` | `a.log().view().scale(1.0 / 10.0f64.ln())?` | Two passes. Rounding can differ. |
+| 90 | `np.hypot(a, b)` | [#105](https://github.com/desboisGIT/hematite/issues/105) | No scaled pairwise length. |
+| 97 | `np.divide(a, b)` | `a.div(b)?` | Same element type. Division by zero gives infinity or NaN without a warning. |
+| 99 | `np.square(a)` | `a.mul(a)?` | Multiplies in the input type. |
+
+## Masks, positions and ordering
+
+| Rank | NumPy | Hematite | Differences and limits |
+|---:|---|---|---|
+| 16 | `np.unique(x)` | [Roadmap](ROADMAP.md#v07-more-kinds-of-data) | Distinct values are part of v0.7. |
+| 17 | `np.any(m)` | `m.any()` | Whole mask. False when empty. |
+| 22 | `np.isnan(z)` | `z.is_nan()` | Returns a Mask. |
+| 25 | `np.all(m)` | `m.all()` | Whole mask. True when empty. |
+| 31 | `np.where(m, x, y)` | `m.where(x, y)?` | Three inputs only. All broadcast. |
+| 32 | `np.argsort(x)` | [#8](https://github.com/desboisGIT/hematite/issues/8) | Stable indices along an axis. |
+| 37 | `np.sort(x)` | [#8](https://github.com/desboisGIT/hematite/issues/8) | Sorted copy along an axis. |
+| 38 | `np.bincount([1, 1, 2])` | [#108](https://github.com/desboisGIT/hematite/issues/108) | No counts indexed by integer labels. |
+| 43 | `np.flatnonzero(x)` | [#107](https://github.com/desboisGIT/hematite/issues/107) | No list of flat positions. |
+| 44 | `np.isfinite(z)` | `z.is_finite()` | Mask excludes NaN and both infinities. |
+| 52 | `np.nonzero(a)` | [#107](https://github.com/desboisGIT/hematite/issues/107) | No coordinate arrays for matches. |
+| 63 | `np.argmax(a)` | `a.argmax()?` | Flat u64 index. First tie or first NaN wins. |
+| 66 | `np.searchsorted(y, 3.)` | [#108](https://github.com/desboisGIT/hematite/issues/108) | No insertion positions in sorted arrays. |
+| 70 | `np.allclose(a, b)` | [#106](https://github.com/desboisGIT/hematite/issues/106) | No combined relative and absolute tolerance test. |
+| 86 | `np.argmin(a)` | `a.argmin()?` | Flat u64 index. Empty input gives an error. |
+
+## Summaries and statistics
+
+| Rank | NumPy | Hematite | Differences and limits |
+|---:|---|---|---|
+| 8 | `np.sum(a)` | `a.sum()` | Compensated over all elements. Empty sum is +0. |
+| 20 | `np.max(a)` | `a.reduce(.Max)?` | NaN propagates. Prefers +0. Empty input gives an error. |
+| 21 | `np.mean(a)` | `a.reduce(.Mean)?` | Compensated. Empty input gives an error instead of a warning and NaN. |
+| 27 | `np.diff(b)` | `b.diff()?` | First differences along the last axis. |
+| 29 | `np.cumsum(b, axis=-1)` | `b.cumsum()?` | Compensated. NumPy flattens by default. |
+| 36 | `np.min(a)` | `a.reduce(.Min)?` | NaN propagates. Prefers -0. Empty input gives an error. |
+| 71 | `np.average(a)` | `a.reduce(.Mean)?` | Unweighted only. Reduces all axes. |
+| 75 | `np.std(a)` | `a.stddev()?` | Divides by n. Pass 1 for n minus one. Invalid divisor gives an error. |
+| 83 | `np.median(a)` | [#49](https://github.com/desboisGIT/hematite/issues/49) | Whole array or one axis. |
+| 87 | `np.cov(b, rowvar=False)` | `b.covariance()?` | Variables are columns. NumPy defaults to rows. Both divide by n minus one. |
+| 92 | `np.var(a)` | `a.variance()?` | Divides by n. Pass 1 for n minus one. NaNs propagate. |
+| 96 | `np.percentile(a, 25)` | [#49](https://github.com/desboisGIT/hematite/issues/49) | Use the planned quantile with 0.25 instead of 25. |
+
+## Products and linear algebra
+
+| Rank | NumPy | Hematite | Differences and limits |
+|---:|---|---|---|
+| 2 | `np.dot(a, b)` | `a.matmul(b)?` | For matrices. Higher ranks broadcast batches. Requires a BLAS provider. |
+| 19 | `np.diag(a)` | [#5](https://github.com/desboisGIT/hematite/issues/5) | Planned for extracting the main diagonal. Construction from a vector is separate. |
+| 28 | `np.linalg.inv(a)` | `a.inverse()?` | One square matrix. An exact zero pivot gives an error. |
+| 45 | `np.linalg.solve(a, x)` | `a.solve(x)?` | One square system. A vector or matrix can be the right side. |
+| 49 | `np.linalg.pinv(a)` | `a.least_squares(hematite.Tensor.eye<f64>(a.shape()[0])?.view())?.x` | Solve against the identity. Rank cutoffs may differ. |
+| 55 | `np.outer(x, y)` | `x.expand_dims(1)?.mul(y)?` | Broadcast two vectors. NumPy flattens higher ranks. |
+| 69 | `np.linalg.matrix_rank(a)` | `a.least_squares(x)?.rank` | Also solves a system. Supply a compatible right side. Cutoffs may differ. |
+| 82 | `np.kron(a, b)` | [#110](https://github.com/desboisGIT/hematite/issues/110) | No Kronecker product. |
+| 88 | `np.linalg.svd(a, compute_uv=False)` | `a.svd()?.values` | Also computes thin factors. Singular values descend. |
+| 95 | `np.linalg.cholesky(a)` | `a.cholesky()?` | Lower factor only. Ignores the upper triangle. |
+| 98 | `np.linalg.det(a)` | `a.determinant()?` | One square matrix. No batch axes. |
+| 100 | `np.linalg.norm(x)` | [#7](https://github.com/desboisGIT/hematite/issues/7) | Vector norms only. Matrix norms need separate rules. |
+
+## Where the ranks come from
+
+On 31 December 2026 we counted calls in four PyPI source releases.
+They cover plotting, machine learning, image processing and statistics.
+
+- [Matplotlib 3.10.0](https://pypi.org/project/matplotlib/3.10.0/) under `lib/matplotlib`
+- [scikit-learn 1.6.1](https://pypi.org/project/scikit-learn/1.6.1/) under `sklearn`
+- [scikit-image 0.25.0](https://pypi.org/project/scikit-image/0.25.0/) under `skimage`
+- [statsmodels 0.14.4](https://pypi.org/project/statsmodels/0.14.4/) under `statsmodels`
+
+Run `python validation/numpy_rank.py` from the repository root with Python 3.15.2 and NumPy 2.6.0.
+Compare stdout with [the counts](../validation/numpy_rank.csv).
+The [script](../validation/numpy_rank.py) checks each archive's SHA-256 and parses Python source with
+`ast`. It never installs or runs those projects. It skips directories named `tests` and files starting with `test_`.
+
+Each call site counts once. We pool the counts and break ties by function name.
+We count public callable exports other than classes in NumPy itself and its
+`linalg`, `fft`, `ma` and `random` modules. Different public spellings count separately.
+We resolve direct module-level imports, including aliases and named imports.
+Local imports, star imports, indirect calls, array methods and operators are missed.
+A local name can hide an import and cause a false match.
+Large projects carry more weight. These ranks describe this sample, not runtime frequency or all NumPy users.
+
+## How to check the recipes
+
+`make check-docs` compares the rows and [Blood tests](../examples/numpy_tests.blood)
+with [NumPy 2.6.0 results](../validation/numpy_recipes.py) and runs the tests.
+The rows without a rank are checked in the same way.
+The check uses small inputs. For random draws it checks shape and finiteness only.
+It does not check every option or edge case in the notes.

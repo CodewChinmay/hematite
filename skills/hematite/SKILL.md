@@ -179,6 +179,7 @@ Math methods return a `Tensor`, so chain through `.view()`:
 - A view owns metadata only. For independent values use `to_tensor()`.
   For reuse, prepare views outside the loop and pass a separate owner to
   `apply_into` or `matmul_into`. The output shape must match exactly.
+- Look up a NumPy function in [the table of 100 common calls](https://github.com/desboisGIT/hematite/blob/v0.5.0/docs/NUMPY.md). It also says what is missing.
 - Read [the contracts](https://github.com/desboisGIT/hematite/blob/v0.5.0/docs/API.md) for negative slices, empty groups,
   reshape failures, signed zero and nonfinite inputs. Propagate typed errors.
 - When replacing hand-written loops, use the tested translations in

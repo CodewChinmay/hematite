@@ -19,6 +19,7 @@ Not in v0.5.0: no GPU, f32 and f64 only. One thread, except for large matrix pro
 - [Train a network](https://raw.githubusercontent.com/desboisGIT/hematite/v0.5.0/docs/TRAINING.md): a guide with tested snippets for starting weights, training steps, embeddings, batches, dropout, gradient checks and saved weights.
 - [Small training program](https://raw.githubusercontent.com/desboisGIT/hematite/v0.5.0/examples/xor.blood): complete, 38 lines, with Adam.
 - [API](https://raw.githubusercontent.com/desboisGIT/hematite/v0.5.0/docs/API.md): every operation, its errors and edge cases, for v0.5.0.
+- [From NumPy](https://raw.githubusercontent.com/desboisGIT/hematite/v0.5.0/docs/NUMPY.md): the Hematite call for 72 of 100 common NumPy functions, tested, and what is missing.
 - [Cookbook](https://raw.githubusercontent.com/desboisGIT/hematite/v0.5.0/docs/COOKBOOK.md): common loops and the call that replaces each one.
 - [Examples](https://github.com/desboisGIT/hematite/tree/v0.5.0/examples): correlation from a CSV, regression with several predictors, curve fitting, a Gaussian process, heat simulation, two networks that read digits and one that writes text.
 

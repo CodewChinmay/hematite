@@ -36,6 +36,7 @@ all take the same list. Start with [a small complete program](README.md#train-a-
 
 **Examples and guides**
 
+- [From NumPy to Hematite](docs/NUMPY.md), a table of 100 common NumPy functions. 72 have a tested call, and the others say what is planned.
 - [Train a network](docs/TRAINING.md), a guide whose snippets come from a tested [next-letter model](examples/letters).
 - A [convolutional digit reader](examples/images) that trains, saves, loads and predicts in Blood. Over five seeds it read 336 to 341 of 360
   unseen digits, 93.83% on average, the same as the same network in PyTorch. PyTorch was faster: 227 ms of training against 262 ms, at the

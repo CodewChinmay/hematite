@@ -3,7 +3,7 @@
 # Hematite
 
 [![CI](https://github.com/desboisGIT/hematite/actions/workflows/ci.yml/badge.svg)](https://github.com/desboisGIT/hematite/actions/workflows/ci.yml)
-[API](docs/API.md) · [Cookbook](docs/COOKBOOK.md) · [Examples](examples) · [Benchmarks](benchmarks/README.md) · [Agent skill](skills/hematite/SKILL.md) · [Engineering log](docs/ENGINEERING.md)
+[API](docs/API.md) · [From NumPy](docs/NUMPY.md) · [Cookbook](docs/COOKBOOK.md) · [Examples](examples) · [Benchmarks](benchmarks/README.md) · [Agent skill](skills/hematite/SKILL.md) · [Engineering log](docs/ENGINEERING.md)
 
 **NumPy-style arrays for [Blood](https://github.com/anomalyco/blood), with automatic differentiation and neural network training.**
 Blood is a programming language. Hematite gives it `f32` and `f64` tensors (ndarrays) for scientific computing, statistics, linear
@@ -186,6 +186,7 @@ blood run --release examples.views.main
 blood run --release native_example.main
 ```
 
+If you know NumPy, look up a call in [From NumPy to Hematite](docs/NUMPY.md). It covers 100 common functions, and says which ones are missing.
 To replace existing loops, start with the [cookbook](docs/COOKBOOK.md).
 
 The [view example](examples/views.blood) reads two interleaved channels,

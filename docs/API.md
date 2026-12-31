@@ -11,6 +11,7 @@ you installed. The [centered Gram matrix](../examples/main.blood),
 [interleaved samples](../examples/views.blood) and
 [batched predictions](../examples/native/main.blood) are executable programs.
 The [cookbook](COOKBOOK.md) has a tested recipe for most operations here.
+Coming from NumPy? [Look up 100 common calls](NUMPY.md).
 
 ## Element types
 

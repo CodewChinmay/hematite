@@ -1264,6 +1264,18 @@ An independent review of #99 and #100 tried to break both. It compared slices wi
 
 6,000 random graphs gave the same printed first and second derivatives as the code before #99. A new test covers the sign of zero, and starting from +0 makes it fail.
 
+## 2026-12-31: NumPy call sites
+
+We counted direct calls through module-level imports in four pinned PyPI archives.
+[The table](NUMPY.md) gives the scope. Counting methods by name would also count
+unrelated objects, so we left them out. Only rebuilding the ranking needs a network.
+
+The first array recipe inferred a fixed array where the constructor needed a Vec.
+Giving the buffer its type fixed it. Changing the first expected value from -2 to -9
+failed both the comparison with NumPy 2.6.0 and the Blood assertion.
+We keep 13 significant digits and allow absolute error below 1e-11 for these small
+floating results so the last bits of different math libraries can vary.
+
 ## 2026-12-31 · v0.5.0 pages
 
 - **Why.** A coding agent with only the public pages built a working text model. Yet the README, `llms.txt` and the skill still said that Hematite has no
