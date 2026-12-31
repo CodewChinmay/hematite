@@ -36,6 +36,67 @@ test "IEEE classifications and comparisons distinguish infinity and NaN" {
     assert (try a.compare(.Gt, empty.view())) is .Err(.Broadcast)
 }
 
+test "allclose handles broadcasting, tolerances and reversed views" {
+    let a = Tensor.from_vec<f64>([2, 1], [1.0, 1.0])?
+    let b = Tensor.from_vec<f64>([3], [1.0, 1.0, 1.0])?
+    assert a.view().allclose(b.view())?
+
+    let x = Tensor.from_vec<f64>([3], [1.0, 2.0, 3.0])?
+    let reversed = x.view().slice(0, Slice { step: -1 })?
+    let expected = Tensor.from_vec<f64>([3], [3.0, 2.0, 1.0])?
+    assert reversed.allclose(expected.view())?
+
+    let left = Tensor.scalar<f64>(1.0)
+    let right = Tensor.scalar<f64>(2.0)
+    assert left.view().allclose(right.view(), 0.5, 0.0, false)?
+    assert !right.view().allclose(left.view(), 0.5, 0.0, false)?
+
+    let empty_a = Tensor.zeros<f64>([3, 0])?
+    let empty_b = Tensor.zeros<f64>([3, 0])?
+    assert empty_a.view().allclose(empty_b.view())?
+}
+
+test "allclose handles f32, infinity and NaN correctly" {
+    let a = Tensor.from_vec<f32>([2], [1.0, 2.0])?
+    let b = Tensor.from_vec<f32>([2], [1.0000001, 2.0])?
+    assert a.view().allclose(b.view(), 1.0e-6, 0.0, false)?
+
+    let finite = Tensor.scalar<f64>(1.0)
+    let inf = Tensor.scalar<f64>(std.f64.INFINITY)
+    let same_inf = Tensor.scalar<f64>(std.f64.INFINITY)
+
+    assert !finite.view().allclose(inf.view())?
+    assert !inf.view().allclose(finite.view())?
+    assert inf.view().allclose(same_inf.view())?
+
+    let nan_a = Tensor.scalar<f64>(std.f64.NAN)
+    let nan_b = Tensor.scalar<f64>(std.f64.NAN)
+
+    assert !nan_a.view().allclose(nan_b.view())?
+    assert nan_a.view().allclose(nan_b.view(), 1.0e-5, 1.0e-8, true)?
+    assert !nan_a.view().allclose(finite.view(), 1.0e-5, 1.0e-8, true)?
+}
+
+test "allclose rejects invalid tolerances" {
+    let a = Tensor.scalar<f64>(1.0)
+    let b = Tensor.scalar<f64>(1.0)
+
+    assert (try a.view().allclose(b.view(), -1.0, 0.0, false)) is .Err(.InvalidBounds)
+    assert (try a.view().allclose(b.view(), std.f64.NAN, 0.0, false)) is .Err(.InvalidBounds)
+    assert (try a.view().allclose(b.view(), std.f64.INFINITY, 0.0, false)) is .Err(.InvalidBounds)
+
+    assert (try a.view().allclose(b.view(), 0.0, -1.0, false)) is .Err(.InvalidBounds)
+    assert (try a.view().allclose(b.view(), 0.0, std.f64.NAN, false)) is .Err(.InvalidBounds)
+    assert (try a.view().allclose(b.view(), 0.0, std.f64.INFINITY, false)) is .Err(.InvalidBounds)
+}
+
+test "allclose rejects incompatible shapes" {
+    let a = Tensor.from_vec<f64>([2], [1.0, 2.0])?
+    let b = Tensor.from_vec<f64>([3], [1.0, 2.0, 3.0])?
+
+    assert (try a.view().allclose(b.view())) is .Err(.Broadcast)
+}
+
 test "comparison and selection are broadcast maximum on finite inputs" (seed: u64, mut t: std.Tape) {
     let m = t.pick(9)
     let n = t.pick(9)

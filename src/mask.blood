@@ -106,6 +106,44 @@ pub fn View.compare<T: Element + Copy + std.Storable>(a: View<T>, op: Comparison
     Mask { dims, data }
 }
 
+/// True if every broadcast pair is close. `rtol` is relative to `b`, so swapping
+/// the inputs can change the result. NaNs compare false unless `equal_nan` is true.
+pub fn View.allclose<T: Element + Copy + std.Storable>(
+    a: View<T>,
+    b: View<T>,
+    rtol: f64 = 1.0e-5,
+    atol: f64 = 1.0e-8,
+    equal_nan: bool = false
+) -> bool fails { Error } {
+    if !(rtol >= 0.0 && rtol <= std.f64.MAX) { fail .InvalidBounds }
+    if !(atol >= 0.0 && atol <= std.f64.MAX) { fail .InvalidBounds }
+
+    let dims = broadcast_shape(a.shape(), b.shape())?
+    let x = a.broadcast_to(dims)?
+    let y = b.broadcast_to(dims)?
+
+    for i in 0..x.len() {
+        let left = Element.wide<T>(flat(x, i))
+        let right = Element.wide<T>(flat(y, i))
+
+        if left != right {
+            if equal_nan && left.is_nan() && right.is_nan() {
+                // Both values are NaN and equal_nan is enabled.
+            } else {
+                if !left.is_finite() || !right.is_finite() {
+                    return false
+                }
+
+                if !((left - right).abs() <= atol + rtol * right.abs()) {
+                    return false
+                }
+            }
+        }
+    }
+
+    true
+}
+
 /// Broadcast mask and both branches, copying the selected value bit for bit.
 pub fn Mask.where<T: Element + Copy + std.Storable>(m: Mask, yes: View<T>, no: View<T>) -> Tensor<T> fails { Error } {
     let both = broadcast_shape(yes.shape(), no.shape())?

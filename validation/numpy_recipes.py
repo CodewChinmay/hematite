@@ -91,6 +91,7 @@ def references():
         np.linalg.svd(a, compute_uv=False),
         np.linalg.cholesky(a),
         np.linalg.det(a),
+        np.allclose(a, b),
     ]
 
 
