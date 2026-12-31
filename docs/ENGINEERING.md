@@ -2402,3 +2402,80 @@ An independent reviewer, another coding agent, tried to break everything that is
   `rtol = 1.5`. NumPy 2.6.0 does the same. We kept it and documented it.
 
 The reviewer also ran 4,096 cases each against f32 column sums, math lanes, views with five axes, extremes, `einsum`, histograms and sets, without a difference.
+
+## Interpolation, convolution, weighted averages and areas (#160)
+
+New methods on `View`: `interp`, `convolve`, `correlate`, `average`, `average_axis`, `trapezoid_axis` and `trapezoid_axis_at`. **No existing result changed.**
+
+### Decisions
+
+- **Names and defaults of NumPy.** `convolve` returns all places by default and `correlate` only those of complete overlap. Blood has no overloading, so areas with positions
+  have their own method, like `histogram_edges`.
+- **`average_axis` and the areas copy up to 16 groups by 32 rows to f64** and add from there. So one loop serves every layout, and every layout gives the same bits.
+  Each group is added in order. f64 has the bits of the compensated scalar sum, which decides alone if the quick formula for the rounding error overflows.
+- **f32 sums along an axis are not compensated.** They add in f64, as `sum()` does for f32.
+- **`average` uses the lanes of `sum()`**, so equal weights give the bits of `reduce(.Mean)`.
+- **Weights that add up to zero are an error**, as in NumPy. The compensated sum decides. `hematite.Error` has the new variant `ZeroWeight`.
+- **`convolve` computes 16 places at a time.** Each place adds its products in the order of the shorter input, in vectors or alone, with one rounding for each step. So
+  its bits do not depend on the mode or on its neighbours. There is no compensation, as in matrix products.
+- **`interp` tries the line of the last value and the two beside it**, then searches without a branch on the data. This only saves time.
+- **Positions must increase strictly.** The check costs one pass over the known points. NumPy skips it.
+
+### Differences from NumPy 2.6.0
+
+- `interp`: wrong positions are an error. Between finite points that are very far apart the result is finite, where NumPy gives an infinity or a wrong value. A NaN with
+  a single known point gives NaN. There is no `left`, `right` or `period`. f32 stays f32.
+- `average`: no values give `EmptyReduction`. There is no `returned`.
+- `trapezoid`: positions have one axis or the shape of the values. NumPy also broadcasts other shapes.
+- `convolve` and `correlate`: a scalar is refused.
+- f32 results are computed in f64. NumPy uses f32 for all but `interp`.
+
+### Times
+
+Median ms of 25 calls, on an Apple M4 with Blood 0.0.28 and NumPy 2.6.0, on one thread. `interp` reads 1,000,000 values between 1,000 known points. Averages and areas
+use 1024 × 1024 values. [samples.py](../benchmarks/samples.py) prints this table.
+
+| Call | Type | Hematite | NumPy | Ratio |
+|---|---|---:|---:|---:|
+| `convolve`, 100,000 by 101 | f32 | 0.895 | 0.821 | 1.09 |
+| `convolve`, 1,000 by 1,000 | f32 | 0.077 | 0.055 | 1.41 |
+| `correlate`, 100,000 by 101 | f32 | 0.766 | 0.822 | 0.93 |
+| `interp`, random | f32 | 24.569 | 37.745 | 0.65 |
+| `interp`, sorted | f32 | 1.870 | 2.772 | 0.67 |
+| `average_axis(0)`, 1,024 weights | f32 | 0.190 | 0.184 | 1.03 |
+| `average_axis(1)`, 1,024 weights | f32 | 0.218 | 0.199 | 1.09 |
+| `average_axis(0)`, a weight for each value | f32 | 0.382 | 0.246 | 1.55 |
+| `average_axis(1)`, a weight for each value | f32 | 0.441 | 0.342 | 1.29 |
+| `average` | f32 | 0.310 | 0.329 | 0.94 |
+| `trapezoid_axis(0)` | f32 | 0.246 | 0.280 | 0.88 |
+| `trapezoid_axis(1)` | f32 | 0.278 | 0.427 | 0.65 |
+| `trapezoid_axis_at(0)` | f32 | 0.273 | 0.319 | 0.86 |
+| `trapezoid_axis_at(1)` | f32 | 0.304 | 0.433 | 0.70 |
+| `convolve`, 100,000 by 101 | f64 | 0.764 | 1.169 | 0.65 |
+| `convolve`, 1,000 by 1,000 | f64 | 0.072 | 0.103 | 0.70 |
+| `correlate`, 100,000 by 101 | f64 | 0.759 | 1.094 | 0.69 |
+| `interp`, random | f64 | 22.045 | 37.549 | 0.59 |
+| `interp`, sorted | f64 | 1.874 | 2.477 | 0.76 |
+| `average_axis(0)`, 1,024 weights | f64 | 0.402 | 0.441 | 0.91 |
+| `average_axis(1)`, 1,024 weights | f64 | 0.408 | 0.315 | 1.30 |
+| `average_axis(0)`, a weight for each value | f64 | 0.863 | 0.486 | 1.78 |
+| `average_axis(1)`, a weight for each value | f64 | 0.842 | 0.466 | 1.81 |
+| `average` | f64 | 0.758 | 0.453 | 1.67 |
+| `trapezoid_axis(0)` | f64 | 0.466 | 0.549 | 0.85 |
+| `trapezoid_axis(1)` | f64 | 0.452 | 0.899 | 0.50 |
+| `trapezoid_axis_at(0)` | f64 | 0.497 | 0.702 | 0.71 |
+| `trapezoid_axis_at(1)` | f64 | 0.500 | 0.942 | 0.53 |
+
+- **The aim of at most twice NumPy's time** is met for every row. NumPy does not compensate its sums, which is most of the difference for f64 averages.
+- `average_axis(1)` with a weight for each value first took 2.2 times NumPy's time in f32 and 2.4 times in f64. Copying four rows by four columns at once brought it down.
+- **Not measured:** two long inputs of the same length in the mode `.Valid`. That is one dot product, which runs here without vectors, so NumPy should be faster.
+
+### Tests
+
+Generated arrays are compared with plain loops, in f32 and f64: `interp` with one search for each value, `convolve` with every pair of values, averages and areas with one term
+after the other. Views are dense, transposed, reversed, stepped and repeated. Values include NaN, infinities and the largest numbers. `validation/samples.py` compares 160 cases
+with NumPy. NumPy's `interp` has the last digit of a fused multiplication and addition on this machine, so ours uses one too. The script still allows a rounding error, because
+other builds of NumPy may differ.
+
+We planted 26 faults, and the first tests missed five. Two now have a test: equal infinite values around a point, and a correction that overflows. One was a second check for a
+total weight of zero, which we removed. The other two changed no result.

@@ -23,6 +23,10 @@ passing test with the same name in
 | `if x[i] > 0.0 { x[i] } else { 0.0 }` | `x.maximum(zero)?` | replace negative values with zero |
 | `if x[i] > limit { n += 1 }` | `x.compare(.Gt, limit)?.count_true()` | count values above a limit |
 | `total += x[i]; t[i] = total` | `x.cumsum()?` | running total |
+| `total += w[i] * x[i]; weight += w[i]`, then `total / weight` | `x.average(w)?`, or `x.average_axis(1, w)?` for each row of a table | weighted average |
+| `area += (t[i + 1] - t[i]) * (x[i] + x[i + 1]) / 2.0` | `x.trapezoid_axis_at(0, t)?`, or `x.trapezoid_axis(0, step)?` for equal steps | area under measured points |
+| a search for the two known points around `x[i]`, and a line between them | `x.interp(positions, values)?` | read between known points |
+| `y[i] += x[i - j] * f[j]` over the places of a filter | `x.convolve(f, .Same)?`, or `x.correlate(f)?` without reversing `f` | smooth a signal |
 | pairwise column covariances | `x.covariance()?`, or `covariance_blas()?` for speed | covariance of columns |
 | rows of several arrays pushed into one | `hematite.concatenate([t.view(), u.view()])?` for tensors `t` and `u` | join rows |
 | parsing or writing `.npy` bytes | `Tensor.from_npy(bytes)?`, `x.to_npy()?` | exchange a NumPy file |

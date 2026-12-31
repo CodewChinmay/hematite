@@ -1,0 +1,244 @@
+namespace hematite
+
+test "weighted averages and areas of a small table" {
+    let t = Tensor.from_vec<f64>([2, 3], [1.0, 2.0, 3.0, 4.0, 5.0, 9.0])?
+    let v = t.view()
+    let w = View.from_slice<f64>([3], [1.0, 0.0, 3.0])?
+    assert v.average_axis(1, w)?.as_slice().to_vec() == [2.5, 7.75]
+    assert v.average_axis(-1, w, .Keep)?.shape().to_vec() == [2, 1]
+    assert v.average_axis(0, View.from_slice<f64>([2], [3.0, 1.0])?)?.as_slice().to_vec() == [1.75, 2.75, 4.5]
+    let each = View.from_slice<f64>([2, 3], [1.0, 1.0, 0.0, 0.0, 1.0, 2.0])?
+    assert v.average_axis(1, each)?.as_slice()[0] == 1.5
+    assert v.average(each)? == 5.2
+    assert v.trapezoid_axis(1, 1.0)?.as_slice().to_vec() == [4.0, 11.5]
+    assert v.trapezoid_axis(0, 2.0, .Keep)?.shape().to_vec() == [1, 3]
+    assert v.trapezoid_axis(0, 2.0)?.as_slice().to_vec() == [5.0, 7.0, 12.0]
+    let at = View.from_slice<f64>([3], [0.0, 1.0, 5.0])?
+    assert v.trapezoid_axis_at(1, at)?.as_slice().to_vec() == [11.5, 32.5]
+    // Positions that go back count as negative.
+    assert v.trapezoid_axis_at(1, at.slice(0, Slice { step: -1 })?)?.as_slice().to_vec() == [-8.5, -25.0]
+    assert v.trapezoid_axis_at(0, v)?.as_slice().to_vec() == [7.5, 10.5, 36.0]
+}
+
+// One term after the other. f64 sums are compensated, and f32 sums are plain f64 sums.
+priv fn plain_sum<T: Element + Copy + std.Storable>(terms: Vec<f64>) -> f64 {
+    let s = initial(.Sum)
+    let plain = 0.0
+    for x in terms {
+        accumulate(mut s, .Sum, x)
+        plain += x
+    }
+    if Element.size<T>() == 8 { finish(s, .Sum, 0) } else { plain }
+}
+
+priv fn gives<T: Element + Copy + std.Storable>(got: T, want: f64) -> bool {
+    let x = Element.wide<T>(got)
+    let y = Element.wide<T>(Element.narrow<T>(want))
+    x.to_bits() == y.to_bits() || (x.is_nan() && y.is_nan())
+}
+
+// Ordinary numbers, or also NaN and infinities, or numbers so large that sums overflow.
+priv fn numbers<T: Element + Copy + std.Storable>(n: u64, kind: u64, mut t: std.Tape) -> Vec<T> {
+    let big = if Element.size<T>() == 4 { std.f32.MAX.to_f64() } else { std.f64.MAX }
+    let out: Vec<T> = []
+    for _ in 0..n {
+        let x = (t.pick(200001).to_f64() - 100000.0) / 7.0
+        out.push(Element.narrow<T>(match kind {
+            0 => x,
+            1 => if t.pick(20) == 0 { [std.f64.NAN, std.f64.INFINITY, std.f64.NEG_INFINITY][t.pick(3)] } else { x },
+            _ => [big, -big, big * 0.75, -big * 0.75, big * 0.5, 1.0, x][t.pick(7)],
+        }))
+    }
+    out
+}
+
+// The values of a table with a third axis in front, in one of five layouts.
+priv fn stacked<T: Element + Copy + std.Storable>(whole: Tensor<T>, layout: u64) -> View<T> from { whole } fails { Error } {
+    let v = whole.view()
+    match layout {
+        0 => v,
+        1 => v.permute([2, 0, 1])?,
+        2 => v.slice(1, Slice { step: -1 })?.slice(2, Slice { step: 2 })?,
+        3 => v.permute([1, 2, 0])?.slice(2, Slice { step: -1 })?,
+        _ => v.slice(0, Slice { stop: .Some(1) })?.broadcast_to(v.shape())?,
+    }
+}
+
+priv fn group_place(at: [u64], axis: u64, i: u64) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for k in 0..at.len() { out.push(if k == axis { i.to_i64() } else { at[k].to_i64() }) }
+    out
+}
+
+priv fn check_groups<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    let shape = [1 + t.pick(4), 1 + t.pick(if t.pick(2) == 0 { 4 } else { 40 }), 1 + t.pick(if t.pick(2) == 0 { 4 } else { 40 })]
+    let n = shape[0] * shape[1] * shape[2]
+    let a = Tensor.from_vec<T>(shape, numbers<T>(n, t.pick(3), mut t))?
+    let v = stacked(a, t.pick(5))?
+    let axis = t.pick(3)
+    let size = v.shape()[axis]
+    let lines = t.pick(2) == 0
+    let weights: Vec<T> = []
+    for _ in 0..if lines { size } else { v.len() } { weights.push(Element.narrow<T>((1 + t.pick(1000)).to_f64() / 9.0)) }
+    // The weights in reverse, so that their steps are negative.
+    let many: Vec<u64> = if lines { [size] } else { v.shape().to_vec() }
+    let raw = Tensor.from_vec<T>(many, move weights)?
+    let w = raw.view().slice(-1, Slice { step: -1 })?
+    let step = Element.narrow<T>(0.3)
+    let dims: Dimensions = if t.pick(2) == 0 { .Drop } else { .Keep }
+    let signed = if t.pick(2) == 0 { axis.to_i64() } else { axis.to_i64() - 3 }
+    let means = v.average_axis(signed, w, dims)?
+    let areas = v.trapezoid_axis(signed, step, dims)?
+    let apart = v.trapezoid_axis_at(signed, w, dims)?
+    let expected = v.reduce_axis(signed, .Max, dims)?
+    for x in [means.shape(), areas.shape(), apart.shape()] { assert x.to_vec() == expected.shape().to_vec() }
+    let order = v.slice(axis.to_i64(), Slice { stop: .Some(1) })?
+    for j in 0..order.len() {
+        let at = position(order.shape(), j)
+        let places: Vec<u64> = []
+        for x in at { places.push(x.to_u64()) }
+        let xs: Vec<f64> = []
+        let ws: Vec<f64> = []
+        for i in 0..size {
+            let place = group_place(places, axis, i)
+            xs.push(Element.wide<T>(v.get(place)?))
+            ws.push(Element.wide<T>(if lines { w.get([i.to_i64()])? } else { w.get(place)? }))
+        }
+        let products: Vec<f64> = []
+        let even: Vec<f64> = []
+        let between: Vec<f64> = []
+        for i in 0..size {
+            products.push(xs[i] * ws[i])
+            if i > 0 {
+                even.push(Element.wide<T>(step) * (xs[i] + xs[i - 1]) / 2.0)
+                between.push((ws[i] - ws[i - 1]) * (xs[i] + xs[i - 1]) / 2.0)
+            }
+        }
+        assert gives(means.as_slice()[j], plain_sum<T>(products) / plain_sum<T>(ws))
+        assert gives(areas.as_slice()[j], plain_sum<T>(even))
+        assert gives(apart.as_slice()[j], plain_sum<T>(between))
+    }
+}
+
+test "averages and areas along an axis agree with plain loops in every layout" (seed: u64, mut t: std.Tape) {
+    for _ in 0..4 {
+        check_groups<f64>(mut t)?
+        check_groups<f32>(mut t)?
+    }
+}
+
+priv fn check_average<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    let shape = [2 + t.pick(30), 2 + t.pick(50)]
+    let n = shape[0] * shape[1]
+    let a = Tensor.from_vec<T>(shape, numbers<T>(n, t.pick(3), mut t))?
+    let b = Tensor.from_vec<T>(shape, numbers<T>(n, 0, mut t))?
+    let layout = t.pick(6)
+    let v = arranged(a, layout)?
+    let w = arranged(b, layout)?.abs().view().shift(1.0)?
+    // The same values in another layout give the same bits.
+    let dense = v.to_tensor()
+    let got = v.average(w.view())?
+    assert gives(got, Element.wide<T>(dense.view().average(w.view())?))
+    let turned = Tensor.zeros<T>([w.shape()[w.rank() - 1], w.len() / w.shape()[w.rank() - 1]])?
+    if w.rank() == 2 {
+        for i in 0..w.shape()[0] { for j in 0..w.shape()[1] { turned.data[j * w.shape()[0] + i] = w.data[i * w.shape()[1] + j] } }
+        assert gives(got, Element.wide<T>(v.average(turned.view().transpose()?)?))
+    }
+    // With equal weights it is the mean.
+    let ones = Tensor.ones<T>(v.shape())?
+    assert gives(v.average(ones.view())?, Element.wide<T>(v.reduce(.Mean)?))
+    // Eighths have exact sums.
+    let xs = Tensor.from_vec<T>(shape, quarters<T>(n, t.pick(3) == 0, mut t))?
+    let ws = Tensor.from_vec<T>(shape, quarters<T>(n, false, mut t))?.view().abs()
+    let sum = 0.0
+    let total = 0.0
+    for i in 0..n {
+        sum += Element.wide<T>(xs.data[i]) * Element.wide<T>(ws.data[i])
+        total += Element.wide<T>(ws.data[i])
+    }
+    if total == 0.0 {
+        assert (try xs.view().average(ws.view())) is .Err(.ZeroWeight)
+    } else {
+        assert gives(xs.view().average(ws.view())?, sum / total)
+    }
+}
+
+test "the average of everything agrees with a plain loop and has the bits of the mean" (seed: u64, mut t: std.Tape) {
+    check_average<f64>(mut t)?
+    check_average<f32>(mut t)?
+}
+
+test "an average close to overflow keeps its correction" {
+    // The sum is finite, but the quick formula for its rounding error overflows.
+    let a = Tensor.from_vec<f64>([2], [std.f64.from_bits(0x7fb27b026bda429c), -std.f64.MAX])?
+    let ones = Tensor.ones<f64>([2])?
+    let want = a.view().reduce(.Mean)?
+    assert want.is_finite()
+    assert a.view().average_axis(0, ones.view())?.as_slice()[0].to_bits() == want.to_bits()
+}
+
+test "weights that add up to zero are refused" {
+    let a = Tensor.iota<f64>([2, 70])?
+    let v = a.view()
+    let zero = Tensor.zeros<f64>([2, 70])?
+    assert (try v.average(zero.view())) is .Err(.ZeroWeight)
+    assert (try v.average_axis(0, zero.view())) is .Err(.ZeroWeight)
+    assert (try v.average_axis(1, zero.view().select(0, 0)?)) is .Err(.ZeroWeight)
+    // One group is enough.
+    let one = Tensor.ones<f64>([2, 70])?
+    one.set([0, 69], -1.0)?
+    assert (try v.average_axis(0, one.view())) is .Err(.ZeroWeight)
+    assert v.average_axis(1, one.view())?.shape().to_vec() == [2]
+    // Compensation finds the zero: 1e17 + 1 - 1e17 - 1.
+    let four = Tensor.from_vec<f64>([4], [1.0e17, 1.0, -1.0e17, -1.0])?
+    assert (try four.view().average(four.view())) is .Err(.ZeroWeight)
+    assert (try four.view().average_axis(0, four.view())) is .Err(.ZeroWeight)
+    // A weight of zero does not hide a NaN or an infinity, and neither does NumPy.
+    let odd = Tensor.from_vec<f64>([2], [std.f64.INFINITY, 1.0])?
+    let w = Tensor.from_vec<f64>([2], [0.0, 1.0])?
+    assert odd.view().average(w.view())?.is_nan()
+    let nan = Tensor.from_vec<f64>([2], [std.f64.NAN, 1.0])?
+    assert w.view().average(nan.view())?.is_nan() && w.view().average_axis(0, nan.view())?.as_slice()[0].is_nan()
+}
+
+test "averages and areas of empty groups" {
+    let e = Tensor.zeros<f64>([2, 0])?
+    let v = e.view()
+    let two = Tensor.ones<f64>([2])?
+    let none = Tensor.ones<f64>([0])?
+    assert (try v.average(v)) is .Err(.EmptyReduction)
+    assert (try v.average_axis(1, none.view())) is .Err(.EmptyReduction)
+    assert (try v.average_axis(1, v)) is .Err(.EmptyReduction)
+    assert v.average_axis(0, two.view())?.shape().to_vec() == [0]
+    assert v.average_axis(0, v, .Keep)?.shape().to_vec() == [1, 0]
+    assert v.trapezoid_axis(1, 1.0)?.as_slice().to_vec() == [0.0, 0.0]
+    assert v.trapezoid_axis_at(1, none.view())?.as_slice().to_vec() == [0.0, 0.0]
+    assert v.trapezoid_axis(0, 1.0)?.shape().to_vec() == [0]
+    // One point has no area, even if it is not a number.
+    let one = Tensor.full<f64>([3, 1], std.f64.NAN)?
+    assert one.view().trapezoid_axis(1, 1.0)?.as_slice().to_vec() == [0.0, 0.0, 0.0]
+    // A huge axis without groups needs no memory.
+    let nothing: [f64] = []
+    let wide = View.from_slice<f64>([0, 1152921504606846975], nothing)?
+    assert wide.average_axis(1, wide)?.shape().to_vec() == [0]
+    assert wide.trapezoid_axis(1, 1.0)?.shape().to_vec() == [0]
+}
+
+test "averages and areas refuse wrong shapes and axes" {
+    let t = Tensor.ones<f64>([2, 3])?
+    let v = t.view()
+    let two = Tensor.ones<f64>([2])?
+    let turned = v.transpose()?
+    assert (try v.average(two.view())) is .Err(.Rank { expected: 2, actual: 1 })
+    assert (try v.average(turned)) is .Err(.Broadcast { axis: 0, left: 2, right: 3 })
+    assert (try v.average_axis(1, two.view())) is .Err(.Length { expected: 3, actual: 2 })
+    assert (try v.average_axis(1, turned)) is .Err(.Broadcast { axis: 0, left: 2, right: 3 })
+    assert (try v.average_axis(2, two.view())) is .Err(.Axis)
+    assert (try v.trapezoid_axis(-3, 1.0)) is .Err(.Axis)
+    assert (try v.trapezoid_axis_at(1, two.view())) is .Err(.Length { expected: 3, actual: 2 })
+    assert (try v.trapezoid_axis_at(0, turned)) is .Err(.Broadcast { axis: 0, left: 2, right: 3 })
+    assert (try v.trapezoid_axis_at(0, v.expand_dims(0)?)) is .Err(.Rank { expected: 2, actual: 3 })
+    let point = Tensor.scalar<f64>(2.0)
+    assert point.view().average(point.view())? == 2.0
+    assert (try point.view().trapezoid_axis(0, 1.0)) is .Err(.Axis)
+}

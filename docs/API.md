@@ -349,6 +349,8 @@ Observations are rows and variables are columns.
 | `v.variance_axis(axis, ddof, dims)?`, `v.stddev_axis(axis, ddof, dims)?` | One value per group. Pass `.Keep` to retain the axis. |
 | `v.median()?`, `v.quantile(q)?` | One value over all elements. `q` goes from 0, the smallest value, to 1, the largest. |
 | `v.quantile_axis(axis, q, dims)?` | One value per group. Pass `.Keep` to retain the axis. |
+| `v.average(weights)?` | The weighted mean of all values. The weights have the shape of `v`. |
+| `v.average_axis(axis, weights, dims)?` | One weighted mean per group. The weights have one value for each position along the axis, or the shape of `v`. |
 | `v.covariance(ddof)?`, `v.correlation()?` | A symmetric matrix over the columns of a matrix. |
 | `v.covariance_blas(ddof)?`, `v.correlation_blas()?` | The same, using your BLAS provider for the products. Much faster on large inputs with a native provider. |
 
@@ -376,6 +378,64 @@ values at all is `.EmptyReduction`.
 
 NumPy 2.6.0 differs in two cases. `np.quantile([1, 2, inf], 0.5)` is NaN, and here it is 2. Between two finite values so far apart that their difference
 overflows, NumPy can give an infinity, and here the result is finite.
+
+A weighted mean is the sum of value × weight divided by the sum of the weights.
+
+- **Weights** need not add up to one, and may be negative. If they add up to zero, the call fails with `.ZeroWeight`. One such group is enough, as in NumPy.
+- **NaN and infinity** act as in ordinary arithmetic. A weight of zero does not hide them, because 0 × NaN and 0 × infinity are NaN.
+- **Empty.** A group without values gives `.EmptyReduction`. NumPy raises an error or gives NaN with a warning. No groups give an empty result.
+- **Rounding.** `average` adds as `sum()` does, so with equal weights of 1 it has the bits of `reduce(.Mean)`. `average_axis` adds each group in order. f64 sums are
+  compensated, and f32 values add in f64 without compensation and round once. Every layout of the same values gives the same bits.
+- A wrong number of weights along the axis gives `.Length`, and another shape `.Rank` or `.Broadcast`.
+
+## Interpolation and convolution
+
+| Call | Result |
+|---|---|
+| `x.interp(positions, values)?` | The value at each point of `x`, on straight lines between the known points. The result has the shape of `x`. |
+| `a.convolve(v, mode)?` | The sums of products while the reversed `v` slides over `a`. All places by default. |
+| `a.correlate(v, mode)?` | The same without reversing `v`. Only places of complete overlap by default. |
+
+```blood
+let y = x.interp(positions.view(), values.view())?
+let smooth = signal.convolve(filter.view(), .Same)?
+```
+
+**Interpolation.** `positions` and `values` are vectors of the same length.
+
+- Before the first and after the last position the result is the first or last value. NaN in `x` gives NaN.
+- The positions must increase strictly. Repeated, decreasing or NaN positions give `.InvalidBounds`, also when `x` is empty. NumPy does not check this and returns
+  meaningless values. The first and last position may be infinite.
+- No known points give `.EmptyInput`, and two different lengths `.Length`.
+- Between finite points the result is always finite, also if their distance or the slope overflows. NumPy can give an infinity or a wrong value there.
+- With a single known point NumPy 2.6.0 ignores a NaN in `x`. Here the result is NaN.
+- `left`, `right` and `period` are left out. NumPy returns f64 for f32 arrays, and here the result is f32.
+
+**Convolution and correlation.** Both inputs are vectors. For lengths m and n, `hematite.Overlap` names the places in the result:
+
+| Mode | Places | Length |
+|---|---|---|
+| `.Full` | Wherever the two overlap | m + n − 1 |
+| `.Same` | The middle of `.Full` | max(m, n) |
+| `.Valid` | Where the shorter one lies completely inside the longer one | max(m, n) − min(m, n) + 1 |
+
+- If there are two middles, `.Same` takes the one that NumPy takes.
+- Products are added in f64 in the order of the shorter input, without compensation, and rounded once. The bits of a place do not depend on the mode or the
+  layout. NumPy adds f32 values in f32.
+- NaN and infinity reach every place that they overlap, and no other.
+- An empty input gives `.EmptyInput`, more than one axis `.Rank`, and a result that is too long `.ShapeOverflow`.
+- The time grows with m × n. There is no version with a Fourier transform. For images see [`conv2d`](#images).
+
+## Area under measured points
+
+`v.trapezoid_axis(axis, step, dims)?` joins neighbouring points along an axis with straight lines and returns the area under each group. The points are `step`
+apart. `v.trapezoid_axis_at(axis, positions, dims)?` takes their positions: one for each place along the axis, or one for each value of `v`.
+
+- Each interval adds distance × (left + right) / 2, in order. f64 sums are compensated, and f32 values add in f64 and round once. Every layout gives the same bits.
+- Fewer than two points have the area 0, as in NumPy.
+- Positions need not increase. An interval that goes back counts as negative.
+- NaN and infinity act as in ordinary arithmetic and affect only their own group.
+- A wrong number of positions gives `.Length`, and another shape `.Rank` or `.Broadcast`. NumPy broadcasts other shapes.
 
 ## Positions, differences and running totals
 
@@ -863,14 +923,15 @@ A project that also uses its `linalg` package directly must pick the same versio
 | `hematite.Error` variant | Check |
 |---|---|
 | `.ShapeOverflow` | Capacity of the requested shape, including nonzero dimensions of empty shapes |
-| `.Length` | Expected and actual element counts for a shape, no bins or fewer than two edges for a histogram, or numbers of weights or gradients for an optimizer |
-| `.Rank` | Number of indices, minimum matrix rank, target broadcast rank or axes of `layer_norm` |
+| `.Length` | Expected and actual element counts for a shape, no bins or fewer than two edges for a histogram, numbers of weights or positions along an axis or of known points for `interp`, or numbers of weights or gradients for an optimizer |
+| `.Rank` | Number of indices, minimum matrix rank, target broadcast rank, axes of `layer_norm`, or an input that must be a vector |
 | `.Axis`, `.Index` | Signed axis or coordinate outside its domain |
 | `.Permutation`, `.ZeroStep` | Repeated, missing or invalid axis, a zero slice step, or a zero stride in `conv2d`, `max_pool2d` or `mean_pool2d` |
 | `.NonContiguous` | A reshape would require an element copy |
-| `.Broadcast` | Incompatible extents and their aligned output axis |
+| `.Broadcast` | Incompatible extents and their aligned output axis, also between values and their weights or positions |
 | `.OutputShape` | Incorrect reused destination, even when element counts match, or a weight or gradient whose shape the optimizer does not expect |
 | `.EmptyReduction` | At least one empty group lacks an identity, or `cross_entropy` got no rows |
+| `.ZeroWeight` | Weights of an average that add up to zero |
 | `.Contraction` | Unequal inner matrix dimensions, or images and filters with different numbers of channels |
 | `.WindowSize` | A filter without rows or columns, or larger than the padded image, or a pool of size zero or larger than the image, with the image axis and both sizes |
 | `.MaskShape` | A mask whose shape differs from the view it selects from |
@@ -878,9 +939,9 @@ A project that also uses its `linalg` package directly must pick the same versio
 | `.NotFinite` | NaN or infinity given to a solver, to `histogram` without a range, in the input or loss of `check_gradient`, or in a gradient given to an optimizer |
 | `.Singular`, `.NotPositiveDefinite`, `.NotConverged` | No unique solution, an unsuitable Cholesky input, or an iteration that did not settle |
 | `.UnknownNode`, `.NotOneValue` | A node that the graph does not have, or a loss that holds more or less than one value |
-| `.EmptyInput`, `.JoinShape` | Joining no arrays or checking a gradient at an empty input, or joining arrays whose other axes differ |
+| `.EmptyInput`, `.JoinShape` | Joining no arrays, an empty input of `convolve` or `correlate`, no known points for `interp`, or checking a gradient at an empty input, or joining arrays whose other axes differ |
 | `.NotSingleton` | Squeezing an axis whose size is not one |
-| `.InvalidBounds` | NaN or reversed bounds in `clip`, a nonfinite end in `linspace`, a range or edges that a histogram cannot use, a negative or NaN tolerance, an optimizer setting outside its range, or a setting of `layer_norm` or `dropout` outside its range |
+| `.InvalidBounds` | NaN or reversed bounds in `clip`, a nonfinite end in `linspace`, a range or edges that a histogram cannot use, positions for `interp` that do not increase, a negative or NaN tolerance, an optimizer setting outside its range, or a setting of `layer_norm` or `dropout` outside its range |
 | `.DegreesOfFreedom` | Too few samples for the requested `ddof` |
 | `.InvalidNpy`, `.UnsupportedNpy` | Damaged NumPy data, or a valid format this version does not read |
 | `.TextNumber`, `.TextColumns`, `.TextSeparator` | A text that is no number, a line with another number of columns, or a separator that cannot be used in [a table](#tables-as-text) |

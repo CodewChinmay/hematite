@@ -156,7 +156,14 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 | 27 | `np.diff(b)` | `b.diff()?` | First differences along the last axis. |
 | 29 | `np.cumsum(b, axis=-1)` | `b.cumsum()?` | Compensated. NumPy flattens by default. |
 | 36 | `np.min(a)` | `a.reduce(.Min)?` | NaN propagates. Prefers -0. Empty input gives an error. |
-| 71 | `np.average(a)` | `a.reduce(.Mean)?` | Unweighted only. Reduces all axes. |
+| 71 | `np.average(a)` | `a.reduce(.Mean)?` | Without weights. Reduces all axes. |
+| – | `np.average(a, weights=b)` | `a.average(b)?` | The weights have the shape of the values. Weights that add up to zero give an error. |
+| – | `np.average(a, 0, y)` | `a.average_axis(0, y)?` | One weight for each place along the axis, or one for each value. |
+| – | `np.trapezoid(a, dx=0.5, axis=0)` | `a.trapezoid_axis(0, 0.5)?` | The axis comes first and has no default. |
+| – | `np.trapezoid(a, y, axis=0)` | `a.trapezoid_axis_at(0, y)?` | One position for each place along the axis, or one for each value. |
+| – | `np.interp(y, x, x)` | `y.interp(x, x)?` | Positions that do not increase strictly give an error. There is no `left`, `right` or `period`. |
+| – | `np.convolve(x, y)` | `x.convolve(y)?` | Vectors only. Pass `.Same` or `.Valid` for the other modes. |
+| – | `np.correlate(x, y)` | `x.correlate(y)?` | Vectors only. `.Valid` by default, as in NumPy. |
 | 75 | `np.std(a)` | `a.stddev()?` | Divides by n. Pass 1 for n minus one. Invalid divisor gives an error. |
 | 83 | `np.median(a)` | `a.median()?` | Whole array. Use `quantile_axis(axis, 0.5)` for one axis. NaN propagates. Empty input gives an error. |
 | 87 | `np.cov(b, rowvar=False)` | `b.covariance()?` | Variables are columns. NumPy defaults to rows. Both divide by n minus one. |

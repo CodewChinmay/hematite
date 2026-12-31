@@ -1,0 +1,354 @@
+namespace hematite
+
+// Weighted averages and the trapezoid rule. Both add products of two arrays. A few values at a time are copied to f64 first, which
+// hides the layout from the loop that adds them.
+
+const DEEP: u64 = 32
+
+// Up to 16 groups that are added side by side. `side` says that all 16 are neighbours in memory.
+priv struct Tile {
+    bases: [i64; 16]
+    used: u64
+    side: bool
+}
+
+priv fn tile_at<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, first: u64) -> Tile {
+    let t = Tile { bases: [0; 16], used: std.num.min(LANES, g.count - first), side: true }
+    for k in 0..t.used {
+        t.bases[k] = offset_at(v.layout.base, g.shape, g.steps, first + k)
+        if t.bases[k] != t.bases[0] + k.to_i64() { t.side = false }
+    }
+    if t.used < LANES { t.side = false }
+    t
+}
+
+// Copy `rows` values of each group, from position `from`. Row r of group k goes to 16r + k.
+priv fn copy_tile<T: Element + Copy + std.Storable>(v: View<T>, t: Tile, stride: i64, from: u64, rows: u64, mut out: [f64]) {
+    if t.side {
+        for r in 0..rows {
+            let at = (t.bases[0] + stride * (from + r).to_i64()).to_u64()
+            let xs = v.data[at..at + 16]
+            for k in 0..4 { std.simd.f64x4.store_slice(Element.four<T>(xs, 4 * k), mut out, 16 * r + 4 * k) }
+        }
+        return
+    }
+    let k: u64 = 0
+    if stride == 1 {
+        while t.used - k >= 4 {
+            turn_four(v, t, k, from, rows, mut out)
+            k += 4
+        }
+    }
+    while k < t.used {
+        copy_line(v, t.bases[k], stride, from, rows, mut out[k..], 16)
+        k += 1
+    }
+}
+
+// Copy the groups k to k + 3, whose values are neighbours, four rows at a time.
+priv fn turn_four<T: Element + Copy + std.Storable>(v: View<T>, t: Tile, k: u64, from: u64, rows: u64, mut out: [f64]) {
+    let starts = [0u64; 4]
+    for i in 0..4 { starts[i] = t.bases[k + i].to_u64() + from }
+    let xs = v.data[starts[0]..starts[0] + rows]
+    let ys = v.data[starts[1]..starts[1] + rows]
+    let zs = v.data[starts[2]..starts[2] + rows]
+    let ws = v.data[starts[3]..starts[3] + rows]
+    let r: u64 = 0
+    while rows - r >= 4 {
+        let x = Element.four<T>(xs, r).to_array()
+        let y = Element.four<T>(ys, r).to_array()
+        let z = Element.four<T>(zs, r).to_array()
+        let w = Element.four<T>(ws, r).to_array()
+        for i in 0..4 { std.simd.f64x4.store_slice(std.simd.f64x4.from_array([x[i], y[i], z[i], w[i]]), mut out, 16 * (r + i) + k) }
+        r += 4
+    }
+    while r < rows {
+        let one = std.simd.f64x4.from_array([Element.wide<T>(xs[r]), Element.wide<T>(ys[r]), Element.wide<T>(zs[r]), Element.wide<T>(ws[r])])
+        std.simd.f64x4.store_slice(one, mut out, 16 * r + k)
+        r += 1
+    }
+}
+
+// Copy `rows` values along the axis, from position `from`, to every `apart`-th place of out.
+@inline(always)
+priv fn copy_line<T: Element + Copy + std.Storable>(v: View<T>, base: i64, stride: i64, from: u64, rows: u64, mut out: [f64], apart: u64) {
+    if stride == 1 {
+        let at = base.to_u64() + from
+        let xs = v.data[at..at + rows]
+        for r in 0..rows { out[apart * r] = Element.wide<T>(xs[r]) }
+    } else {
+        for r in 0..rows { out[apart * r] = Element.wide<T>(v.data[(base + stride * (from + r).to_i64()).to_u64()]) }
+    }
+}
+
+// Copy `count` values from logical position `from`.
+priv fn copy_range<T: Element + Copy + std.Storable>(v: View<T>, from: u64, count: u64, mut out: [f64]) {
+    if v.is_contiguous() {
+        copy_line(v, v.layout.base, 1, from, count, mut out, 1)
+        return
+    }
+    let width = v.shape()[v.rank() - 1]
+    let done: u64 = 0
+    while done < count {
+        let j = (from + done) % width
+        let r = row_in_order(v, (from + done) / width)
+        let size = std.num.min(width - j, count - done)
+        copy_line(v, r.base, r.step, j, size, mut out[done..], 1)
+        done += size
+    }
+}
+
+// Four factors for the groups 4k to 4k + 3 in row r: one number for all rows, one for each row, or one for each value.
+priv trait Factor { fn four(f: Self, r: u64, k: u64) -> simd<f64, 4> }
+
+@derive(Copy)
+priv struct Fixed { x: f64 }
+priv impl Factor for Fixed {
+    @inline(always)
+    fn four(f: Fixed, r: u64, k: u64) -> simd<f64, 4> { std.simd.f64x4.splat(f.x) }
+}
+
+@derive(Copy)
+priv struct PerRow { xs: [f64] }
+priv impl Factor for PerRow {
+    @inline(always)
+    fn four(f: PerRow, r: u64, k: u64) -> simd<f64, 4> { std.simd.f64x4.splat(f.xs[r]) }
+}
+
+@derive(Copy)
+priv struct PerValue { xs: [f64] }
+priv impl Factor for PerValue {
+    @inline(always)
+    fn four(f: PerValue, r: u64, k: u64) -> simd<f64, 4> { std.simd.f64x4.load_slice(f.xs, 16 * r + 4 * k) }
+}
+
+// Add x * f for each group. `parts` is the number of vectors in use.
+@inline(always)
+priv fn add_weighted<T: Element + Copy + std.Storable, F: Factor + Copy>(mut s: LaneSums, f: F, xs: [f64], rows: u64, parts: u64) {
+    let sums = LaneSums { total: s.total, correction: s.correction }
+    for r in 0..rows {
+        let row = xs[16 * r..16 * r + 16]
+        for k in 0..parts { add_four<T>(mut sums, k, std.simd.f64x4.load_slice(row, 4 * k) * Factor.four<F>(f, r, k)) }
+    }
+    s = sums
+}
+
+// Add d * (y + next y) / 2 for each group and each of `rows` intervals.
+@inline(always)
+priv fn add_areas<T: Element + Copy + std.Storable, F: Factor + Copy>(mut s: LaneSums, d: F, ys: [f64], rows: u64, parts: u64) {
+    let sums = LaneSums { total: s.total, correction: s.correction }
+    let half = std.simd.f64x4.splat(0.5)
+    for r in 0..rows {
+        let two = ys[16 * r..16 * r + 32]
+        for k in 0..parts {
+            let ends = std.simd.f64x4.load_slice(two, 4 * k + 16) + std.simd.f64x4.load_slice(two, 4 * k)
+            add_four<T>(mut sums, k, Factor.four<F>(d, r, k) * ends * half)
+        }
+    }
+    s = sums
+}
+
+// A constant number of vectors lets the compiler keep the usual sixteen sums in registers.
+priv fn products_of<T: Element + Copy + std.Storable, F: Factor + Copy>(mut s: LaneSums, f: F, xs: [f64], rows: u64, used: u64) {
+    if used > 4 { add_weighted<T, F>(mut s, f, xs, rows, 4) } else { add_weighted<T, F>(mut s, f, xs, rows, 1) }
+}
+
+priv fn areas_of<T: Element + Copy + std.Storable, F: Factor + Copy>(mut s: LaneSums, d: F, ys: [f64], rows: u64, used: u64) {
+    if used > 4 { add_areas<T, F>(mut s, d, ys, rows, 4) } else { add_areas<T, F>(mut s, d, ys, rows, 1) }
+}
+
+// The sum of `count` terms, one after the other.
+priv fn careful_sum(count: u64, term: |u64| -> f64) -> f64 {
+    let s = initial(.Sum)
+    for i in 0..count { accumulate(mut s, .Sum, term(i)) }
+    finish(s, .Sum, count)
+}
+
+// The sum in lane k. None if the total is finite but its correction is not, which happens close to overflow.
+priv fn lane_total(s: LaneSums, k: u64) -> Option<f64> {
+    let total = std.simd.f64x4.to_array(s.total[k / 4])[k % 4]
+    if !total.is_finite() { return .Some(total) }
+    let correction = std.simd.f64x4.to_array(s.correction[k / 4])[k % 4]
+    if correction.is_finite() { .Some(total + correction) } else { .None }
+}
+
+priv fn value_at<T: Element + Copy + std.Storable>(v: View<T>, base: i64, stride: i64, i: u64) -> f64 {
+    Element.wide<T>(v.data[(base + stride * i.to_i64()).to_u64()])
+}
+
+priv fn same_shape<T: Element + Copy + std.Storable>(v: View<T>, w: View<T>) fails { Error } {
+    if w.rank() != v.rank() { fail .Rank { expected: v.rank(), actual: w.rank() } }
+    for axis in 0..v.rank() {
+        let left = v.shape()[axis]
+        let right = w.shape()[axis]
+        if left != right { fail .Broadcast { axis, left, right } }
+    }
+}
+
+// Whether w has one value for each position along the axis. Otherwise it must have the shape of v.
+priv fn is_line<T: Element + Copy + std.Storable>(v: View<T>, size: u64, w: View<T>) -> bool fails { Error } {
+    if w.rank() == 1 {
+        if w.len() != size { fail .Length { expected: size, actual: w.len() } }
+        return true
+    }
+    same_shape(v, w)?
+    false
+}
+
+/// The mean of all values, each counted `weights` times, like `np.average` with weights. The weights have the shape of the values.
+/// It is the sum of value × weight divided by the sum of the weights. Weights that add up to zero fail with `ZeroWeight`.
+pub fn View.average<T: Element + Copy + std.Storable>(v: View<T>, weights: View<T>) -> T fails { Error } {
+    same_shape(v, weights)?
+    if v.is_empty() { fail .EmptyReduction }
+    let n = v.len()
+    // As for sum(), lanes from 64 values on, and all values in order if a lane overflows.
+    let (sum, total): (f64, f64) = if n >= FEW { lane_average(v, weights) } else { (std.f64.NAN, std.f64.NAN) }
+    if !sum.is_finite() { sum = careful_sum(n, |i| Element.wide<T>(flat(v, i)) * Element.wide<T>(flat(weights, i))) }
+    if !total.is_finite() { total = careful_sum(n, |i| Element.wide<T>(flat(weights, i))) }
+    if total == 0.0 { fail .ZeroWeight }
+    Element.narrow<T>(sum / total)
+}
+
+// The sums of value * weight and of the weights, in the lanes of sum().
+priv fn lane_average<T: Element + Copy + std.Storable>(v: View<T>, weights: View<T>) -> (f64, f64) {
+    let sums = lane_sums()
+    let totals = lane_sums()
+    let xs = [0.0f64; 512]
+    let ws = [0.0f64; 512]
+    let from: u64 = 0
+    while from < v.len() {
+        let count = std.num.min(512, v.len() - from)
+        copy_range(v, from, count, mut xs)
+        copy_range(weights, from, count, mut ws)
+        // A lane is never -0, so adding +0 at the end changes nothing.
+        let size = (count + LANES - 1) / LANES * LANES
+        for i in count..size {
+            xs[i] = 0.0
+            ws[i] = 0.0
+        }
+        add_weighted<T, PerValue>(mut sums, PerValue { xs: ws }, xs, size / LANES, 4)
+        add_weighted<T, Fixed>(mut totals, Fixed { x: 1.0 }, ws, size / LANES, 4)
+        from += count
+    }
+    (finish(join_lanes(sums), .Sum, 0), finish(join_lanes(totals), .Sum, 0))
+}
+
+/// The weighted mean of each group along the axis, like `np.average(a, axis, weights)`. The weights have one value for each position along the
+/// axis, or the shape of the values. If the weights of a group add up to zero, the call fails with `ZeroWeight`.
+pub fn View.average_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, weights: View<T>, dims: Dimensions = .Drop) -> Tensor<T> fails { Error } {
+    let g = groups(v, axis, dims)?
+    let line = is_line(v, g.size, weights)?
+    if g.count == 0 { return Tensor { data: [], dims: g.shape } }
+    if g.size == 0 { fail .EmptyReduction }
+    // Along a line, groups() sees one group.
+    let h = groups(weights, if line { 0 } else { axis }, dims)?
+    let data = Vec.with_capacity<T>(g.count)
+    let xs = [0.0f64; 512]
+    let ws = [0.0f64; 512]
+    // A line has the same total for every group.
+    let shared: Option<f64> = if line { .Some(line_total(weights, h)) } else { .None }
+    while data.len() < g.count {
+        let first = data.len()
+        let t = tile_at(v, g, first)
+        let u = tile_at(weights, h, if line { 0 } else { first })
+        let sums = lane_sums()
+        let totals = lane_sums()
+        let from: u64 = 0
+        while from < g.size {
+            let rows = std.num.min(DEEP, g.size - from)
+            copy_tile(v, t, g.stride, from, rows, mut xs)
+            if line {
+                copy_line(weights, u.bases[0], h.stride, from, rows, mut ws, 1)
+                products_of<T, PerRow>(mut sums, PerRow { xs: ws }, xs, rows, t.used)
+            } else {
+                copy_tile(weights, u, h.stride, from, rows, mut ws)
+                products_of<T, PerValue>(mut sums, PerValue { xs: ws }, xs, rows, t.used)
+                products_of<T, Fixed>(mut totals, Fixed { x: 1.0 }, ws, rows, t.used)
+            }
+            from += rows
+        }
+        for k in 0..t.used {
+            let a = t.bases[k]
+            let b = u.bases[if line { 0 } else { k }]
+            let sum = lane_total(sums, k) ?? careful_sum(g.size, |i| value_at(v, a, g.stride, i) * value_at(weights, b, h.stride, i))
+            let total = shared ?? (lane_total(totals, k) ?? careful_sum(g.size, |i| value_at(weights, b, h.stride, i)))
+            if total == 0.0 { fail .ZeroWeight }
+            data.push(Element.narrow<T>(sum / total))
+        }
+    }
+    Tensor { data, dims: g.shape }
+}
+
+// The sum of one line of weights, with the steps that average_axis uses for each of many groups.
+priv fn line_total<T: Element + Copy + std.Storable>(w: View<T>, h: Groups) -> f64 {
+    let sums = lane_sums()
+    let ws = [0.0f64; 512]
+    let t = tile_at(w, h, 0)
+    let from: u64 = 0
+    while from < h.size {
+        let rows = std.num.min(DEEP, h.size - from)
+        copy_tile(w, t, h.stride, from, rows, mut ws)
+        products_of<T, Fixed>(mut sums, Fixed { x: 1.0 }, ws, rows, 1)
+        from += rows
+    }
+    lane_total(sums, 0) ?? careful_sum(h.size, |i| value_at(w, t.bases[0], h.stride, i))
+}
+
+/// The area under each group of measured points along the axis, like `np.trapezoid` with `dx`. The points are `step` apart and joined by straight
+/// lines. Fewer than two points have the area 0.
+pub fn View.trapezoid_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, step: T, dims: Dimensions = .Drop) -> Tensor<T> fails { Error } {
+    areas(v, axis, v, .Some(Element.wide<T>(step)), dims)?
+}
+
+/// The area under each group of points measured at `positions`, like `np.trapezoid` with `x`. There is one position for each place along the axis, or
+/// one for each value. An interval in which the position decreases counts as negative.
+pub fn View.trapezoid_axis_at<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, positions: View<T>, dims: Dimensions = .Drop) -> Tensor<T> fails { Error } {
+    areas(v, axis, positions, .None, dims)?
+}
+
+// With a step, p is not used. It is then v itself.
+priv fn areas<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, p: View<T>, step: Option<f64>, dims: Dimensions) -> Tensor<T> fails { Error } {
+    let g = groups(v, axis, dims)?
+    let line = if step is .None { is_line(v, g.size, p)? } else { false }
+    if g.count == 0 || g.size < 2 { return Tensor { data: Vec.filled(g.count, Element.narrow<T>(0.0)), dims: g.shape } }
+    let h = groups(p, if line { 0 } else { axis }, dims)?
+    let data = Vec.with_capacity<T>(g.count)
+    let ys = [0.0f64; 528]
+    let ps = [0.0f64; 528]
+    let gaps = [0.0f64; 512]
+    let intervals = g.size - 1
+    while data.len() < g.count {
+        let first = data.len()
+        let t = tile_at(v, g, first)
+        let u = tile_at(p, h, if line { 0 } else { first })
+        let sums = lane_sums()
+        let from: u64 = 0
+        while from < intervals {
+            // One more point than there are intervals.
+            let rows = std.num.min(DEEP, intervals - from)
+            copy_tile(v, t, g.stride, from, rows + 1, mut ys)
+            if step is .Some(x) {
+                areas_of<T, Fixed>(mut sums, Fixed { x }, ys, rows, t.used)
+            } else if line {
+                copy_line(p, u.bases[0], h.stride, from, rows + 1, mut ps, 1)
+                for r in 0..rows { gaps[r] = ps[r + 1] - ps[r] }
+                areas_of<T, PerRow>(mut sums, PerRow { xs: gaps }, ys, rows, t.used)
+            } else {
+                copy_tile(p, u, h.stride, from, rows + 1, mut ps)
+                for i in 0..16 * rows { gaps[i] = ps[i + 16] - ps[i] }
+                areas_of<T, PerValue>(mut sums, PerValue { xs: gaps }, ys, rows, t.used)
+            }
+            from += rows
+        }
+        for k in 0..t.used {
+            let a = t.bases[k]
+            let b = u.bases[if line { 0 } else { k }]
+            let area = lane_total(sums, k) ?? careful_sum(intervals, |i| {
+                let gap = step ?? (value_at(p, b, h.stride, i + 1) - value_at(p, b, h.stride, i))
+                gap * (value_at(v, a, g.stride, i + 1) + value_at(v, a, g.stride, i)) * 0.5
+            })
+            data.push(Element.narrow<T>(area))
+        }
+    }
+    Tensor { data, dims: g.shape }
+}

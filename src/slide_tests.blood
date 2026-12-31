@@ -1,0 +1,120 @@
+namespace hematite
+
+test "convolve and correlate give the places of NumPy in each mode" {
+    let a = View.from_slice<f64>([4], [1.0, 2.0, 3.0, 4.0])?
+    let v = View.from_slice<f64>([3], [0.0, 1.0, 0.5])?
+    assert a.convolve(v)?.as_slice().to_vec() == [0.0, 1.0, 2.5, 4.0, 5.5, 2.0]
+    assert a.convolve(v, .Same)?.as_slice().to_vec() == [1.0, 2.5, 4.0, 5.5]
+    assert a.convolve(v, .Valid)?.as_slice().to_vec() == [2.5, 4.0]
+    assert v.convolve(a, .Same)?.as_slice().to_vec() == [1.0, 2.5, 4.0, 5.5]
+    assert a.correlate(v, .Full)?.as_slice().to_vec() == [0.5, 2.0, 3.5, 5.0, 4.0, 0.0]
+    assert a.correlate(v, .Same)?.as_slice().to_vec() == [2.0, 3.5, 5.0, 4.0]
+    assert a.correlate(v)?.as_slice().to_vec() == [3.5, 5.0]
+    // Two middles: NumPy takes the other one when the second input of a correlation is longer.
+    let b = View.from_slice<f64>([2], [1.0, 2.0])?
+    let w = View.from_slice<f64>([5], [1.0, 10.0, 100.0, 1000.0, 5.0])?
+    assert b.correlate(w, .Same)?.as_slice().to_vec() == [1010.0, 2100.0, 210.0, 21.0, 2.0]
+    assert w.correlate(b, .Same)?.as_slice().to_vec() == [2.0, 21.0, 210.0, 2100.0, 1010.0]
+    assert b.convolve(w, .Same)?.as_slice().to_vec() == [1.0, 12.0, 120.0, 1200.0, 2005.0]
+}
+
+// Every pair of values, added at its place. Quarters have exact sums, so the order does not matter.
+priv fn plain_overlap<T: Element + Copy + std.Storable>(a: View<T>, v: View<T>, correlates: bool) -> Vec<f64> {
+    let out: Vec<f64> = Vec.filled(a.len() + v.len() - 1, 0.0)
+    for i in 0..a.len() {
+        for j in 0..v.len() {
+            let k = if correlates { i + v.len() - 1 - j } else { i + j }
+            out[k] += Element.wide<T>(flat(a, i)) * Element.wide<T>(flat(v, j))
+        }
+    }
+    out
+}
+
+priv fn quarters<T: Element + Copy + std.Storable>(n: u64, odd: bool, mut t: std.Tape) -> Vec<T> {
+    let out: Vec<T> = []
+    for _ in 0..n {
+        let x = (t.pick(65).to_f64() - 32.0) / 4.0
+        out.push(Element.narrow<T>(if odd && t.pick(12) == 0 { [std.f64.NAN, std.f64.INFINITY, std.f64.NEG_INFINITY][t.pick(3)] } else { x }))
+    }
+    out
+}
+
+// Dense, every second value, or every second value backwards.
+priv fn line_of<T: Element + Copy + std.Storable>(whole: Tensor<T>, layout: u64) -> View<T> from { whole } fails { Error } {
+    match layout {
+        0 => whole.view(),
+        1 => whole.view().slice(0, Slice { start: .Some(1), step: 2 })?,
+        _ => whole.view().slice(0, Slice { step: -2 })?,
+    }
+}
+
+priv fn check_overlap<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    let odd = t.pick(3) == 0
+    let m = 2 + t.pick(90)
+    let n = 2 + t.pick(if t.pick(2) == 0 { 8 } else { 90 })
+    let x = Tensor.from_vec<T>([m], quarters<T>(m, odd, mut t))?
+    let y = Tensor.from_vec<T>([n], quarters<T>(n, odd, mut t))?
+    let a = line_of(x, t.pick(3))?
+    let v = line_of(y, t.pick(3))?
+    let long = std.num.max(a.len(), v.len())
+    let short = std.num.min(a.len(), v.len())
+    for correlates in [false, true] {
+        let full: Vec<T> = []
+        for s in plain_overlap(a, v, correlates) { full.push(Element.narrow<T>(s)) }
+        let middle = if correlates && a.len() < v.len() { short / 2 } else { (short - 1) / 2 }
+        for (mode, from, count) in [(Overlap.Full, 0u64, long + short - 1), (Overlap.Same, middle, long), (Overlap.Valid, short - 1, long - short + 1)] {
+            let got = if correlates { a.correlate(v, mode)? } else { a.convolve(v, mode)? }
+            assert same_values(got, full[from..from + count])
+        }
+    }
+}
+
+test "convolve and correlate agree with plain loops in every layout" (seed: u64, mut t: std.Tape) {
+    check_overlap<f64>(mut t)?
+    check_overlap<f32>(mut t)?
+}
+
+// Values with rounding errors. The places fall into other groups of sixteen in each mode, and the bits must not depend on that.
+priv fn same_places<T: Element + Copy + std.Storable>(m: u64, n: u64, mut rng: std.rand.Rng) fails { Error } {
+    let x = Tensor.normal<T>([m], mut rng)?
+    let y = Tensor.normal<T>([n], mut rng)?
+    let full = x.view().convolve(y.view())?
+    let xs = full.as_slice()
+    let short = std.num.min(m, n)
+    let long = std.num.max(m, n)
+    assert same_values(x.view().convolve(y.view(), .Same)?, xs[(short - 1) / 2..(short - 1) / 2 + long])
+    assert same_values(x.view().convolve(y.view(), .Valid)?, xs[short - 1..long])
+    // One value at a time never uses the vectors.
+    let a = doubles(if m >= n { x.view() } else { y.view() })
+    let b = doubles(if m >= n { y.view() } else { x.view() })
+    for k in 0..full.len() {
+        let sum = 0.0
+        for j in 0..short { if k >= j && k - j < long { sum = std.f64.fma(b[j], a[k - j], sum) } }
+        assert Element.wide<T>(xs[k]).to_bits() == Element.wide<T>(Element.narrow<T>(sum)).to_bits()
+    }
+}
+
+test "every place has the same bits in vectors and alone" {
+    let rng = std.rand.seeded(160)
+    for (m, n) in [(1u64, 1u64), (1, 40), (15, 15), (16, 16), (17, 16), (16, 40), (33, 33), (100, 7), (100, 64), (31, 100)] {
+        same_places<f64>(m, n, mut rng)?
+        same_places<f32>(m, n, mut rng)?
+    }
+}
+
+test "convolve and correlate refuse empty and wrong inputs" {
+    let a = Tensor.ones<f64>([3])?
+    let none = Tensor.zeros<f64>([0])?
+    let table = Tensor.ones<f64>([1, 3])?
+    for mode in [Overlap.Full, Overlap.Same, Overlap.Valid] {
+        assert (try a.view().convolve(none.view(), mode)) is .Err(.EmptyInput)
+        assert (try none.view().correlate(a.view(), mode)) is .Err(.EmptyInput)
+        assert (try table.view().convolve(a.view(), mode)) is .Err(.Rank { expected: 1, actual: 2 })
+        assert (try a.view().correlate(table.view(), mode)) is .Err(.Rank { expected: 1, actual: 2 })
+    }
+    // The result would have more places than an array can hold. Nothing is allocated.
+    let one = Tensor.ones<f64>([1])?
+    let huge = one.view().broadcast_to([std.i64.MAX.to_u64() / 8])?
+    assert (try huge.convolve(huge)) is .Err(.ShapeOverflow)
+    assert (try huge.correlate(a.view())) is .Err(.ShapeOverflow)
+}
