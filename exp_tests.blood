@@ -60,3 +60,14 @@ test "exp has fixed bits in mixed lanes and graph values" {
     let empty = Tensor.zeros<f64>([0, 3])?
     check_exp_layout(empty.view())?
 }
+
+test "the expm1 slope recomputes the array exponential bit for bit" {
+    provide { Portable } {
+        let v = View.from_slice<f64>([5], [0.9631374562096802, -0.373803193272346, -50.0, 0.0, -37.06748868566763])?
+        let g = Graph.new<f64>()
+        let x = g.input(v)
+        let slope = g.gradient(g.sum(g.expm1(x)?)?, [x])?[0]
+        let y = v.exp()
+        for i in 0..5 { assert flat(g.value(slope)?, i).to_bits() == y.as_slice()[i].to_bits() }
+    }
+}
