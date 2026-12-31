@@ -1309,3 +1309,63 @@ Commit `5824fc6` against `v0.4.0` (`39b2628`), on an Apple M4 that was in normal
 - **Pure Blood products.** `benchmarks.products` ran three times for each version, also at `6474a1a`. No best time and no median was more than 5% slower.
 - **Digit reader.** The graph took 0.85 times as long as the hand-written gradient. The limit is 1.5.
 - **Long tests.** Every part of `make extended` passed on the same commit.
+
+## 2026-12-31 · Four logarithms at a time (#112)
+
+Write x as 2^n times m, with 0.6875 ≤ m < 1.375. Add 0xa000000000000
+to the positive f64 encoding. The top bits now give n + 1023. Add the
+low 52 bits to the encoding of 0.6875 to get m. This keeps n zero near
+one. The subtraction r = m − 1 is exact.
+
+Use r − r²/2 + r³ Q(r). To reproduce the coefficients in `log.blood`,
+use mpmath 1.4.1 at 80 decimal digits. Round the coefficients of
+`chebyfit(f, [-0.3125, 0.375], 20)` to f64, with
+`f(r) = (log1p(r) - r + r*r/2) / r**3` and f(0) = 1/3.
+Evaluate the odd and even parts in parallel with explicit FMA.
+
+Split ln(2) at 0.6931471803691238. The remainder rounds to
+1.9082149292705877e-10. Multiplication of the high part by n is exact.
+Add r and recover the lost bits with `(large - hi) + r`. Include these
+bits and the low product in the cubic term. Fuse the subtraction of
+r²/2 to avoid rounding the square separately there. Add hi last.
+
+Only exceptional lanes use scalar `ln`, including subnormals of the input
+type. Round once to f32 on output. Tails and strided reads repeat a value
+in all four lanes. Using scalar tails failed the fixed bits test at
+1.0087644983548385. The tests also caught changing the constant term of Q
+to 0.3333, subtracting 1022 instead of 1023 and dropping the f64 minimum
+normal cutoff. Each fault was removed. Graph values use the same path.
+The derivative remains 1/x.
+
+Run `make check-log LOG_COUNT=1000000` for seed 112. Each row covers a
+million inputs per type. The normal range cycles through every exponent
+with random fraction bits. Compare every result with Blood and every
+101st result with 80-digit Decimal. These are measurements, not a proof.
+
+| Range | Scalar steps f64 | Scalar steps f32 | Decimal ulp f64 | Decimal ulp f32 |
+|---|---:|---:|---:|---:|
+| [0.99, 1.01] | 1 | 0 | 0.50192659 | 0.49998706 |
+| [0.5, 2] | 1 | 0 | 0.63908768 | 0.49987473 |
+| [0.001, 1000] | 1 | 0 | 0.51987631 | 0.49997372 |
+| Positive normal | 1 | 0 | 0.50315956 | 0.49985453 |
+| Positive subnormal | 0 | 0 | 0.49997280 | 0.49998597 |
+
+### Timings
+
+Apple M4, macOS 27.3.1, Blood 0.0.28, Python 3.15.2, NumPy 2.6.0.
+Load averages 2.34, 2.33, 2.70. Median µs per allocating call.
+
+| Square side | Type | f1339d4 | Four lanes | NumPy |
+|---:|---|---:|---:|---:|
+| 128 | f64 | 68.82 | 26.60 | 29.48 |
+| 1024 | f64 | 4421.35 | 1719.05 | 1897.53 |
+| 128 | f32 | 69.03 | 26.94 | 24.64 |
+| 1024 | f32 | 4440.50 | 1688.29 | 1560.93 |
+
+Build `blood build --release benchmarks.expbench.main -o build/expbench`.
+Copy the same benchmark into an archive of f1339d4 and build it there too.
+Use job 3 and time `np.log(x)` on the same values `((i % 17) + 1) / 8`.
+Set the four thread variables in `benchmarks/run.py` to one. Run old,
+NumPy, new and then reverse the order. After four warm-ups take the first
+four samples on the first pass and five on the second. Each sample has
+128 calls at side 128 or eight at side 1024.

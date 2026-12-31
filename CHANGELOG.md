@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `log` and `Graph.log` compute four values at a time with an error limit of one unit in the last place.
+
 ## v0.5.0 · Neural networks
 
 Hematite can now train small and medium networks on the CPU. A model is a list of named tensors. The graph, the optimizer and the file

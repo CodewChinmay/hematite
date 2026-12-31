@@ -149,6 +149,11 @@ has the same bits in a dense array, a strided view and a scalar tail.
 For f64 inputs outside [-708, 708], including all inputs with subnormal
 results, the kernel calls Blood's scalar `exp`.
 
+`log` and `Graph.log` have the same limit of one unit in the last place
+for finite results in f64 and f32. The bits agree across dense arrays,
+strided views and tails. The kernel calls Blood's scalar `ln` for subnormal
+inputs, zeros, negative values, infinities and NaNs.
+
 `v.clip(low, high)?` limits values to an inclusive range and keeps NaNs.
 NaN or reversed bounds return `.InvalidBounds`.
 
