@@ -1350,6 +1350,9 @@ with random fraction bits. Compare every result with Blood and every
 | Positive normal | 1 | 0 | 0.50315956 | 0.49985453 |
 | Positive subnormal | 0 | 0 | 0.49997280 | 0.49998597 |
 
+A second run with another seed looked harder at [0.5, 1.375], [1.375, 2] and both sides of 0.6875, with every 11th of 500,000
+inputs against Decimal. The largest error it found was 0.693 ulp, in f64.
+
 ### Timings
 
 Apple M4, macOS 27.3.1, Blood 0.0.28, Python 3.15.2, NumPy 2.6.0.
