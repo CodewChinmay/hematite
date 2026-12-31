@@ -1,0 +1,110 @@
+// Written by survey.py.
+namespace benchmarks.survey
+
+fn num<T: hematite.Element + Copy + std.Storable>(x: f64) -> T { hematite.Element.narrow<T>(x) }
+fn wide<T: hematite.Element + Copy + std.Storable>(x: T) -> f64 { hematite.Element.wide<T>(x) }
+fn first<T: hematite.Element + Copy + std.Storable>(t: hematite.Tensor<T>) -> f64 { wide(t.as_slice()[0]) }
+
+@inline(never)
+fn run<T: hematite.Element + Copy + std.Storable>(job: u64, n: u64, x: hematite.View<T>, y: hematite.View<T>, z: hematite.View<T>,
+    row: hematite.View<T>, column: hematite.View<T>, m: hematite.Mask, order: [i64], mut rng: std.rand.Rng) -> f64 fails { hematite.Error } {
+    match job {
+        0 => first(x.add(y)?),
+        1 => first(x.add(row)?),
+        2 => first(x.add(column)?),
+        3 => first(x.mul(y)?),
+        4 => first(x.div(y)?),
+        5 => first(x.scale(1.5)?),
+        6 => first(x.maximum(y)?),
+        7 => first(z.clip(num<T>(-2.0), num<T>(2.0))?),
+        8 => first(z.abs()),
+        9 => first(x.sqrt()),
+        10 => first(z.exp()),
+        11 => first(z.expm1()),
+        12 => first(x.log()),
+        13 => first(x.log1p()),
+        14 => first(x.sin()),
+        15 => first(x.cos()),
+        16 => first(x.tan()),
+        17 => first(x.pow(num<T>(2.0))),
+        18 => first(x.pow(num<T>(3.0))),
+        19 => first(x.pow(num<T>(0.7))),
+        20 => wide(x.sum()),
+        21 => wide(x.reduce(.Mean)?),
+        22 => wide(x.reduce(.Max)?),
+        23 => first(x.reduce_axis(0, .Sum)?),
+        24 => first(x.reduce_axis(1, .Sum)?),
+        25 => first(x.reduce_axis(0, .Mean)?),
+        26 => first(x.reduce_axis(0, .Max)?),
+        27 => first(x.reduce_axis(1, .Max)?),
+        28 => wide(x.stddev()?),
+        29 => first(x.stddev_axis(0)?),
+        30 => first(x.stddev_axis(1)?),
+        31 => x.argmax()?.to_f64(),
+        32 => x.argmax_axis(1)?.as_slice()[0].to_f64(),
+        33 => first(x.cumsum()?),
+        34 => first(x.diff()?),
+        35 => x.compare(.Gt, y)?.as_slice().len().to_f64(),
+        36 => x.is_finite().as_slice().len().to_f64(),
+        37 => m.count_true().to_f64(),
+        38 => first(m.where(x, y)?),
+        39 => first(x.select_where(m)?),
+        40 => first(x.take(0, order)?),
+        41 => first(x.take(1, order)?),
+        42 => first(hematite.concatenate([x.slice(0, hematite.Slice {})?, y.slice(0, hematite.Slice {})?])?),
+        43 => first(hematite.concatenate([x.slice(0, hematite.Slice {})?, y.slice(0, hematite.Slice {})?], 1)?),
+        44 => first(x.to_tensor()),
+        45 => first(x.transpose()?.to_tensor()),
+        46 => first(x.slice(1, hematite.Slice { step: 2 })?.to_tensor()),
+        47 => first(x.convert<T, f32>()),
+        48 => first(x.convert<T, f64>()),
+        49 => first(hematite.Tensor.zeros<T>([n, n])?),
+        50 => first(hematite.Tensor.full<T>([n, n], num<T>(7.0))?),
+        51 => first(hematite.Tensor.arange<T>(0, (n * n).to_i64())?),
+        52 => first(hematite.Tensor.linspace<T>(num<T>(0.0), num<T>(1.0), n * n)?),
+        53 => first(hematite.Tensor.uniform<T>([n, n], mut rng)?),
+        54 => first(hematite.Tensor.normal<T>([n, n], mut rng)?),
+        _ => 0.0,
+    }
+}
+
+fn filled<T: hematite.Element + Copy + std.Storable>(shape: [u64], seed: u64, less: f64) -> hematite.Tensor<T> fails { hematite.Error } {
+    let a = Vec.with_capacity<T>(shape[0] * shape[1])
+    for i in 0..shape[0] * shape[1] { a.push(num<T>((1 + (i * 7919 + seed) % 1240).to_f64() / 100.0 - less)) }
+    hematite.Tensor.from_vec<T>(shape, move a)?
+}
+
+fn measure<T: hematite.Element + Copy + std.Storable>(n: u64) needs { std.sys.Host } fails { hematite.Error, std.sys.IoError } {
+    let x = filled<T>([n, n], 0, 0.0)?
+    let y = filled<T>([n, n], 611, 0.0)?
+    let z = filled<T>([n, n], 0, 6.0)?
+    let row = filled<T>([1, n], 5, 0.0)?
+    let column = filled<T>([n, 1], 5, 0.0)?
+    let m = z.view().compare(.Gt, hematite.Tensor.scalar<T>(num<T>(0.0)).view())?
+    let order: Vec<i64> = []
+    for i in 0..n { order.push(((i * 5 + 3) % n).to_i64()) }
+    let rng = std.rand.seeded(1)
+    for job in 0..55 {
+        let calls: u64 = 1
+        // Double the calls until one sample takes long enough.
+        loop {
+            let start = std.perf.now_ns()
+            for _ in 0..calls { let _ = run(job, n, x.view(), y.view(), z.view(), row.view(), column.view(), m, order, mut rng)?.black_box() }
+            if std.perf.now_ns() - start >= 2000000 { break }
+            calls *= 2
+        }
+        for _ in 0..7 {
+            let start = std.perf.now_ns()
+            for _ in 0..calls { let _ = run(job, n, x.view(), y.view(), z.view(), row.view(), column.view(), m, order, mut rng)?.black_box() }
+            let ns = std.perf.now_ns() - start
+            std.sys.Stdio.write_out("$job $n ${8 * hematite.Element.size<T>()} $calls $ns\n")?
+        }
+    }
+}
+
+pub fn main() fails { hematite.Error, std.sys.IoError } {
+    provide { std.sys.Host } { for n in [8u64, 128u64, 1024u64] {
+        measure<f32>(n)?
+        measure<f64>(n)?
+    } }
+}
