@@ -45,9 +45,11 @@ priv fn dropout_rules<T: Element + Copy + std.Storable>() needs { blas.Blas } fa
         let slope = g.gradient(g.sum(y)?, [n])?[0]
         let keep = Element.wide<T>(Element.narrow<T>(1.0 - rate))
         let gone: u64 = 0
+        let values = g.value(y)?
+        let slopes = g.value(slope)?
         for i in 0..x.len() {
-            let v = Element.wide<T>(flat(g.value(y)?, i))
-            let s = Element.wide<T>(flat(g.value(slope)?, i))
+            let v = Element.wide<T>(values.data[i])
+            let s = Element.wide<T>(slopes.data[i])
             if v == 0.0 {
                 gone += 1
                 assert s.to_bits() == 0
