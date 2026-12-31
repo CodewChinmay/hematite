@@ -41,8 +41,11 @@ def scientific_cases(seed, rounds):
         a = view(shape)
         x = a[1]
         with np.errstate(all="ignore"):
-            for name in ("abs", "exp", "expm1", "sin", "cos", "tan", "sqrt", "log", "log1p"):
-                yield case(name, a, getattr(np, name)(x), check="exact" if name == "abs" else "ieee")
+            for name in ("abs", "exp", "expm1", "sin", "cos", "tan", "tanh", "sinh", "cosh",
+                         "asin", "acos", "atan", "sqrt", "log", "log1p"):
+                ref_name = {"asin": "arcsin", "acos": "arccos", "atan": "arctan"}.get(name, name)
+                check = "exact" if name == "abs" else "ulp2" if name in ("tanh", "sinh", "cosh", "asin", "acos", "atan") else "ieee"
+                yield case(name, a, getattr(np, ref_name)(x), check=check)
             exponent = [-2.0, -0.5, 0.0, 0.5, 2.0, 3.5][choose(6)]
             yield case("pow", a, np.power(x, exponent), operand(exponent), check="ieee")
 
@@ -119,8 +122,11 @@ def scientific_cases(seed, rounds):
 
     special = operand([0., -0., 1., -1., np.inf, -np.inf, np.nan, 2.**-1074, -2.**-1074])
     with np.errstate(all="ignore"):
-        for name in ("abs", "exp", "expm1", "sin", "cos", "tan", "sqrt", "log", "log1p"):
-            yield case(name, special, getattr(np, name)(special[1]), check="ieee")
+        for name in ("abs", "exp", "expm1", "sin", "cos", "tan", "tanh", "sinh", "cosh",
+                     "asin", "acos", "atan", "sqrt", "log", "log1p"):
+            ref_name = {"asin": "arcsin", "acos": "arccos", "atan": "arctan"}.get(name, name)
+            check = "ulp2" if name in ("tanh", "sinh", "cosh", "asin", "acos", "atan") else "ieee"
+            yield case(name, special, getattr(np, ref_name)(special[1]), check=check)
         for e in (-3., -0.5, 0., 0.5, 3.):
             # np.power(x, 0.5) can use sqrt, unlike the f64 pow operation.
             # Cross-check the exceptional input against Python's libm too.

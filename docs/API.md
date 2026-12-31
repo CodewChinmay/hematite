@@ -139,7 +139,8 @@ and need at least one. Check every input before allocating the result.
 
 ## Elementwise math
 
-`abs`, `sqrt`, `exp`, `expm1`, `log`, `log1p`, `sin`, `cos`, `tan`,
+`abs`, `sqrt`, `exp`, `expm1`, `log`, `log1p`, `sin`, `cos`, `tan`, `tanh`,
+`sinh`, `cosh`, `asin`, `acos`, `atan`,
 `floor`, `ceil`, `round`, `sign` and `pow(exponent)` return a new tensor
 of the same shape and cannot fail.
 
@@ -173,6 +174,10 @@ rest in f64, including infinities and NaNs.
 
 Overflow of `exp` gives positive infinity. Sine, tangent and `log1p` preserve the
 sign of zero. Cosine of either zero is one.
+
+`tanh`, `sinh`, `cosh`, `asin`, `acos` and `atan` are accurate within two
+units in the last place and round once for f32. `asin` and `acos` return NaN
+outside [-1, 1].
 
 `v.clip(low, high)?` limits values to an inclusive range and keeps NaNs.
 NaN or reversed bounds return `.InvalidBounds`.

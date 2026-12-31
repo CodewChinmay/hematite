@@ -84,7 +84,10 @@ def main():
             power = float(F(1.7))
             for name, want in (("sqrt", np.sqrt(size)), ("exp", np.exp(wide)), ("expm1", np.expm1(wide)),
                                ("log", np.log(size)), ("log1p", np.log1p(size)), ("sin", np.sin(wide)),
-                               ("cos", np.cos(wide)), ("tan", np.tan(wide)), ("pow", size ** power)):
+                               ("cos", np.cos(wide)), ("tan", np.tan(wide)), ("tanh", np.tanh(wide)),
+                               ("sinh", np.sinh(wide)), ("cosh", np.cosh(wide)),
+                               ("asin", np.arcsin(wide)), ("acos", np.arccos(wide)),
+                               ("atan", np.arctan(wide)), ("pow", size ** power)):
                 record(name, ulps(next(results), want.astype(F)))
         for axis in (0, 1):
             rows = x.T if axis == 0 else x

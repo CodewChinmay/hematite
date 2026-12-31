@@ -2711,3 +2711,11 @@ results, and 12 pure tones and constants test it.
 We planted 23 faults. At first the tests missed four that matter: a square that is a multiple of 2n, first at n = 20402, which would have read outside of a list; a lost second half of the angle;
 and imaginary parts that do not count but made an overflowing line NaN, at either end. Each now has a test. One more fault changes nothing: it compared `>` instead of `>=` with a prime that is
 never reached.
+## 2026-12-31 · Elementwise hyperbolic and inverse trigonometric functions
+
+- Added the six scalar `std.f64` functions to the shared elementwise math path.
+  This keeps strided and empty views on the existing mapping implementation and
+  computes f32 values in f64 before one narrowing conversion.
+- The independent NumPy checks allow two ULPs for finite results and separately
+  check infinities, NaNs and signed zero. The local Blood check could not start:
+  its pinned `blas` package was not cached and network access was unavailable.

@@ -2,7 +2,7 @@ namespace hematite
 
 @derive(Copy)
 priv enum MathOp {
-    Abs, Sqrt, Exp, Expm1, Log, Log1p, Sin, Cos, Tan,
+    Abs, Sqrt, Exp, Expm1, Log, Log1p, Sin, Cos, Tan, Tanh, Sinh, Cosh, Asin, Acos, Atan,
     Pow { exponent: f64 },
     Clip { low: f64, high: f64 },
     Floor, Ceil, Round, Sign,
@@ -13,6 +13,12 @@ priv fn evaluate(x: f64, op: MathOp) -> f64 {
     match op {
         .Abs => x.abs(),
         .Sqrt => x.sqrt(),
+        .Tanh => x.tanh(),
+        .Sinh => x.sinh(),
+        .Cosh => x.cosh(),
+        .Asin => x.asin(),
+        .Acos => x.acos(),
+        .Atan => x.atan(),
         .Expm1 => x.expm1(),
         .Floor => std.f64.floor(x),
         .Ceil => std.f64.ceil(x),
@@ -80,6 +86,18 @@ pub fn View.sin<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map
 pub fn View.cos<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Cos) }
 /// Tangent of each element, in radians, within one unit in the last place.
 pub fn View.tan<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Tan) }
+/// Hyperbolic tangent of each element.
+pub fn View.tanh<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Tanh) }
+/// Hyperbolic sine of each element.
+pub fn View.sinh<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Sinh) }
+/// Hyperbolic cosine of each element.
+pub fn View.cosh<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Cosh) }
+/// Inverse sine of each element, in radians. Values outside [-1, 1] yield NaN.
+pub fn View.asin<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Asin) }
+/// Inverse cosine of each element, in radians. Values outside [-1, 1] yield NaN.
+pub fn View.acos<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Acos) }
+/// Inverse tangent of each element, in radians.
+pub fn View.atan<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Atan) }
 /// Each element raised to one exponent, within one unit in the last place. A negative base with a fractional exponent yields NaN.
 pub fn View.pow<T: Element + Copy + std.Storable>(v: View<T>, exponent: T) -> Tensor<T> { map_math(v, .Pow { exponent: Element.wide<T>(exponent) }) }
 
