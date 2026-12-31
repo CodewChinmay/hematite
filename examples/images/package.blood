@@ -1,0 +1,8 @@
+Package {
+    name: "images"
+    entry: "images.train"
+    deps: [
+        Dep { name: "hematite" }
+        Dep { name: "blas", source: .Blood }
+    ]
+}

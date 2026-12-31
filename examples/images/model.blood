@@ -1,0 +1,38 @@
+namespace images.model
+
+// One row per digit. The last field is its class.
+pub fn data(text: str) -> (Vec<f32>, Vec<i64>) fails { std.Malformed, std.Overflow } {
+    let pixels: Vec<f32> = []
+    let labels: Vec<i64> = []
+    for line in text.lines() {
+        let i: u64 = 0
+        for field in line.split(",") {
+            if i < 64 { pixels.push(std.num.parse_f64(field)?.to_f32()) }
+            else { labels.push(std.num.parse_i64(field)?) }
+            i += 1
+        }
+        assert i == 65
+    }
+    (pixels, labels)
+}
+
+pub fn batch(pixels: [f32], start: u64, end: u64) -> hematite.View<f32> fails { hematite.Error } {
+    hematite.View.from_slice<f32>([end - start, 1, 8, 8], pixels[start * 64..end * 64])?
+}
+
+pub fn scores(mut g: hematite.Graph<f32>, x: hematite.View<f32>, w: [hematite.Node]) -> hematite.Node
+    needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let maps = g.conv2d(g.input(x), w[0], 1, 1)?
+    let pooled = g.max_pool2d(g.relu(maps)?, 2)?
+    let flat = g.reshape(pooled, [x.shape()[0], 16 * 4 * 4])?
+    g.matmul(flat, w[1])?
+}
+
+pub fn predict(weights: [hematite.NamedTensor<f32>], x: hematite.View<f32>) -> hematite.Tensor<f32>
+    needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    assert weights.len() == 2 && weights[0].name == "filters" && weights[1].name == "output"
+    let g = hematite.Graph.new<f32>()
+    let w = g.inputs(weights)
+    let y = scores(mut g, x, w)?
+    g.value(y)?.to_tensor()
+}
