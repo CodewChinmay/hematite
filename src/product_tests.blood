@@ -1,0 +1,103 @@
+namespace hematite
+
+// Moderate values, whose products in f64 stay in range, so the plain product in order has the same bits.
+priv fn check_plain<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    let shape = small_shape(mut t)
+    let n = shape[0] * shape[1] * shape[2]
+    let data = Vec.with_capacity<T>(n)
+    let odd = t.pick(3) == 0
+    let special = [0.0f64, -0.0, std.f64.INFINITY, std.f64.NEG_INFINITY, std.f64.NAN]
+    for _ in 0..n {
+        let x = 0.8 + t.pick(1000).to_f64() / 2500.0
+        if t.pick(2) == 0 { x = -x }
+        if odd && t.pick(40) == 0 { x = special[t.pick(5)] }
+        data.push(Element.narrow<T>(x))
+    }
+    let a = Tensor.from_vec<T>(shape, move data)?
+    let v = bent(a, t.pick(6))?
+    let all: f64 = 1.0
+    for x in v.to_tensor().as_slice() { all *= Element.wide<T>(x) }
+    assert alike(v.product(), Element.narrow<T>(all))
+    for axis in 0..3u64 {
+        let out = v.product_axis(axis.to_i64())?
+        assert v.product_axis(axis.to_i64(), .Keep)?.shape()[axis] == 1
+        for j in 0..out.len() {
+            let want: f64 = 1.0
+            for x in plain_group(v, axis, j)? { want *= Element.wide<T>(x) }
+            assert alike(out.as_slice()[j], Element.narrow<T>(want))
+        }
+    }
+}
+
+test "products in range have the bits of a plain loop" (seed: u64, mut t: std.Tape) {
+    check_plain<f64>(mut t)?
+    check_plain<f32>(mut t)?
+}
+
+// Factors of any size and their inverses in a random order: powers of two, so the product is known exactly.
+priv fn check_powers<T: Element + Copy + std.Storable>(mut t: std.Tape, limit: u64) fails { Error } {
+    let rows = 2 + t.pick(90)
+    let cols = 1 + t.pick(35)
+    let data = Vec.with_capacity<T>(rows * cols)
+    for _ in 0..rows * cols { data.push(Element.narrow<T>(1.0)) }
+    let wanted = Vec.with_capacity<f64>(cols)
+    for j in 0..cols {
+        let sum: i64 = 0
+        for i in 0..rows {
+            let e = t.pick(2 * limit + 1).to_i64() - limit.to_i64()
+            // Stay near the middle at the end, whatever came before.
+            if i + 1 == rows && sum.abs() <= limit.to_i64() { e = -sum }
+            sum += e
+            data[i * cols + j] = Element.narrow<T>((2.0f64).pow(e.to_f64()))
+        }
+        wanted.push(if sum > 1023 { std.f64.INFINITY } else if sum < -1074 { 0.0 } else { (2.0f64).pow(sum.to_f64()) })
+    }
+    let a = Tensor.from_vec<T>([rows, cols], move data)?
+    let v = a.view()
+    let out = v.product_axis(0)?
+    let turned = v.transpose()?.product_axis(1)?
+    for j in 0..cols {
+        assert alike(out.as_slice()[j], Element.narrow<T>(wanted[j]))
+        assert alike(turned.as_slice()[j], out.as_slice()[j])
+        assert alike(v.select(1, j.to_i64())?.product(), out.as_slice()[j])
+    }
+}
+
+test "steps that would overflow or underflow do not change a product" (seed: u64, mut t: std.Tape) {
+    check_powers<f64>(mut t, 1023)?
+    check_powers<f32>(mut t, 127)?
+}
+
+test "products at the ends of the range" {
+    let big = Tensor.from_vec<f64>([3], [1e200, 1e200, 1e-300])?
+    assert (big.view().product() / 1e100 - 1.0).abs() < 1e-15
+    let zero = Tensor.from_vec<f64>([3], [1e200, 1e200, -0.0])?
+    assert zero.view().product().to_bits() == (-0.0f64).to_bits()
+    let lost = Tensor.from_vec<f64>([2], [std.f64.INFINITY, 0.0])?
+    assert lost.view().product().is_nan()
+    let tiny = std.f64.from_bits(1)
+    let small = Tensor.from_vec<f64>([3], [tiny, 1e200, 1e100])?
+    assert (small.view().product() / (tiny * 1e300) - 1.0).abs() < 1e-15
+    let below = Tensor.from_vec<f64>([2], [1e-160, 1e-160])?
+    assert below.view().product() == 1e-160f64 * 1e-160
+    let over = Tensor.from_vec<f64>([2], [-1e160, 1e160])?
+    assert over.view().product() == std.f64.NEG_INFINITY
+    let single = Tensor.from_vec<f32>([2], [1e30f32, 1e30f32])?
+    assert single.view().product() == std.f32.INFINITY
+    let empty = Tensor.zeros<f32>([0, 3])?
+    assert empty.view().product() == 1.0f32
+    assert empty.view().product_axis(0)?.into_vec() == [1.0f32, 1.0f32, 1.0f32]
+    assert empty.view().product_axis(1)?.is_empty()
+    assert Tensor.scalar<f64>(-3.0).view().product() == -3.0
+    assert (try empty.view().product_axis(2)) is .Err(.Axis)
+}
+
+test "long runs of the largest and smallest f32 values cancel" {
+    let data: Vec<f32> = []
+    for i in 0..80u64 {
+        for _ in 0..5 { data.push(if i < 40 { 1.7014118346046923e38f32 } else { 5.877471754111438e-39f32 }) }
+    }
+    let a = Tensor.from_vec<f32>([80, 5], move data)?
+    for x in a.view().product_axis(0)?.as_slice() { assert x == 1.0f32 }
+    assert a.view().product() == 1.0f32
+}

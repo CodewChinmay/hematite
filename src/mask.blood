@@ -18,6 +18,8 @@ pub fn Mask.from_vec(shape: [u64], move data: Vec<bool>) -> Mask fails { Error }
 
 /// Size of each axis.
 pub fn Mask.shape(m: Mask) -> [u64] { m.dims.view_of() }
+/// Number of entries, true or false.
+pub fn Mask.len(m: Mask) -> u64 { m.data.len() }
 /// All entries in row-major order, without copying.
 pub fn Mask.as_slice(m: Mask) -> [bool] { m.data.view_of() }
 
@@ -39,9 +41,10 @@ pub fn Mask.all(m: Mask) -> bool {
 }
 
 /// Number of true entries.
-pub fn Mask.count_true(m: Mask) -> u64 {
+pub fn Mask.count_true(m: Mask) -> u64 { count_bools(m.data) }
+
+priv fn count_bools(xs: [bool]) -> u64 {
     let count: u64 = 0
-    let xs = m.data.view_of()
     let start: u64 = 0
     while start < xs.len() {
         // At most 255 at a time, so that the compiler can count in single bytes.

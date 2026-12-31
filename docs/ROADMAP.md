@@ -76,6 +76,7 @@ Already done:
 - Views of up to four axes without an allocation, so small arrays are faster.
 - [Tables of numbers as text](API.md#tables-as-text), such as CSV files, read straight into an array and written.
 - Unique values with counts, set operations and histograms.
+- Reductions that skip NaN, products, and `any`, `all` and counts along one axis of a mask.
 - [Slowdowns shown in the pull request](../benchmarks/README.md#speed-of-a-pull-request) that causes them.
 
 Still to do:

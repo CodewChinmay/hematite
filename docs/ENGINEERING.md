@@ -2388,6 +2388,89 @@ Generated arrays of random bits, whole numbers and short decimals go through tex
 Random bytes give an array or an error whose position lies in the text. All 256 separators are tried. `validation/files.py` reads 200 files of `np.savetxt`, lets NumPy read
 what we write, checks that no shorter digits exist, and compares 20,000 random texts with `np.loadtxt`: the same values, or a refusal from both.
 
+## Reductions that skip NaN, products, and masks along an axis (#153)
+
+For [#153](https://github.com/desboisGIT/hematite/issues/153). New on `View`: `nan_sum`, `nan_reduce`, `nan_reduce_axis`, `nan_variance`, `nan_variance_axis`,
+`nan_stddev`, `nan_stddev_axis`, `product` and `product_axis`. New on `Mask`: `any_axis`, `all_axis` and `count_true_axis`. **No existing result changed.**
+
+### Decisions
+
+- **Names.** We compared three designs. One method per NumPy name (`nansum`, `nanmean` and so on, each with an axis form) needs twelve functions, and their
+  arguments would not match `reduce`. A last argument on the existing functions adds no names, but Blood would need every argument before it:
+  `v.variance_axis(0, 0, .Drop, .Skip)?`. We chose the third: `nan_` before the existing name, with the same arguments. That is seven functions and one rule. A new
+  case in `Reduction` was not an option, because it would break exhaustive matches in user programs.
+- **A group of only NaN** gives NaN and not an error, except for a sum, which is +0. An error would hide the results of all other columns. A group
+  without places still fails, because then the shape is wrong and not the data. The same split holds for `ddof`: an error if the group is too short, NaN if too few numbers remain.
+- **A NaN counts as +0 in a sum.** That changes neither a total nor its correction, so the lanes need no branch. The kernels follow the steps of the
+  existing ones, so without NaN the bits are the same everywhere.
+- **Sixteen groups side by side** for every axis and layout, not only for neighbouring columns. The last group fills the lanes that are left.
+- **Products keep the exponent apart.** Each product is split into a number from 1 to 2 and a power of two, so only the end can overflow or underflow. Values are
+  multiplied in order, in f64, which gives the bits of a plain loop if that stays in range.
+- **There is no `nan_product`,** and no `nan_` form of `median` or `quantile`. The issue does not ask for them.
+
+### Times
+
+Median µs of 9 calls on 1024 × 1024 normal values, on an Apple M4 with Blood 0.0.28 and NumPy 2.6.0, on one thread. "1%" has a NaN in about one place of a hundred.
+[nan.py](../benchmarks/nan.py) prints these numbers.
+
+| Call | Over | NaN | f32 | NumPy f32 | f64 | NumPy f64 |
+|---|---|---|---:|---:|---:|---:|
+| `nan_reduce(.Sum)` | all | none | 146 | 272 | 296 | 397 |
+| `nan_reduce(.Sum)` | all | 1% | 146 | 368 | 296 | 490 |
+| `nan_reduce(.Sum)` | axis 0 | none | 351 | 229 | 314 | 397 |
+| `nan_reduce(.Sum)` | axis 0 | 1% | 348 | 314 | 311 | 481 |
+| `nan_reduce(.Sum)` | axis 1 | none | 494 | 275 | 482 | 377 |
+| `nan_reduce(.Sum)` | axis 1 | 1% | 491 | 363 | 480 | 463 |
+| `nan_reduce(.Mean)` | all | none | 259 | 458 | 591 | 564 |
+| `nan_reduce(.Mean)` | all | 1% | 259 | 543 | 592 | 648 |
+| `nan_reduce(.Mean)` | axis 0 | none | 431 | 647 | 388 | 797 |
+| `nan_reduce(.Mean)` | axis 0 | 1% | 432 | 741 | 387 | 897 |
+| `nan_reduce(.Mean)` | axis 1 | none | 555 | 461 | 543 | 558 |
+| `nan_reduce(.Mean)` | axis 1 | 1% | 554 | 547 | 542 | 642 |
+| `nan_reduce(.Min)` | all | none | 38 | 39 | 78 | 78 |
+| `nan_reduce(.Min)` | all | 1% | 38 | 39 | 78 | 79 |
+| `nan_reduce(.Min)` | axis 0 | none | 72 | 71 | 148 | 136 |
+| `nan_reduce(.Min)` | axis 0 | 1% | 72 | 71 | 146 | 137 |
+| `nan_reduce(.Min)` | axis 1 | none | 46 | 51 | 123 | 88 |
+| `nan_reduce(.Min)` | axis 1 | 1% | 47 | 51 | 124 | 89 |
+| `nan_variance` | all | none | 502 | 1287 | 986 | 1550 |
+| `nan_variance` | all | 1% | 502 | 1452 | 985 | 1711 |
+| `nan_variance` | axis 0 | none | 1310 | 1460 | 1190 | 1853 |
+| `nan_variance` | axis 0 | 1% | 1308 | 1634 | 1186 | 2033 |
+| `nan_variance` | axis 1 | none | 1606 | 1356 | 1533 | 1714 |
+| `nan_variance` | axis 1 | 1% | 1612 | 1519 | 1534 | 1904 |
+| `product` | all | none | 986 | 818 | 937 | 806 |
+| `product` | all | 1% | 989 | 825 | 935 | 822 |
+| `product` | axis 0 | none | 188 | 68 | 304 | 123 |
+| `product` | axis 0 | 1% | 187 | 68 | 456 | 134 |
+| `product` | axis 1 | none | 378 | 744 | 437 | 739 |
+| `product` | axis 1 | 1% | 377 | 739 | 583 | 738 |
+
+| Call | Axis | Hematite | NumPy |
+|---|---|---:|---:|
+| `any_axis` | 0 | 28.3 | 20.5 |
+| `any_axis` | 1 | 2.4 | 4.9 |
+| `all_axis` | 0 | 28.1 | 22.5 |
+| `all_axis` | 1 | 2.2 | 5.2 |
+| `count_true_axis` | 0 | 18.1 | 392.2 |
+| `count_true_axis` | 1 | 24.8 | 160.7 |
+
+- **The aim of at most twice NumPy's time** is met everywhere except `product_axis(0)`: about 2.7 times in f32, and 2.5 to 3.4 times in f64. NumPy multiplies
+  whole rows in the element type there. We multiply in f64 and watch the range.
+
+### What did not work
+
+- **Splitting every factor of a product** took 0.7 ms for `product_axis(0)`. Now 32 rows of f64 are multiplied first, and again with every factor
+  split only if a step left the range. Six rows of f32 cannot leave the range of f64, so they need no check.
+- **f32 extremes in f64 lanes** took 3.6 times NumPy's time over axis 0. They now compare eight f32 values at a time.
+- **`any_axis` with a loop over `bool`** took 0.4 ms over axis 0, because the compiler did not turn it into vectors. Over bytes it takes 0.03 ms.
+
+### Tests
+
+Every function is compared with plain loops, or with the existing function on the numbers that remain, in six layouts of three axes, with ties, infinities, both
+zeros and few or many NaNs. `validation/nan.py` compares 1.8 million results with NumPy. We planted nine faults. Three passed the generated tests:
+a sum next to the largest number, a variance whose differences overflow, and a long f32 product. Each now has its own test, and all nine faults are found.
+
 ## A second review of the code for v0.6
 
 An independent reviewer, another coding agent, tried to break everything that is new since v0.5.1. It found five problems, and none of them was in a release:
