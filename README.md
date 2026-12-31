@@ -5,12 +5,26 @@
 [![CI](https://github.com/desboisGIT/hematite/actions/workflows/ci.yml/badge.svg)](https://github.com/desboisGIT/hematite/actions/workflows/ci.yml)
 [API](docs/API.md) · [Cookbook](docs/COOKBOOK.md) · [Examples](examples) · [Benchmarks](benchmarks/README.md) · [Agent skill](skills/hematite/SKILL.md) · [Engineering log](docs/ENGINEERING.md)
 
-**Hematite aims to be the numerical foundation of [Blood](https://github.com/anomalyco/blood):
-what NumPy is to Python today, and in time what PyTorch is.**
+**NumPy-style arrays for the [Blood](https://github.com/anomalyco/blood) programming language: `f32` and `f64` tensors
+(ndarrays) for scientific computing, statistics, linear algebra and machine learning.**
 
-Today it gives you reliable `f32` and `f64` arrays: math, statistics, masks, random numbers,
-NumPy files, matrix products and linear algebra, with invalid shapes returned as typed errors.
-Automatic differentiation comes next, then neural networks. See [the roadmap](docs/ROADMAP.md).
+```sh
+blood pkg add github:desboisGIT/hematite@v0.3.0
+```
+
+One command, tested on Blood 0.0.28. It needs no permissions, no C code and no edits to your manifest. Slices and transposes are
+views that copy nothing, and a wrong shape is an error your program can handle, not a crash.
+
+| You need | You write |
+|---|---|
+| Matrix product, broadcasting | `a.matmul(b)?`, `x.sub(means.view())?` |
+| Mean, standard deviation, correlation | `x.reduce_axis(0, .Mean)?`, `x.stddev_axis(0, 1)?`, `x.correlation()?` |
+| Least squares, linear systems, SVD | `a.least_squares(b)?.x`, `a.solve(b)?`, `a.svd()?` |
+| Slices, masks, argmax | `x.slice(0, hematite.Slice { step: 2 })?`, `x.compare(.Gt, limit)?`, `x.argmax_axis(1)?` |
+| Random arrays, `.npy` files | `Tensor.normal<f32>([2, 3], mut rng)?`, `Tensor.from_npy<f64>(bytes)?` |
+
+Hematite aims to be what NumPy is to Python, and in time what PyTorch is. Automatic differentiation works on `main` and comes in
+v0.4, then neural network layers. See [the roadmap](docs/ROADMAP.md).
 
 <a href="docs/ROADMAP.md"><img src="site/roadmap.png" width="838" alt="Roadmap as a drill core: v0.1 arrays, v0.2 science, v0.3 f32 and linear algebra, v0.4 automatic differentiation, v0.5 neural networks, later GPU."></a>
 
@@ -34,21 +48,23 @@ network reads it in your browser. It was [trained and runs in Blood](examples/di
   service. Choose fast portable Blood or native Accelerate / OpenBLAS in the app.
 
 **Scope of v0.3** · Blood 0.0.28 is pre-alpha. Arrays live on the CPU. GPU and automatic
-differentiation are not here yet. The solvers come from
-[blood-numerics](https://github.com/gamenerds/blood-numerics), which also has broader scientific routines.
+differentiation are not in a release yet. Hematite checks shapes and values, accepts views and both element types, and
+returns typed errors around solvers from [blood-numerics](https://github.com/gamenerds/blood-numerics), which it installs for you.
+That project also has packages for FFT, sorting, sparse matrices and other SciPy-style work.
 
 ## Install
 
-Use [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28)
-with its matching standard library and Clang 16+. In your Blood package, run
+You need [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) and Clang 16+. From nothing to a project
+that is ready for the example below:
 
 ```sh
+blood new examples && cd examples
 blood pkg add github:desboisGIT/hematite@v0.3.0
+blood pkg add blas   # only for matrix products and covariance_blas
 ```
 
-The core requires no host capabilities or FFI. For the matrix example below,
-also run `blood pkg add blas` so your code can name the provider directly.
-Commit the generated `package.lock`.
+In a project you already have, run only the `pkg add` lines. Commit the generated `package.lock`.
+`blood pkg search` lists Blood's own packages, so Hematite does not appear there.
 
 Using a coding agent? Give it the [Hematite skill](skills/hematite/SKILL.md) with
 `npx skills add desboisGIT/hematite`. It covers installation, a complete
@@ -75,9 +91,27 @@ pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError } {
 }
 ```
 
-Save the program as `main.blood` in a project named `examples` or change the
+Save the program as `main.blood` in the project above, or change the
 namespace to match your application. Run `blood run --release`. It prints
 `Centered Gram matrix: [8.0, 8.0, 8.0, 8.0]` in row-major order.
+
+## Machine learning
+
+The [digit reader](examples/digits) is a neural network trained from its first random weight to its accuracy score in Blood.
+From a clone, this trains it in about a second and reads 328 of 360 unseen digits (91.1%):
+
+```sh
+blood pkg fetch && mkdir -p build/network-weights
+blood build --release digits.network.main -o build/network
+./build/network examples/digits/data/digits.csv build/network-weights
+```
+
+It uses automatic gradients from `Graph`, which is on `main` and not yet in v0.3.0. With v0.3.0 you write the gradients yourself,
+as in [the first version](examples/digits/train.blood).
+
+**Writing a machine learning or science library?** You can depend on Hematite without passing anything on to your users: it asks for no
+capabilities and no FFI. `View.from_slice` borrows your buffers and `into_vec` hands them back, so nothing locks you in, and
+the application picks the matrix backend. If something stops you, [open an issue](https://github.com/desboisGIT/hematite/issues) with the call you were missing.
 
 ## Choosing a backend
 
