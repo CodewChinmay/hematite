@@ -882,3 +882,10 @@ Two independent reviews read the new code after it was merged. They wrote their 
   Kept five for the smoke test. Fixed 30 for both full runs, seeds 1 through 5, before scoring the last 360 digits.
 - Compared the first loss and all 2,704 gradients on the first 64 rows before timing. PyTorch refused to set the
   inter-op thread count twice in one process. Check it before setting it. Each timed run gets its own process.
+- [Five pairs](../benchmarks/results/apple-m4-images.json) on Apple M4, one CPU thread each. Both averaged 93.83%.
+  Blood took 850.65 ms and PyTorch 225.47 ms at the median. Median process peaks were 10.45 and 331.27 MiB.
+  The first losses differed by at most 2.39e-7 and gradients by at most 7.46e-8. Every reload matched the score file.
+  The summaries originally replaced the Blood and PyTorch version strings. Restored both from the same environment
+  and gave them separate keys in the driver. No held-out run was repeated.
+- The model list works for training and files. Its order still matters, so the predictor checks both names.
+  The graph owns its values, so the shared prediction helper copies the scores before it returns.

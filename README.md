@@ -164,6 +164,7 @@ Five complete programs show the library at work:
 | [Regression](examples/regression.blood) | Fits several predictors from a CSV, with standard errors and R² |
 | [Decay](examples/decay.blood) | Fits an exponential decay to noisy measurements and reports the error |
 | [Gaussian process](examples/gaussian.blood) | Fits a smooth curve with its uncertainty, using automatic gradients through `cholesky` and `solve` |
+| [Convolutional digit reader](examples/images) | Trains with Adam, saves weights and checks every score after loading them in another program |
 | [Heat](examples/heat.blood) | Simulates heat spreading over a two-dimensional plate |
 
 ```sh

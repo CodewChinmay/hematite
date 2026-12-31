@@ -95,9 +95,9 @@ def main():
     report = dict(commit=output("git", "rev-parse", "HEAD"),
                   tracked_changes=bool(output("git", "status", "--porcelain", "--untracked-files=no")),
                   cpu=output("sysctl", "-n", "machdep.cpu.brand_string"), system=platform.platform(),
-                  cores=os.cpu_count(), blood=output("blood", "--version"), build=builds,
+                  cores=os.cpu_count(), blood_version=output("blood", "--version"), build=builds,
                   clang=output("clang", "--version").splitlines()[0], python=platform.python_version(),
-                  torch=version("torch"), numpy=np.__version__, safetensors=version("safetensors"),
+                  torch_version=version("torch"), numpy=np.__version__, safetensors=version("safetensors"),
                   threads=THREADS, provider="hematite.Portable", train_rows=CUT, batch=BATCH,
                   epochs=EPOCHS, adam=dict(lr=0.01, betas=[0.9, 0.999], eps=1e-8), pairs=[])
     with tempfile.TemporaryDirectory() as tmp:

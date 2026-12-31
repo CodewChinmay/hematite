@@ -4,6 +4,7 @@
 
 **Added**
 
+- A [convolutional digit reader](examples/images) that trains, saves, loads and predicts in Blood, with a five-seed PyTorch comparison.
 - `log_softmax` and `cross_entropy` for arrays and graphs. Both are safe for large scores.
 - `conv2d` for arrays and graphs: two-dimensional convolution with a stride and padding, and gradients for the images and the filters.
 - `max_pool2d` and `mean_pool2d` for arrays and graphs: the largest or mean pixel of each square of an image, with a stride.
