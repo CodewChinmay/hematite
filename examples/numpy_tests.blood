@@ -737,6 +737,73 @@ test "numpy average" {
     assert (got - 2.25).abs() < 1.0e-11
 }
 
+test "numpy np.average(a, weights=b)" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let u = hematite.Tensor.from_vec<f64>([2, 2], [2.0, 3.0, 4.0, 5.0])?
+    let a = t.view()
+    let b = u.view()
+    let got = a.average(b)?
+    assert (got - 2.142857142857).abs() < 1.0e-11
+}
+
+test "numpy np.average(a, 0, y)" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let q = hematite.Tensor.from_vec<f64>([2], [2.0, 5.0])?
+    let a = t.view()
+    let y = q.view()
+    let got = a.average_axis(0, y)?
+    assert got.shape() == [2]
+    close(got.as_slice(), [1.857142857143, 2.428571428571])
+}
+
+test "numpy np.trapezoid(a, dx=0.5, axis=0)" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let a = t.view()
+    let got = a.trapezoid_axis(0, 0.5)?
+    assert got.shape() == [2]
+    close(got.as_slice(), [1.25, 1.0])
+}
+
+test "numpy np.trapezoid(a, y, axis=0)" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let q = hematite.Tensor.from_vec<f64>([2], [2.0, 5.0])?
+    let a = t.view()
+    let y = q.view()
+    let got = a.trapezoid_axis_at(0, y)?
+    assert got.shape() == [2]
+    close(got.as_slice(), [7.5, 6.0])
+}
+
+test "numpy np.interp(y, x, x)" {
+    let p = hematite.Tensor.from_vec<f64>([2], [-2.0, 1.0])?
+    let q = hematite.Tensor.from_vec<f64>([2], [2.0, 5.0])?
+    let x = p.view()
+    let y = q.view()
+    let got = y.interp(x, x)?
+    assert got.shape() == [2]
+    close(got.as_slice(), [1.0, 1.0])
+}
+
+test "numpy np.convolve(x, y)" {
+    let p = hematite.Tensor.from_vec<f64>([2], [-2.0, 1.0])?
+    let q = hematite.Tensor.from_vec<f64>([2], [2.0, 5.0])?
+    let x = p.view()
+    let y = q.view()
+    let got = x.convolve(y)?
+    assert got.shape() == [3]
+    close(got.as_slice(), [-4.0, -8.0, 5.0])
+}
+
+test "numpy np.correlate(x, y)" {
+    let p = hematite.Tensor.from_vec<f64>([2], [-2.0, 1.0])?
+    let q = hematite.Tensor.from_vec<f64>([2], [2.0, 5.0])?
+    let x = p.view()
+    let y = q.view()
+    let got = x.correlate(y)?
+    assert got.shape() == [1]
+    close(got.as_slice(), [1.0])
+}
+
 test "numpy std" {
     let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
     let a = t.view()
