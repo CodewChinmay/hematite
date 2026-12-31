@@ -332,19 +332,28 @@ pub fn Graph.gradient<T: Element + Copy + std.Storable>(mut g: Graph<T>, loss: N
     let size = g.value(loss)?.len()
     if size != 1 { fail .NotOneValue { size } }
     for n in wanted { g.value(n)? }
-    let before = g.entries.len()
-    let masks = g.masks.len()
-    let lists = g.lists.len()
-    let groups = g.groups.len()
-    try { backward(mut g, loss, wanted)? } catch {
-        e => {
-            g.entries.truncate(before)
-            g.masks.truncate(masks)
-            g.lists.truncate(lists)
-            g.groups.truncate(groups)
-            fail e
-        }
-    }
+    let before = held(g)
+    try { backward(mut g, loss, wanted)? } catch { e => { shrink(mut g, before); fail e } }
+}
+
+// How much a graph holds, so that a refused call can take back what it added.
+@derive(Copy)
+priv struct Held {
+    entries: u64
+    masks: u64
+    lists: u64
+    groups: u64
+}
+
+priv fn held<T: Element + Copy + std.Storable>(g: Graph<T>) -> Held {
+    Held { entries: g.entries.len(), masks: g.masks.len(), lists: g.lists.len(), groups: g.groups.len() }
+}
+
+priv fn shrink<T: Element + Copy + std.Storable>(mut g: Graph<T>, to: Held) {
+    g.entries.truncate(to.entries)
+    g.masks.truncate(to.masks)
+    g.lists.truncate(to.lists)
+    g.groups.truncate(to.groups)
 }
 
 priv fn record<T: Element + Copy + std.Storable>(mut g: Graph<T>, move value: Tensor<T>, step: Step) -> Node {

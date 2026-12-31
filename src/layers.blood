@@ -51,16 +51,28 @@ priv fn center_of<T: Element + Copy + std.Storable>(xs: [T]) -> Center {
 /// and above 0 in the element type, or you get `InvalidBounds`. More axes than the input has give `Rank`.
 pub fn Graph.layer_norm<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: Node, axes: u64 = 1, epsilon: f64 = 1.0e-5) -> Node fails { Error } {
     let shape = g.value(x)?.shape().to_vec()
-    let least = Element.wide<T>(Element.narrow<T>(epsilon))
-    if axes == 0 || !(least > 0.0 && least <= std.f64.MAX) { fail .InvalidBounds }
+    check_epsilon<T>(epsilon)?
+    if axes == 0 { fail .InvalidBounds }
     if axes > shape.len() { fail .Rank { expected: axes, actual: shape.len() } }
     // There is nothing to normalize, and a group without elements has no mean.
     if g.value(x)?.is_empty() { return g.reshape(x, shape)? }
     let lead = shape[0..shape.len() - axes].to_vec()
     let size = volume(shape[shape.len() - axes..])?
-    let ones = lead.clone()
-    ones.push(1)
     lead.push(size)
+    let rows = reshaped(mut g, x, lead)?
+    reshaped(mut g, standard_rows(mut g, rows, epsilon)?, shape)?
+}
+
+priv fn check_epsilon<T: Element + Copy + std.Storable>(epsilon: f64) fails { Error } {
+    let least = Element.wide<T>(Element.narrow<T>(epsilon))
+    if !(least > 0.0 && least <= std.f64.MAX) { fail .InvalidBounds }
+}
+
+// Subtract the mean of each group along the last axis and divide by sqrt(variance + epsilon). No group is empty.
+priv fn standard_rows<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: Node, epsilon: f64) -> Node fails { Error } {
+    let ones = g.value(x)?.shape().to_vec()
+    let size = ones[ones.len() - 1]
+    ones[ones.len() - 1] = 1
 
     // The result does not depend on a shift or, with epsilon scaled too, on the scale of a group. So both are constants here,
     // and the gradient is still exact. The shift keeps small differences between large values.
@@ -76,12 +88,146 @@ pub fn Graph.layer_norm<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: No
         floors.push(Element.narrow<T>(epsilon * c.scale * c.scale))
         if c.scale != 1.0 { wide = true }
     }
-    let rows = reshaped(mut g, x, lead)?
+    let rows = x
     if wide { rows = g.mul(rows, record(mut g, Tensor.from_vec<T>(ones, scales)?, .Input))? }
     let near = g.sub(rows, record(mut g, Tensor.from_vec<T>(ones, shifts)?, .Input))?
     // The shift was rounded. This exact step also carries the gradient of the mean.
     let d = g.sub(near, g.reduce_axis(near, -1, .Mean, .Keep)?)?
     let variance = g.reduce_axis(g.mul(d, d)?, -1, .Mean, .Keep)?
-    let y = g.div(d, g.sqrt(g.add(variance, record(mut g, Tensor.from_vec<T>(ones, floors)?, .Input))?)?)?
-    reshaped(mut g, y, shape)?
+    g.div(d, g.sqrt(g.add(variance, record(mut g, Tensor.from_vec<T>(ones, floors)?, .Input))?)?)?
+}
+
+/// What `Graph.batch_norm` returns. Move your running values towards `mean` and `variance` after each training step.
+pub struct BatchNorm<T> {
+    /// The normalized input, with the shape of the input.
+    value: Node
+    /// The mean of each group. The axes of a group have length one, so it broadcasts to the input.
+    mean: Tensor<T>
+    /// The sample variance of each group, divided by n - 1, with the shape of `mean`. PyTorch keeps the same one.
+    variance: Tensor<T>
+}
+
+/// Batch normalization for training: subtract the mean of each group and divide by sqrt(variance + epsilon), with the population
+/// variance. A group is everything along `axes`: `[0]` for rows of features, `[0, 2, 3]` for images. The gradient includes the mean and
+/// the variance. A group needs two elements, or you get `DegreesOfFreedom`. After training, use `batch_norm_saved`.
+pub fn Graph.batch_norm<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: Node, axes: [i64], epsilon: f64 = 1.0e-5) -> BatchNorm<T> fails { Error } {
+    let shape = g.value(x)?.shape().to_vec()
+    check_epsilon<T>(epsilon)?
+    let along = Vec.filled(shape.len(), false)
+    for axis in axes {
+        let i = axis_index(axis, shape.len())?
+        if along[i] { fail .Permutation }
+        along[i] = true
+    }
+    // The other axes come first, so that each group is one row.
+    let order: Vec<u64> = []
+    let moved: Vec<u64> = []
+    let small = shape.clone()
+    let size: u64 = 1
+    for i in 0..shape.len() { if !along[i] { order.push(i); moved.push(shape[i]) } }
+    let count = volume(moved)?
+    for i in 0..shape.len() { if along[i] { order.push(i); moved.push(shape[i]); small[i] = 1; size *= shape[i] } }
+    if size < 2 { fail .DegreesOfFreedom { count: size, ddof: 1 } }
+    if count == 0 {
+        let value = g.reshape(x, shape)?
+        return BatchNorm { value, mean: Tensor.zeros<T>(small)?, variance: Tensor.zeros<T>(small)? }
+    }
+    let back = Vec.filled<u64>(order.len(), 0)
+    for i in 0..order.len() { back[order[i]] = i }
+    let before = held(g)
+    try {
+        let list = keep_list(mut g, order)
+        let rows = reshaped(mut g, permuted(mut g, x, list)?, [count, size])?
+        let mean = g.value(rows)?.reduce_axis(1, .Mean)?
+        mean.reshape(small)?
+        let variance = g.value(rows)?.variance_axis(1, 1)?
+        variance.reshape(small)?
+        let y = reshaped(mut g, standard_rows(mut g, rows, epsilon)?, moved)?
+        let inverse = keep_list(mut g, back)
+        BatchNorm { value: permuted(mut g, y, inverse)?, mean, variance }
+    } catch { e => { shrink(mut g, before); fail e } }
+}
+
+/// Batch normalization after training: subtract a saved mean and divide by sqrt(variance + epsilon). Both are constants, have as many
+/// axes as `x`, or you get `Rank`, and broadcast to it, as the values from `batch_norm` do. A negative variance gives `InvalidBounds`.
+pub fn Graph.batch_norm_saved<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: Node, mean: View<T>, variance: View<T>, epsilon: f64 = 1.0e-5) -> Node fails { Error } {
+    let shape = g.value(x)?.shape().to_vec()
+    check_epsilon<T>(epsilon)?
+    check_saved(mean, shape)?
+    check_saved(variance, shape)?
+    let roots = Vec.with_capacity<T>(variance.len())
+    for i in 0..variance.len() {
+        let v = Element.wide<T>(flat(variance, i))
+        if v < 0.0 { fail .InvalidBounds }
+        roots.push(Element.narrow<T>((v + epsilon).sqrt()))
+    }
+    let root = Tensor.from_vec<T>(variance.shape(), roots)?
+    g.div(g.sub(x, g.input(mean))?, record(mut g, root, .Input))?
+}
+
+priv fn check_saved<T: Element + Copy + std.Storable>(v: View<T>, shape: [u64]) fails { Error } {
+    // A plain list of channels would silently meet the last axis of an image.
+    if v.rank() != shape.len() { fail .Rank { expected: shape.len(), actual: v.rank() } }
+    let _ = v.broadcast_to(shape)?
+}
+
+/// A mask for `Graph.attention` with `size` rows and columns, where each place may attend to itself and to earlier places only.
+pub fn Mask.causal(size: u64) -> Mask fails { Error } {
+    let data = Vec.with_capacity<bool>(volume([size, size])?)
+    for i in 0..size { for j in 0..size { data.push(j <= i) } }
+    Mask { dims: [size, size], data }
+}
+
+/// Scaled dot-product attention: softmax(queries keysᵀ / sqrt(width)) values, over the last two axes. Queries are `[..., places, width]`,
+/// keys `[..., others, width]` and values `[..., others, channels]`. The axes before those, such as batch and heads, broadcast.
+/// The mask is true where a query may attend to a key, and broadcasts to `[..., places, others]`. A query that may attend to nothing
+/// gives zeros, with slope zero.
+pub fn Graph.attention<T: Element + Copy + std.Storable>(mut g: Graph<T>, queries: Node, keys: Node, values: Node, mask: Option<Mask> = .None) -> Node needs { blas.Blas } fails { Error, blas.Error } {
+    for n in [queries, keys, values] {
+        let rank = g.value(n)?.rank()
+        if rank < 2 { fail .Rank { expected: 2, actual: rank } }
+    }
+    let before = held(g)
+    try { attend(mut g, queries, keys, values, mask)? } catch { e => { shrink(mut g, before); fail e } }
+}
+
+priv fn attend<T: Element + Copy + std.Storable>(mut g: Graph<T>, queries: Node, keys: Node, values: Node, mask: Option<Mask>) -> Node needs { blas.Blas } fails { Error, blas.Error } {
+    let shape = g.value(queries)?.shape()
+    let width = shape[shape.len() - 1].to_f64()
+    // Smaller queries, and not smaller scores, so that a score overflows later.
+    let scores = g.matmul(g.scale(queries, 1.0 / width.sqrt())?, flip(mut g, keys)?)?
+    let .Some(m) = mask else { return g.matmul(g.exp(g.log_softmax(scores)?)?, values)? }
+    let (blocked, lost) = blocked_places(m, g.value(scores)?.shape())?
+    let at = g.masks.len()
+    g.masks.push(blocked)
+    let open = choose(mut g, at, number(mut g, std.f64.NEG_INFINITY), scores)?
+    let weights = g.exp(g.log_softmax(open)?)?
+    // A softmax over nothing is NaN. This choice also keeps such a row out of every slope.
+    if lost { weights = choose(mut g, at, number(mut g, 0.0), weights)? }
+    g.matmul(weights, values)?
+}
+
+// The opposite of a mask, with the shape of the scores, and whether a row has all of its places blocked.
+priv fn blocked_places(m: Mask, shape: [u64]) -> (Mask, bool) fails { Error } {
+    let layout = dense(m.dims, m.data.len())
+    let steps = expand_steps(m.dims, Axes.view_of(layout.steps), shape)?
+    let last = shape.len() - 1
+    let count = volume(shape)?
+    let data = Vec.with_capacity<bool>(count)
+    let lost = false
+    if count > 0 {
+        let outer = shape[0..last]
+        let by = Axes.view_of(steps)
+        for row in 0..count / shape[last] {
+            let from = offset_at(0, outer, by[0..last], row)
+            let open = false
+            for j in 0..shape[last] {
+                let may = m.data[(from + by[last] * j.to_i64()).to_u64()]
+                if may { open = true }
+                data.push(!may)
+            }
+            if !open { lost = true }
+        }
+    }
+    (Mask { dims: shape.to_vec(), data }, lost)
 }

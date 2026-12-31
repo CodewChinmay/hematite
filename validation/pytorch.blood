@@ -1,0 +1,112 @@
+// Attention and batch normalization for the inputs in pytorch.npz, in both element types. Writes an NPZ file with the name
+// of each result behind `f32/` or `f64/`, for pytorch.py to compare.
+namespace validation.pytorch
+
+fn has(all: [hematite.NamedTensor<f64>], name: str) -> bool {
+    for t in all { if t.name == name { return true } }
+    false
+}
+
+fn read<T: hematite.Element + Copy + std.Storable>(all: [hematite.NamedTensor<f64>], name: str) -> hematite.Tensor<T> fails { hematite.Error } {
+    for t in all { if t.name == name { return t.value.view().convert<f64, T>() } }
+    fail .UnknownName
+}
+
+fn write<T: hematite.Element + Copy + std.Storable>(mut out: Vec<hematite.NamedTensor<f64>>, name: str, x: hematite.View<T>) {
+    let kind = if hematite.Element.wide<T>(hematite.Element.narrow<T>(0.1)) == 0.1 { "f64" } else { "f32" }
+    out.push(hematite.NamedTensor { name: "$kind/$name", value: x.convert<T, f64>() })
+}
+
+// The slopes of sum(w y), and the slopes of those slopes weighed by d.
+fn slopes<T: hematite.Element + Copy + std.Storable>(mut out: Vec<hematite.NamedTensor<f64>>, all: [hematite.NamedTensor<f64>], case: str, mut g: hematite.Graph<T>, y: hematite.Node, names: [str], xs: [hematite.Node])
+    needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    write(mut out, "$case/y", g.value(y)?)
+    let w = g.input(read<T>(all, "$case/w")?.view())
+    let first = g.gradient(g.sum(g.mul(y, w)?)?, xs)?
+    let loss = g.input(hematite.Tensor.scalar<T>(hematite.Element.narrow<T>(0.0)).view())
+    for i in 0..xs.len() {
+        write(mut out, "$case/slope_${names[i]}", g.value(first[i])?)
+        let d = g.input(read<T>(all, "$case/d${names[i]}")?.view())
+        loss = g.add(loss, g.sum(g.mul(first[i], d)?)?)?
+    }
+    let second = g.gradient(loss, xs)?
+    for i in 0..xs.len() { write(mut out, "$case/bend_${names[i]}", g.value(second[i])?) }
+}
+
+fn read_mask(all: [hematite.NamedTensor<f64>], name: str) -> Option<hematite.Mask> fails { hematite.Error } {
+    if !has(all, name) { return .None }
+    let zero = hematite.Tensor.scalar<f64>(0.0)
+    .Some(read<f64>(all, name)?.view().compare(.Ne, zero.view())?)
+}
+
+fn all_but_channels(rank: u64) -> Vec<i64> {
+    let axes: Vec<i64> = [0]
+    for i in 2..rank { axes.push(i.to_i64()) }
+    axes
+}
+
+fn run<T: hematite.Element + Copy + std.Storable>(mut out: Vec<hematite.NamedTensor<f64>>, all: [hematite.NamedTensor<f64>]) needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let i: u64 = 0
+    while has(all, "attention$i/q") {
+        let case = "attention$i"
+        let g = hematite.Graph.new<T>()
+        let names: Vec<str> = ["q", "k", "v"]
+        let xs: Vec<hematite.Node> = []
+        for name in names { xs.push(g.input(read<T>(all, "$case/$name")?.view())) }
+        let y = g.attention(xs[0], xs[1], xs[2], read_mask(all, "$case/mask")?)?
+        slopes(mut out, all, case, mut g, y, names, xs)?
+        i += 1
+    }
+    i = 0
+    while has(all, "batch$i/x") {
+        let case = "batch$i"
+        let g = hematite.Graph.new<T>()
+        let x = g.input(read<T>(all, "$case/x")?.view())
+        let epsilon = read<f64>(all, "$case/epsilon")?.get([])?
+        let axes = all_but_channels(g.value(x)?.rank())
+        let y = g.batch_norm(x, axes, epsilon)?
+        write(mut out, "$case/mean", y.mean.view())
+        write(mut out, "$case/variance", y.variance.view())
+        write(mut out, "$case/saved", g.value(g.batch_norm_saved(x, y.mean.view(), y.variance.view(), epsilon)?)?)
+        slopes(mut out, all, case, mut g, y.value, ["x"], [x])?
+        i += 1
+    }
+
+    // Two heads with the weights of torch.nn.MultiheadAttention.
+    let g = hematite.Graph.new<T>()
+    let x = g.input(read<T>(all, "heads/x")?.view())
+    let w: Vec<hematite.Node> = []
+    for name in ["wq", "wk", "wv", "wo"] { w.push(g.input(read<T>(all, "heads/$name")?.view())) }
+    let q = g.einsum("bte,ehd->bhtd", [x, w[0]])?
+    let k = g.einsum("bte,ehd->bhtd", [x, w[1]])?
+    let v = g.einsum("bte,ehd->bhtd", [x, w[2]])?
+    let mask: Option<hematite.Mask> = .Some(hematite.Mask.causal(4)?)
+    let y = g.einsum("bhtd,ehd->bte", [g.attention(q, k, v, mask)?, w[3]])?
+    write(mut out, "heads/y", g.value(y)?)
+
+    // One training step of torch.nn.BatchNorm2d, and a later prediction.
+    let images = g.input(read<T>(all, "image/x")?.view())
+    let scale = g.input(read<T>(all, "image/scale")?.view())
+    let shift = g.input(read<T>(all, "image/shift")?.view())
+    let norm = g.batch_norm(images, [0, 2, 3])?
+    write(mut out, "image/y", g.value(g.add(g.mul(norm.value, scale)?, shift)?)?)
+    let mean = norm.mean.view().scale(0.1)?
+    let start = hematite.Tensor.full<T>([1, 3, 1, 1], hematite.Element.narrow<T>(0.9))?
+    let variance = norm.variance.view().scale(0.1)?.view().add(start.view())?
+    write(mut out, "image/mean", mean.view())
+    write(mut out, "image/variance", variance.view())
+    let later = g.input(read<T>(all, "image/later")?.view())
+    let ready = g.batch_norm_saved(later, mean.view(), variance.view())?
+    write(mut out, "image/later_y", g.value(g.add(g.mul(ready, scale)?, shift)?)?)
+}
+
+pub fn main() fails { std.sys.IoError, hematite.Error, blas.Error } {
+    provide { std.sys.Host, hematite.Portable } {
+        let bytes = std.sys.Stdio.read_all_bytes(16 * 1024 * 1024)?.into_vec()
+        let all = hematite.from_npz<f64>(bytes)?
+        let out: Vec<hematite.NamedTensor<f64>> = []
+        run<f64>(mut out, all)?
+        run<f32>(mut out, all)?
+        std.sys.Stdio.write_out(hematite.to_npz(out)?)?
+    }
+}

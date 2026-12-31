@@ -1,0 +1,344 @@
+namespace hematite
+
+priv fn attended<T: Element + Copy + std.Storable>(q: View<T>, k: View<T>, v: View<T>, mask: Option<Mask>) -> Tensor<T> needs { blas.Blas } fails { Error, blas.Error } {
+    let g = Graph.new<T>()
+    let a = g.input(q)
+    let b = g.input(k)
+    let c = g.input(v)
+    g.value(g.attention(a, b, c, mask)?)?.to_tensor()
+}
+
+priv fn with_matrix(lead: [u64], rows: u64, columns: u64) -> Vec<u64> {
+    let out = lead.to_vec()
+    out.push(rows)
+    out.push(columns)
+    out
+}
+
+// Attention in f64, one number at a time. All leading axes are written out first.
+priv fn attention_loops<T: Element + Copy + std.Storable>(q: View<T>, k: View<T>, v: View<T>, mask: Option<Mask>, lead: [u64]) -> Tensor<f64> fails { Error } {
+    let places = q.shape()[q.rank() - 2]
+    let width = q.shape()[q.rank() - 1]
+    let others = k.shape()[k.rank() - 2]
+    let channels = v.shape()[v.rank() - 1]
+    let queries = q.broadcast_to(with_matrix(lead, places, width))?
+    let keys = k.broadcast_to(with_matrix(lead, others, width))?
+    let values = v.broadcast_to(with_matrix(lead, others, channels))?
+    let one = Tensor.scalar<f64>(1.0)
+    let zero = Tensor.scalar<f64>(0.0)
+    let flags = if mask is .Some(m) { m.where(one.view(), zero.view())? } else { one.view().to_tensor() }
+    let may = flags.view().broadcast_to(with_matrix(lead, places, others))?
+    let out: Vec<f64> = []
+    for n in 0..volume(lead)? {
+        for i in 0..places {
+            let parts: Vec<f64> = []
+            let top = std.f64.NEG_INFINITY
+            for j in 0..others {
+                let s = 0.0
+                for d in 0..width { s += Element.wide<T>(flat(queries, (n * places + i) * width + d)) * Element.wide<T>(flat(keys, (n * others + j) * width + d)) }
+                s /= width.to_f64().sqrt()
+                if flat(may, (n * places + i) * others + j) == 0.0 { s = std.f64.NEG_INFINITY }
+                top = top.maximum(s)
+                parts.push(s)
+            }
+            let sum = 0.0
+            for j in 0..others { parts[j] = if parts[j] == std.f64.NEG_INFINITY { 0.0 } else { (parts[j] - top).exp() }; sum += parts[j] }
+            for c in 0..channels {
+                let y = 0.0
+                for j in 0..others { if parts[j] > 0.0 { y += parts[j] / sum * Element.wide<T>(flat(values, (n * others + j) * channels + c)) } }
+                out.push(y)
+            }
+        }
+    }
+    Tensor.from_vec<f64>(with_matrix(lead, places, channels), out)?
+}
+
+priv fn random_lead(batch: u64, heads: u64, mut rng: std.rand.Rng) -> Vec<u64> {
+    match rng.range_u64(0, 5) { 0 => [batch, heads], 1 => [1, heads], 2 => [batch, 1], 3 => [heads], _ => [] }
+}
+
+priv fn random_attention<T: Element + Copy + std.Storable>(seed: u64) needs { blas.Blas } fails { Error, blas.Error } {
+    let rng = std.rand.seeded(seed)
+    let batch = rng.range_u64(1, 4)
+    let heads = rng.range_u64(1, 4)
+    let places = rng.range_u64(1, 5)
+    let others = rng.range_u64(0, 5)
+    let width = rng.range_u64(1, 4)
+    let channels = rng.range_u64(1, 4)
+    let q = random_lead(batch, heads, mut rng)
+    let k = random_lead(batch, heads, mut rng)
+    let v = random_lead(batch, heads, mut rng)
+    let scores = broadcast_shape(q, k)?
+    let lead = broadcast_shape(scores, v)?
+    q.push(places); q.push(width)
+    k.push(others); k.push(width)
+    v.push(others); v.push(channels)
+    let x = Tensor.normal<T>(q, mut rng)?
+    let y = Tensor.normal<T>(k, mut rng)?
+    let z = Tensor.normal<T>(v, mut rng)?
+    // Any axis of the mask may have length one, and leading axes may be missing.
+    let shape = scores.clone()
+    shape.push(places); shape.push(others)
+    for i in 0..shape.len() { if rng.unit() < 0.3 { shape[i] = 1 } }
+    let first = rng.range_u64(0, shape.len() + 1)
+    let dims = shape[first..].to_vec()
+    let flags: Vec<bool> = []
+    for _ in 0..volume(dims)? { flags.push(rng.unit() < 0.6) }
+    let mask: Option<Mask> = if rng.unit() < 0.2 { .None } else { .Some(Mask.from_vec(dims, flags)?) }
+    let got = attended(x.view(), y.view(), z.view(), mask)?
+    let want = attention_loops(x.view(), y.view(), z.view(), mask, lead)?
+    assert layer_distance(got.view().convert<T, f64>().view(), want.view()) < 64.0 * Element.precision<T>()
+}
+
+test "generated attention equals plain loops" (seed: u64, mut t: std.Tape) {
+    provide { Portable } {
+        random_attention<f64>(seed)?
+        random_attention<f32>(seed)?
+    }
+}
+
+priv fn known_attention<T: Element + Copy + std.Storable>(large: f64) needs { blas.Blas } fails { Error, blas.Error } {
+    // The scores are 0 and ln 3 after the division by sqrt(4), so the weights are 1/4 and 3/4.
+    let q = layer_table<T>([1, 4], [1.0, 0.0, 0.0, 0.0])?
+    let k = layer_table<T>([2, 4], [0.0, 5.0, 0.0, 0.0, 2.0 * 3.0f64.ln(), 7.0, 0.0, 0.0])?
+    let v = layer_table<T>([2, 1], [4.0, 8.0])?
+    assert layer_distance(attended(q.view(), k.view(), v.view(), .None)?.view(), layer_table<T>([1, 1], [7.0])?.view()) < 16.0 * Element.precision<T>()
+    // Far scores choose one value exactly, equal ones share, and nothing overflows.
+    let far = layer_table<T>([3, 1], [large, -large, 0.0])?
+    let keys = layer_table<T>([2, 1], [1.0, -1.0])?
+    assert same_scores(attended(far.view(), keys.view(), v.view(), .None)?.view(), layer_table<T>([3, 1], [4.0, 8.0, 6.0])?.view())
+    // The largest score is blocked.
+    let only: Option<Mask> = .Some(Mask.from_vec([1, 2], [false, true])?)
+    assert same_scores(attended(far.view(), keys.view(), v.view(), only)?.view(), layer_table<T>([3, 1], [8.0, 8.0, 8.0])?.view())
+}
+
+test "attention of known scores and of extreme scores" {
+    provide { Portable } {
+        known_attention<f64>(std.f64.MAX)?
+        known_attention<f32>(std.f32.MAX.to_f64())?
+    }
+}
+
+priv fn far_slopes<T: Element + Copy + std.Storable>() needs { blas.Blas } fails { Error, blas.Error } {
+    let g = Graph.new<T>()
+    let q = g.input(layer_table<T>([2, 1], [1.0e30, -1.0e30])?.view())
+    let k = g.input(layer_table<T>([3, 1], [1.0, -1.0, 0.5])?.view())
+    let v = g.input(layer_table<T>([3, 1], [4.0, 8.0, 2.0])?.view())
+    let mask: Option<Mask> = .Some(Mask.from_vec([2, 3], [false, true, true, true, true, true])?)
+    let y = g.attention(q, k, v, mask)?
+    assert same_scores(g.value(y)?, layer_table<T>([2, 1], [2.0, 8.0])?.view())
+    let slopes = g.gradient(total(mut g, y)?, [q, k, v])?
+    for n in slopes { assert g.value(n)?.is_finite().all() }
+    assert same_scores(g.value(slopes[0])?, Tensor.zeros<T>([2, 1])?.view())
+    assert layer_distance(g.value(slopes[2])?, layer_table<T>([3, 1], [0.0, 1.37, 1.0])?.view()) == 0.0
+}
+
+test "slopes of extreme scores are finite" {
+    provide { Portable } {
+        far_slopes<f64>()?
+        far_slopes<f32>()?
+    }
+}
+
+test "a query that may attend to nothing gives zeros and slope zero" {
+    provide { Portable } {
+        let rng = std.rand.seeded(8)
+        let g = Graph.new<f64>()
+        let q = g.input(Tensor.normal<f64>([2, 2, 3], mut rng)?.view())
+        let k = g.input(Tensor.normal<f64>([2, 4, 3], mut rng)?.view())
+        let v = g.input(Tensor.normal<f64>([2, 4, 2], mut rng)?.view())
+        // The second query of each batch is lost.
+        let mask: Option<Mask> = .Some(Mask.from_vec([2, 1], [true, false])?)
+        let y = g.attention(q, k, v, mask)?
+        let free = g.attention(q, k, v)?
+        let slopes = g.gradient(total(mut g, y)?, [q, k, v])?
+        let bends = g.gradient(total(mut g, slopes[0])?, [q, k, v])?
+        for b in 0i64..2 {
+            for c in 0i64..2 {
+                assert g.value(y)?.get([b, 0, c])? == g.value(free)?.get([b, 0, c])?
+                assert g.value(y)?.get([b, 1, c])?.to_bits() == 0
+            }
+            for d in 0i64..3 {
+                assert g.value(slopes[0])?.get([b, 0, d])? != 0.0
+                assert g.value(slopes[0])?.get([b, 1, d])? == 0.0
+                assert g.value(bends[0])?.get([b, 1, d])? == 0.0
+            }
+        }
+        for n in slopes { assert g.value(n)?.is_finite().all() }
+        for n in bends { assert g.value(n)?.is_finite().all() }
+    }
+}
+
+test "a hidden key may hold NaN, and other rows keep their slopes" {
+    provide { Portable } {
+        let nan = std.f64.NAN
+        let results: Vec<Tensor<f64>> = []
+        for hidden in [0.5f64, nan, std.f64.INFINITY] {
+            let g = Graph.new<f64>()
+            let q = g.input(layer_table<f64>([2, 2], [0.4, 1.0, -0.3, 0.6])?.view())
+            let k = g.input(layer_table<f64>([3, 2], [0.1, 0.2, hidden, hidden, 1.0, -0.5])?.view())
+            let v = g.input(layer_table<f64>([3, 1], [1.0, 2.0, 5.0])?.view())
+            let mask: Option<Mask> = .Some(Mask.from_vec([3], [true, false, true])?)
+            let y = g.attention(q, k, v, mask)?
+            let slopes = g.gradient(total(mut g, y)?, [q, k, v])?
+            let bend = g.gradient(total(mut g, slopes[0])?, [q])?
+            for n in [y, slopes[0], slopes[1], slopes[2], bend[0]] { results.push(g.value(n)?.to_tensor()) }
+        }
+        for i in 5..15 { assert same_scores(results[i].view(), results[i % 5].view()) }
+        assert results[1].view().is_finite().all()
+    }
+}
+
+test "the causal mask hides later places" {
+    let m = Mask.causal(3)?
+    assert m.as_slice() == [true, false, false, true, true, false, true, true, true]
+    assert m.shape() == [3, 3]
+    assert Mask.causal(0)?.len() == 0
+    let refused = false
+    try { let _ = Mask.causal(std.u64.MAX)? } catch { e => { refused = e == Error.ShapeOverflow } }
+    assert refused
+    provide { Portable } {
+        // A change of the last place reaches the last place only.
+        let rng = std.rand.seeded(9)
+        let x = Tensor.normal<f32>([2, 5, 3], mut rng)?
+        let mask: Option<Mask> = .Some(Mask.causal(5)?)
+        let before = attended(x.view(), x.view(), x.view(), mask)?
+        for b in 0i64..2 { x.set([b, 4, 1], 9.0)? }
+        let after = attended(x.view(), x.view(), x.view(), mask)?
+        let early = Slice { stop: .Some(4) }
+        assert same_scores(before.view().slice(1, early)?, after.view().slice(1, early)?)
+        assert !same_scores(before.view(), after.view())
+        // The first place can only read itself.
+        assert same_scores(after.view().select(1, 0)?, x.view().select(1, 0)?)
+    }
+}
+
+test "values of the identity give the weights" {
+    provide { Portable } {
+        let rng = std.rand.seeded(10)
+        let q = Tensor.normal<f64>([2, 3], mut rng)?
+        let k = Tensor.normal<f64>([4, 3], mut rng)?
+        let v = Tensor.normal<f64>([4, 2], mut rng)?
+        let weights = attended(q.view(), k.view(), Tensor.eye<f64>(4)?.view(), .None)?
+        let sums = weights.view().reduce_axis(1, .Sum)?
+        assert layer_distance(sums.view(), Tensor.ones<f64>([2])?.view()) < 1.0e-15
+        assert layer_distance(weights.view().matmul(v.view())?.view(), attended(q.view(), k.view(), v.view(), .None)?.view()) < 1.0e-15
+    }
+}
+
+test "attention without places, keys or width" {
+    provide { Portable } {
+        let shapes: Vec<Vec<u64>> = [[2, 0, 3], [2, 4, 3], [2, 4, 2], [2, 5, 3], [2, 0, 3], [2, 0, 2], [2, 5, 0], [2, 4, 0], [2, 4, 2]]
+        for case in 0..3 {
+            for masked in [false, true] {
+                let g = Graph.new<f32>()
+                let q = g.input(Tensor.ones<f32>(shapes[3 * case])?.view())
+                let k = g.input(Tensor.ones<f32>(shapes[3 * case + 1])?.view())
+                let v = g.input(Tensor.ones<f32>(shapes[3 * case + 2])?.view())
+                let mask: Option<Mask> = if masked { .Some(Mask.from_vec([1, 1], [true])?) } else { .None }
+                let y = g.attention(q, k, v, mask)?
+                assert g.value(y)?.shape() == [2, shapes[3 * case][1], 2]
+                // Without keys there is nothing to read. Without width all scores are equal.
+                let want = Tensor.full<f32>([2, shapes[3 * case][1], 2], if case == 1 { 0.0f32 } else { 1.0f32 })?
+                assert same_scores(g.value(y)?, want.view())
+                for s in g.gradient(g.sum(y)?, [q, k, v])? { assert g.value(s)?.is_finite().all() }
+            }
+        }
+    }
+}
+
+priv fn attention_refusal(mut g: Graph<f64>, q: Node, k: Node, v: Node, mask: Option<Mask>) -> Error needs { blas.Blas } fails { Error, blas.Error } {
+    try {
+        let _ = g.attention(q, k, v, mask)?
+        Error.NotOneValue { size: 0 }
+    } catch {
+        Error.Rank { expected, actual } => Error.Rank { expected, actual },
+        Error.Contraction { left, right } => Error.Contraction { left, right },
+        Error.Broadcast { axis, left, right } => Error.Broadcast { axis, left, right },
+        Error.UnknownNode => Error.UnknownNode,
+        _ => ?,
+    }
+}
+
+test "refused attention adds nothing to the graph" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let q = g.input(Tensor.ones<f64>([2, 3, 4])?.view())
+        let k = g.input(Tensor.ones<f64>([2, 5, 4])?.view())
+        let v = g.input(Tensor.ones<f64>([2, 5, 6])?.view())
+        let line = g.input(Tensor.ones<f64>([4])?.view())
+        let three = g.input(Tensor.ones<f64>([3, 5, 4])?.view())
+        let hits: Vec<Error> = []
+        let none: Option<Mask> = .None
+        hits.push(attention_refusal(mut g, q, Node { at: 99 }, v, none)?)
+        hits.push(attention_refusal(mut g, line, k, v, none)?)
+        hits.push(attention_refusal(mut g, q, k, line, none)?)
+        hits.push(attention_refusal(mut g, q, v, v, none)?)
+        hits.push(attention_refusal(mut g, q, k, q, none)?)
+        hits.push(attention_refusal(mut g, q, three, v, none)?)
+        for shape in [[3u64, 4], [5, 3]] {
+            let mask: Option<Mask> = .Some(Mask.from_vec(shape, Vec.filled(shape[0] * shape[1], true))?)
+            hits.push(attention_refusal(mut g, q, k, v, mask)?)
+        }
+        // A mask cannot add axes.
+        let deep: Option<Mask> = .Some(Mask.from_vec([1, 2, 3, 5], Vec.filled(30, true))?)
+        hits.push(attention_refusal(mut g, q, k, v, deep)?)
+        assert hits.len() == 9
+        assert hits[0] == Error.UnknownNode
+        assert hits[1] == (Error.Rank { expected: 2, actual: 1 }) && hits[2] == hits[1]
+        assert hits[3] == (Error.Contraction { left: 4, right: 6 })
+        assert hits[4] == (Error.Contraction { left: 5, right: 3 })
+        assert hits[5] == (Error.Broadcast { axis: 0, left: 2, right: 3 })
+        assert hits[6] == (Error.Broadcast { axis: 2, left: 4, right: 5 })
+        assert hits[7] == (Error.Broadcast { axis: 1, left: 5, right: 3 })
+        assert hits[8] == (Error.Rank { expected: 4, actual: 3 })
+        assert g.entries.len() == 5 && g.masks.len() == 0 && g.lists.len() == 0 && g.groups.len() == 0
+    }
+}
+
+// Ways to use attention on an input of shape [2, 3].
+priv fn use_attention<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: Node, way: u64) -> Node needs { blas.Blas } fails { Error, blas.Error } {
+    let none: Option<Mask> = .None
+    let k = constant(mut g, [2, 4, 3], [0.3, -0.5, 1.0, 0.8, 0.1, -0.2, -0.7, 0.4, 0.6, 0.2, 0.9, -1.1, 0.5, 0.5, -0.4, 1.2, 0.0, 0.3, -0.6, 0.7, 0.1, 0.9, -0.8, 0.2])?
+    let v = constant(mut g, [4, 2], [1.0, 0.2, -0.5, 0.7, 0.3, -1.0, 0.8, 0.4])?
+    match way {
+        // Queries, keys and values, each with broadcast leading axes.
+        0 => g.attention(x, k, v, none)?,
+        1 => g.attention(k, x, g.slice(v, 0, Slice { stop: .Some(2) })?, none)?,
+        2 => g.attention(g.slice(k, 1, Slice { stop: .Some(2) })?, g.slice(k, 1, Slice { start: .Some(2) })?, x, none)?,
+        // One array in all three places, with the causal mask.
+        3 => { let m: Option<Mask> = .Some(Mask.causal(2)?); g.attention(x, x, x, m)? },
+        // The second query is lost, and a key is hidden from the first.
+        4 => { let m: Option<Mask> = .Some(Mask.from_vec([2, 4], [true, false, true, true, false, false, false, false])?); g.attention(x, k, v, m)? },
+        // A mask for each batch, and two heads made from the input.
+        _ => {
+            let m: Option<Mask> = .Some(Mask.from_vec([2, 1, 1, 3], [true, true, false, false, true, true])?)
+            let rows = g.reshape(x, [1, 1, 3, 2])?
+            let both = g.concatenate([rows, g.mul(rows, rows)?], 1)?
+            let q = g.broadcast_to(both, [2, 2, 3, 2])?
+            g.attention(q, both, both, m)?
+        },
+    }
+}
+
+priv fn attention_errors<T: Element + Copy + std.Storable>(x: View<T>, way: u64) -> (f64, f64) needs { blas.Blas } fails { Error, blas.Error } {
+    let once = check_gradient(x, |mut g, n| total(mut g, use_attention(mut g, n, way)?)?)?
+    let twice = check_gradient(x, |mut g, n| {
+        let slopes = g.gradient(total(mut g, use_attention(mut g, n, way)?)?, [n])?
+        total(mut g, slopes[0])?
+    })?
+    (once.error, twice.error)
+}
+
+test "first and second derivatives of attention pass the checker in both types" {
+    provide { Portable } {
+        let x = Tensor.from_vec<f64>([2, 3], [0.6, 1.3, 0.8, 1.1, 0.7, 1.5])?
+        let single = x.view().convert<f64, f32>()
+        for way in 0..6 {
+            let (a, b) = attention_errors(x.view(), way)?
+            assert a < 1.0e-4 && b < 1.0e-4
+            let (c, d) = attention_errors(single.view(), way)?
+            assert c < 5.0e-2 && d < 5.0e-2
+        }
+    }
+}

@@ -38,7 +38,8 @@ passing test with the same name in
 | splitting lines of a CSV file and parsing each number | `Tensor.from_text<f64>(text, ',', 1)?` skips one header line, `x.to_text()?` writes | read and write a table as text |
 | a median or percentile that skips NaN | `x.nan_median()?`, `x.nan_quantile(0.9)?`. For each column, `x.nan_quantile_axis(0, 0.5)?` | median without missing values |
 | softmax over each row | `x.log_softmax()?.view().exp()`. For a loss use `x.cross_entropy(classes)?`, not the logarithm of a softmax | row probabilities |
-| attention: `s[i][j] += q[i][d] * k[j][d]`, a softmax of each row, then `y[i][d] += p[i][j] * v[j][d]`, with slopes | in a graph, `g.einsum("qd,kd->qk", [q, k])?`, `g.exp(g.log_softmax(s)?)?` and `g.einsum("qk,kd->qd", [p, v])?` | attention with gradients |
+| attention: `s[i][j] += q[i][d] * k[j][d]`, a softmax of each row, then `y[i][d] += p[i][j] * v[j][d]`, with slopes | in a graph, `g.attention(q, k, v)?`, which also divides the scores by the root of the width. Without that: `g.einsum("qd,kd->qk", [q, k])?`, `g.exp(g.log_softmax(s)?)?` and `g.einsum("qk,kd->qd", [p, v])?` | attention with gradients |
+| a running mean and variance beside batch normalization | in a graph, `g.batch_norm(x, [0])?` while training and `g.batch_norm_saved(x, mean, variance)?` afterwards. [Guide](TRAINING.md#use-batch-normalization) | batch normalization while training and afterwards |
 | slopes for a normalized input `(x[i][j] - mean[j]) / sd[j]` | in a graph, `g.div(g.sub(x, mean)?, g.stddev_axis(x, 0)?)?` | gradient of standardized columns |
 | filling an array from a random generator | `Tensor.normal(shape, mut rng)?` | repeatable random start |
 | a shuffled list of row numbers, cut into batches | `order = hematite.permutation(rows, mut rng)?`, then `x.take(0, order[at..end])?`. [Example](#shuffled-batches) | shuffled batches for training |

@@ -271,6 +271,16 @@ def letters():
     print(f"letters: held-out loss {loss:.3f} against {by_frequency:.3f} by letter frequency, identical scores after reload")
 
 
+def recall():
+    """The model with attention must answer nearly everything, and the one without it no more than a guess explains."""
+    got = run("recall")
+    if got["questions"] != 2000 or len(got["attention"]) != 3 or len(got["equal_weights"]) != 3:
+        raise AssertionError(f"incomplete report: {got}")
+    if min(got["attention"]) < 1950 or max(got["equal_weights"]) > 1000 or not 600 < got["most_frequent_digit"] < 1000:
+        raise AssertionError(f"attention made no clear difference: {got}")
+    print(f"recall: {got['attention']} of 2000 right with attention, {got['equal_weights']} with equal weights")
+
+
 if __name__ == "__main__":
     sensors()
     regression()
@@ -280,3 +290,4 @@ if __name__ == "__main__":
     network()
     images()
     letters()
+    recall()

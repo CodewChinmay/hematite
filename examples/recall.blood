@@ -1,0 +1,132 @@
+namespace examples.recall
+
+/// A question holds at most this many pairs. Shorter ones are filled up, and a mask hides the filling.
+pub const PAIRS: u64 = 8
+const LETTERS: u64 = 26
+const DIGITS: u64 = 10
+const HEADS: u64 = 2
+const BATCH: u64 = 64
+
+/// Questions such as "K3 B7 X1, what was B?". Row i has the letters and digits of its pairs, the letter to look up and its digit.
+pub struct Questions {
+    letters: Vec<i64>
+    digits: Vec<i64>
+    asked: Vec<i64>
+    answers: Vec<i64>
+    /// True where a pair is real, with shape `[questions, 1, 1, PAIRS]`: one flag for each pair, for all heads.
+    real: Option<hematite.Mask>
+}
+
+/// Draw questions with 2 to PAIRS pairs. The letters of a question differ, and its digits may repeat.
+pub fn draw(count: u64, mut rng: std.rand.Rng) -> Questions fails { hematite.Error } {
+    let letters: Vec<i64> = []
+    let digits: Vec<i64> = []
+    let asked: Vec<i64> = []
+    let answers: Vec<i64> = []
+    let real: Vec<bool> = []
+    for _ in 0..count {
+        let pairs = rng.range_u64(2, PAIRS + 1)
+        let order = hematite.permutation(LETTERS, mut rng)?
+        let chosen = rng.range_u64(0, pairs)
+        for i in 0..PAIRS {
+            let digit = rng.range_u64(0, DIGITS).to_i64()
+            letters.push(if i < pairs { order[i] } else { 0 })
+            digits.push(if i < pairs { digit } else { 0 })
+            real.push(i < pairs)
+            if i == chosen { asked.push(order[i]); answers.push(digit) }
+        }
+    }
+    let mask = hematite.Mask.from_vec([count, 1, 1, PAIRS], real)?
+    Questions { letters, digits, asked, answers, real: .Some(mask) }
+}
+
+/// Starting weights. `width` numbers describe a letter or a digit, and each head reads `width / HEADS` of them.
+pub fn initial<T: hematite.Element + Copy + std.Storable>(width: u64, mut rng: std.rand.Rng) -> Vec<hematite.NamedTensor<T>> fails { hematite.Error } {
+    let out: Vec<hematite.NamedTensor<T>> = []
+    let size = 1.0 / width.to_f64().sqrt()
+    for (name, rows) in [("letters", LETTERS), ("digits", DIGITS)] {
+        out.push(hematite.NamedTensor { name: name.clone(), value: hematite.Tensor.normal<T>([rows, width], mut rng)? })
+    }
+    for name in ["queries", "keys", "values", "join"] {
+        let value = hematite.Tensor.normal<f64>([width, HEADS, width / HEADS], mut rng)?.view().scale(size)?
+        out.push(hematite.NamedTensor { name: name.clone(), value: value.view().convert<f64, T>() })
+    }
+    out.push(hematite.NamedTensor { name: "output", value: hematite.Tensor.zeros<T>([width, DIGITS])? })
+    out
+}
+
+/// Ten scores for each question. With `look` false every pair counts the same, whatever the question asks.
+pub fn scores<T: hematite.Element + Copy + std.Storable>(mut g: hematite.Graph<T>, w: [hematite.Node], asked: Questions, look: bool) -> hematite.Node
+    needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let count = asked.asked.len()
+    let width = g.value(w[0])?.shape()[1]
+    let both = g.add(g.take(w[0], 0, asked.letters)?, g.take(w[1], 0, asked.digits)?)?
+    let pairs = g.reshape(both, [count, PAIRS, width])?
+    let question = g.reshape(g.take(w[0], 0, asked.asked)?, [count, 1, width])?
+
+    // Axes: b question, t place, e width, h head, d width of one head.
+    let q = g.einsum("bte,ehd->bhtd", [question, w[2]])?
+    let k = g.einsum("bte,ehd->bhtd", [pairs, w[3]])?
+    let v = g.einsum("bte,ehd->bhtd", [pairs, w[4]])?
+    if !look { q = g.scale(q, 0.0)? }
+    let read = g.einsum("bhtd,ehd->bte", [g.attention(q, k, v, asked.real)?, w[5]])?
+
+    g.matmul(g.reshape(read, [count, width])?, w[6])?
+}
+
+/// Train on new questions in every step.
+pub fn train(steps: u64, look: bool, mut rng: std.rand.Rng) -> Vec<hematite.NamedTensor<f32>> needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let weights = initial<f32>(32, mut rng)?
+    let adam = hematite.Adam.new(weights, 0.003)?
+    for _ in 0..steps {
+        let batch = draw(BATCH, mut rng)?
+        let g = hematite.Graph.new<f32>()
+        let w = g.inputs(weights)
+        let loss = g.cross_entropy(scores(mut g, w, batch, look)?, batch.answers)?
+        let slopes = g.gradient(loss, w)?
+        adam.step(mut weights, g.values(slopes)?)?
+    }
+    weights
+}
+
+/// How many questions get the right digit.
+pub fn right(weights: [hematite.NamedTensor<f32>], asked: Questions, look: bool) -> u64 needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let g = hematite.Graph.new<f32>()
+    let w = g.inputs(weights)
+    let best = g.value(scores(mut g, w, asked, look)?)?.argmax_axis(1)?
+    let count: u64 = 0
+    for i in 0..asked.answers.len() { if best.as_slice()[i].to_i64() == asked.answers[i] { count += 1 } }
+    count
+}
+
+// Right answers of someone who names the most frequent digit of the list and ignores the question.
+fn by_frequency(asked: Questions) -> u64 {
+    let count: u64 = 0
+    let .Some(real) = asked.real else { return 0 }
+    for i in 0..asked.answers.len() {
+        let seen: Vec<u64> = Vec.filled(DIGITS, 0)
+        for j in i * PAIRS..(i + 1) * PAIRS { if real.as_slice()[j] { seen[asked.digits[j].to_u64()] += 1 } }
+        let best: u64 = 0
+        for d in 1..DIGITS { if seen[d] > seen[best] { best = d } }
+        if best.to_i64() == asked.answers[i] { count += 1 }
+    }
+    count
+}
+
+pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError } {
+    provide { std.sys.Host, hematite.Portable } {
+        // The test questions have a generator of their own, apart from the training questions.
+        let hidden = std.rand.seeded(1000)
+        let exam = draw(2000, mut hidden)?
+        std.sys.Stdio.write_out("{\"questions\":2000,\"most_frequent_digit\":${by_frequency(exam)}")?
+        for (name, look) in [("equal_weights", false), ("attention", true)] {
+            let counts: Vec<u64> = []
+            for seed in 1..4 {
+                let rng = std.rand.seeded(seed)
+                counts.push(right(train(600, look, mut rng)?, exam, look)?)
+            }
+            std.sys.Stdio.write_out(",\"$name\":$counts")?
+        }
+        std.sys.Stdio.write_out("}\n")?
+    }
+}

@@ -6,7 +6,7 @@ public items comes from the compiler, and is checked against the source text so
 that a change in the compiler's output cannot make this pass by finding nothing.
 
 Every Blood snippet in docs/TRAINING.md must be a run of whole lines from examples/letters,
-which `make examples` compiles and runs. Only the indentation may differ.
+examples/recall.blood or the cookbook tests, which `make verify` compiles and runs. Only the indentation may differ.
 
 No tracked file may hold the conflict markers of an unfinished merge.
 """
@@ -47,8 +47,9 @@ def untested_snippets():
     snippets = [s.splitlines() for s in re.findall(r"^```blood\n(.*?)^```$", guide, re.S | re.M)]
     if not snippets:
         sys.exit("docs/TRAINING.md has no Blood snippets")
-    code = [p.read_text(encoding="utf-8").splitlines() for p in sorted(Path("examples/letters").glob("*.blood"))]
-    return ["docs/TRAINING.md: not in examples/letters: " + s[0] for s in snippets
+    paths = [*sorted(Path("examples/letters").glob("*.blood")), Path("examples/recall.blood"), Path("examples/cookbook_tests.blood")]
+    code = [p.read_text(encoding="utf-8").splitlines() for p in paths]
+    return ["docs/TRAINING.md: not in the examples: " + s[0] for s in snippets
             if not any(unindented(lines[i:i + len(s)]) == unindented(s) for lines in code for i in range(len(lines)))]
 
 

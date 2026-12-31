@@ -1,0 +1,45 @@
+namespace examples.recall_tests
+
+test "every gradient of the attention model matches finite differences" {
+    provide { hematite.Portable } {
+        let rng = std.rand.seeded(2)
+        let asked = examples.recall.draw(3, mut rng)?
+        let weights = examples.recall.initial<f64>(4, mut rng)?
+        // With an output of zeros no slope would reach the other weights.
+        weights[6].value = hematite.Tensor.normal<f64>([4, 10], mut rng)?
+        for i in 0..weights.len() {
+            let report = hematite.check_gradient(weights[i].value.view(), |mut g, x| {
+                let w = g.inputs(weights)
+                w[i] = x
+                g.cross_entropy(examples.recall.scores(mut g, w, asked, true)?, asked.answers)?
+            })?
+            assert report.error < 1.0e-4
+        }
+    }
+}
+
+test "hidden pairs do not change a score" {
+    provide { hematite.Portable } {
+        let rng = std.rand.seeded(3)
+        let asked = examples.recall.draw(20, mut rng)?
+        let weights = examples.recall.initial<f32>(8, mut rng)?
+        weights[6].value = hematite.Tensor.normal<f32>([8, 10], mut rng)?
+        let results: Vec<hematite.Tensor<f32>> = []
+        for look in [true, false, true, false] {
+            // Before the third run, write other letters and digits into the filling.
+            if results.len() == 2 {
+                let .Some(real) = asked.real else { fail hematite.Error.EmptyInput }
+                let changed: u64 = 0
+                for i in 0..real.len() { if !real.as_slice()[i] { asked.letters[i] = 7; asked.digits[i] = 9; changed += 1 } }
+                assert changed > 20
+            }
+            let g = hematite.Graph.new<f32>()
+            let w = g.inputs(weights)
+            let y = examples.recall.scores(mut g, w, asked, look)?
+            results.push(g.value(y)?.to_tensor())
+        }
+        assert results[0].as_slice() == results[2].as_slice()
+        assert results[1].as_slice() == results[3].as_slice()
+        assert results[0].as_slice() != results[1].as_slice()
+    }
+}
