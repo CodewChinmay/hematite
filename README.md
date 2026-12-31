@@ -9,7 +9,7 @@
 (ndarrays) for scientific computing, statistics, linear algebra and machine learning.**
 
 ```sh
-blood pkg add github:desboisGIT/hematite@v0.3.0
+blood pkg add github:desboisGIT/hematite@v0.4.0
 ```
 
 One command, tested on Blood 0.0.28. It needs no permissions, no C code and no edits to your manifest. Slices and transposes are
@@ -21,10 +21,11 @@ views that copy nothing, and a wrong shape is an error your program can handle, 
 | Mean, standard deviation, correlation | `x.reduce_axis(0, .Mean)?`, `x.stddev_axis(0, 1)?`, `x.correlation()?` |
 | Least squares, linear systems, SVD | `a.least_squares(b)?.x`, `a.solve(b)?`, `a.svd()?` |
 | Slices, masks, argmax | `x.slice(0, hematite.Slice { step: 2 })?`, `x.compare(.Gt, limit)?`, `x.argmax_axis(1)?` |
+| Gradients of your own function | `g.gradient(loss, [weights])?` with a `hematite.Graph` |
 | Random arrays, `.npy` files | `Tensor.normal<f32>([2, 3], mut rng)?`, `Tensor.from_npy<f64>(bytes)?` |
 
-Hematite aims to be what NumPy is to Python, and in time what PyTorch is. Automatic differentiation works on `main` and comes in
-v0.4, then neural network layers. See [the roadmap](docs/ROADMAP.md).
+Hematite aims to be what NumPy is to Python, and in time what PyTorch is. Since v0.4 it computes gradients for you. Neural network
+layers and optimizers come next, in v0.5. See [the roadmap](docs/ROADMAP.md).
 
 <a href="docs/ROADMAP.md"><img src="site/roadmap.png" width="838" alt="Roadmap as a drill core: v0.1 arrays, v0.2 science, v0.3 f32 and linear algebra, v0.4 automatic differentiation, v0.5 neural networks, later GPU."></a>
 
@@ -44,11 +45,12 @@ network reads it in your browser. It was [trained and runs in Blood](examples/di
   Sums use Neumaier compensation.
 - Pick rows by position or mask, and write into slices.
 - Solve equations, fit least squares and factor matrices.
+- Get exact gradients of any order with `Graph`, and check them with `check_gradient`.
 - Multiply vectors, matrices and broadcast batches through Blood's BLAS
   service. Choose fast portable Blood or native Accelerate / OpenBLAS in the app.
 
-**Scope of v0.3** · Blood 0.0.28 is pre-alpha. Arrays live on the CPU. GPU and automatic
-differentiation are not in a release yet. Hematite checks shapes and values, accepts views and both element types, and
+**Scope of v0.4** · Blood 0.0.28 is pre-alpha. Arrays live on the CPU. There are no neural network layers, optimizers or
+GPU support yet. Hematite checks shapes and values, accepts views and both element types, and
 returns typed errors around solvers from [blood-numerics](https://github.com/gamenerds/blood-numerics), which it installs for you.
 That project also has packages for FFT, sorting, sparse matrices and other SciPy-style work.
 
@@ -59,7 +61,7 @@ that is ready for the example below:
 
 ```sh
 blood new examples && cd examples
-blood pkg add github:desboisGIT/hematite@v0.3.0
+blood pkg add github:desboisGIT/hematite@v0.4.0
 blood pkg add blas   # only for matrix products and covariance_blas
 ```
 
@@ -106,8 +108,20 @@ blood build --release digits.network.main -o build/network
 ./build/network examples/digits/data/digits.csv build/network-weights
 ```
 
-It uses automatic gradients from `Graph`, which is on `main` and not yet in v0.3.0. With v0.3.0 you write the gradients yourself,
-as in [the first version](examples/digits/train.blood).
+`Graph` records the calculation and gives every gradient, so you don't derive them by hand:
+
+```text
+let g = hematite.Graph.new<f64>()
+let x = g.input(inputs.view())
+let w = g.input(weights.view())
+let error = g.sub(g.matmul(x, w)?, g.input(targets.view()))?
+let loss = g.reduce(g.mul(error, error)?, .Mean)?
+let slopes = g.gradient(loss, [w])?
+let step = g.value(slopes[0])?
+```
+
+See [gradients in the API](docs/API.md#gradients) for every operation, and the [Gaussian process](examples/gaussian.blood) for a
+complete fitted model. You write the update rule yourself until v0.5.
 
 **Writing a machine learning or science library?** You can depend on Hematite without passing anything on to your users: it asks for no
 capabilities and no FFI. `View.from_slice` borrows your buffers and `into_vec` hands them back, so nothing locks you in, and

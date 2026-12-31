@@ -1,8 +1,9 @@
-/// `hematite`: f32 and f64 arrays on the CPU with borrowed strided views, broadcasting, math, statistics,
-/// reductions, linear algebra and matrix multiplication through `blas`. No FFI, no capabilities.
+/// `hematite`: NumPy-style arrays for machine learning and scientific computing. f32 and f64 tensors on the CPU
+/// with automatic differentiation, broadcasting, statistics, linear algebra and matrix multiplication through `blas`.
+/// Views borrow without copying. No FFI, no capabilities.
 Package {
     name: "hematite"
-    version: "0.3.0"
+    version: "0.4.0"
     caps: []
     deps: [
         Dep { name: "blas", source: .Blood }

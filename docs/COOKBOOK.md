@@ -4,7 +4,7 @@ Common f64 loops and the call that replaces each one. Every row has a
 passing test with the same name in
 [cookbook_tests.blood](../examples/cookbook_tests.blood). In the table `a`,
 `b` and `x` are views, from `tensor.view()` or
-`hematite.View.from_slice<f64>(shape, values)?`. Everything here works in v0.3.0.
+`hematite.View.from_slice<f64>(shape, values)?`. Everything here works in v0.4.0.
 
 | The loop computes | Use | Test |
 |---|---|---|
@@ -19,7 +19,7 @@ passing test with the same name in
 | `z[i][j] = (x[i][j] - mean[j]) / sd[j]` | subtract the means, then divide by `x.stddev_axis(0, 1, .Keep)?` | standardize columns |
 | the index of the largest value per row | `x.argmax_axis(1)?` | largest position in each row |
 | `if !x[i].is_finite() { 0.0 } else { x[i] }` | `x.is_finite().where(x, zero)?` | replace bad values |
-| `if x[i] > 0.0 { x[i] } else { 0.0 }` | `x.maximum(zero)?`, not in v0.3.0 | replace negative values with zero |
+| `if x[i] > 0.0 { x[i] } else { 0.0 }` | `x.maximum(zero)?` | replace negative values with zero |
 | `if x[i] > limit { n += 1 }` | `x.compare(.Gt, limit)?.count_true()` | count values above a limit |
 | `total += x[i]; t[i] = total` | `x.cumsum()?` | running total |
 | pairwise column covariances | `x.covariance()?`, or `covariance_blas()?` for speed | covariance of columns |
