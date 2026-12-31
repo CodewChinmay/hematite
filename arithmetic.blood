@@ -99,6 +99,18 @@ pub fn View.sub<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Ten
 pub fn View.mul<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } { combine(a, .Mul, b)? }
 /// Elementwise a / b in a new tensor. Shapes broadcast. Dividing by zero gives an infinity or NaN.
 pub fn View.div<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } { combine(a, .Div, b)? }
+/// Every element multiplied by one plain number, in a new tensor of the same shape. The result has the same bits as
+/// `mul` with a scalar tensor. For f32 the number is first rounded to the nearest f32, as a scalar tensor would hold it.
+pub fn View.scale<T: Element + Copy + std.Storable>(x: View<T>, by: f64) -> Tensor<T> fails { Error } {
+    let factor = Tensor.scalar<T>(Element.narrow<T>(by))
+    x.mul(factor.view())?
+}
+/// Every element plus one plain number, in a new tensor of the same shape. The result has the same bits as
+/// `add` with a scalar tensor. For f32 the number is first rounded to the nearest f32, as a scalar tensor would hold it.
+pub fn View.shift<T: Element + Copy + std.Storable>(x: View<T>, by: f64) -> Tensor<T> fails { Error } {
+    let offset = Tensor.scalar<T>(Element.narrow<T>(by))
+    x.add(offset.view())?
+}
 
 // Widening f32 is exact, so comparing in f64 returns one of the two inputs unchanged.
 priv fn larger<T: Element + Copy + std.Storable>(x: T, y: T) -> T { Element.narrow<T>(Element.wide<T>(x).maximum(Element.wide<T>(y))) }

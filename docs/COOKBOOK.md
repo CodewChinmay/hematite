@@ -10,7 +10,7 @@ passing test with the same name in
 |---|---|---|
 | `c[i][j] += a[i][l] * b[l][j]` | `a.matmul(b)?` | matrix product |
 | `y[i] += a[i][j] * x[j]` | `a.matmul(x)?` | matrix times vector |
-| `y[i] = x[i] * s` | `x.mul(hematite.Tensor.scalar(s).view())?` | scale every value |
+| `y[i] = x[i] * s` | `x.scale(s)?` | scale every value |
 | `y[i][j] = x[i][j] - mean[j]` | `x.sub(x.reduce_axis(0, .Mean, .Keep)?.view())?` | subtract column means |
 | a column gathered into a new Vec | `x.select(1, j)?` | one column without copying |
 | `d[i] = x[i + 1] - x[i]` | `x.diff()?` | differences between neighbours |

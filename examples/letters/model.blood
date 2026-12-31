@@ -28,7 +28,7 @@ pub fn batch(text: [i64], positions: [u64]) -> (Vec<i64>, Vec<i64>) {
 fn random<T: hematite.Element + Copy + std.Storable>(shape: [u64], size: f64, mut rng: std.rand.Rng) -> hematite.Tensor<T>
     fails { hematite.Error } {
     let values = hematite.Tensor.normal<f64>(shape, mut rng)?
-    values.view().mul(hematite.Tensor.scalar<f64>(size).view())?.view().convert<f64, T>()
+    values.view().scale(size)?.view().convert<f64, T>()
 }
 
 /// Starting weights for a hidden layer of `width` values.

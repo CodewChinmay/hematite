@@ -37,7 +37,7 @@ hematite.NamedTensor { name: "hidden", value: random<T>([inputs, width], (2.0 / 
 
 ```blood
 let values = hematite.Tensor.normal<f64>(shape, mut rng)?
-values.view().mul(hematite.Tensor.scalar<f64>(size).view())?.view().convert<f64, T>()
+values.view().scale(size)?.view().convert<f64, T>()
 ```
 
 For a layer followed by `relu`, sqrt(2 / inputs) is a common size. The generator comes from `std.rand.seeded(seed)`, so

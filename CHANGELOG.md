@@ -28,6 +28,8 @@ all take the same list. Start with [a small complete program](README.md#train-a-
 
 **Arrays**
 
+- `scale` and `shift` multiply an array by a plain number or add one to it, for arrays and graphs. Contributed by
+  [Saksham576](https://github.com/Saksham576) in [#101](https://github.com/desboisGIT/hematite/pull/101).
 - `Tensor.apply` updates an array in place, like `x += y` in NumPy. It adds, subtracts, multiplies or divides and allocates nothing.
 - `exp` computes four values at a time and has a stated error limit of one unit in the last place.
   See [the method and the timings](docs/ENGINEERING.md#2026-12-31--four-exponentials-at-a-time-41).

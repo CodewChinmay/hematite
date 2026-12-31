@@ -1252,7 +1252,7 @@ The system Python lacked NumPy. With the Blood project's Python on PATH,
 - **The header of the skill was not valid YAML.** Its description held a colon and was not quoted, so a strict parser refused the file. It is now quoted.
 - **Tested snippets.** The gradient snippets in the README and the skill were marked as text, and nothing compiled them. Both pages now show
   [one complete program](../examples/xor.blood) instead. `make examples` compares both pages with the source and runs it, and `make consumer` runs it as a dependent project.
-- **Public functions.** `blood map` lists 22 new functions and no changed or removed signature since v0.4.0.
+- **Public functions.** `blood map` lists 26 new functions and no changed or removed signature since v0.4.0.
 - **Old programs.** Ten v0.4.0 example programs compile without edits. Eight give the same output and weights, bit for bit. The decay fit changes in the last digit of its RMSE
   and the Gaussian process fit around the 15th digit, both through `exp`.
 

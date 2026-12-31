@@ -327,3 +327,67 @@ test "in-place arithmetic allocates nothing for every layout" {
     check_apply_heap<f64>()?
     check_apply_heap<f32>()?
 }
+
+test "scale and shift match a scalar tensor bit for bit" {
+    let a = Tensor.from_vec<f64>([5], [1.0, -2.0, -0.0, std.f64.INFINITY, std.f64.NAN])?
+    let scaled = a.view().scale(-0.5)?
+    let by_hand = a.view().mul(Tensor.scalar<f64>(-0.5).view())?
+    let shifted = a.view().shift(0.25)?
+    let shifted_by_hand = a.view().add(Tensor.scalar<f64>(0.25).view())?
+    for i in 0..a.len() {
+        assert scaled.as_slice()[i].to_bits() == by_hand.as_slice()[i].to_bits()
+        assert shifted.as_slice()[i].to_bits() == shifted_by_hand.as_slice()[i].to_bits()
+    }
+    assert scaled.get([3])? == std.f64.NEG_INFINITY
+    assert scaled.get([4])?.is_nan()
+    assert shifted.get([3])? == std.f64.INFINITY
+    assert shifted.get([4])?.is_nan()
+    let b = Tensor.from_vec<f32>([5], [1.0, -2.0, -0.0, std.f32.INFINITY, std.f32.NAN])?
+    let scaled32 = b.view().scale(0.1)?
+    let by_hand32 = b.view().mul(Tensor.scalar<f32>(0.1).view())?
+    let shifted32 = b.view().shift(0.1)?
+    let shifted_by_hand32 = b.view().add(Tensor.scalar<f32>(0.1).view())?
+    for i in 0..b.len() {
+        assert scaled32.as_slice()[i].to_bits() == by_hand32.as_slice()[i].to_bits()
+        assert shifted32.as_slice()[i].to_bits() == shifted_by_hand32.as_slice()[i].to_bits()
+    }
+    assert scaled32.get([3])? == std.f32.INFINITY
+    assert scaled32.get([4])?.is_nan()
+    assert shifted32.get([3])? == std.f32.INFINITY
+    assert shifted32.get([4])?.is_nan()
+}
+
+test "scale and shift keep empty and strided shapes" {
+    let none = Tensor.zeros<f64>([0, 3])?
+    assert none.view().scale(2.0)?.shape() == [0, 3]
+    assert none.view().shift(2.0)?.is_empty()
+    let base = Tensor.from_vec<f64>([5], [1.0, 99.0, 2.0, 99.0, 3.0])?
+    let strided = base.view().slice(0, Slice { step: 2 })?
+    assert strided.scale(10.0)?.into_vec() == [10.0, 20.0, 30.0]
+    assert strided.shift(0.5)?.into_vec() == [1.5, 2.5, 3.5]
+    let square = Tensor.from_vec<f64>([2, 2], [1.0, 2.0, 3.0, 4.0])?
+    let turned = square.view().transpose()?
+    assert turned.scale(-1.0)?.into_vec() == [-1.0, -3.0, -2.0, -4.0]
+}
+
+test "scale and shift round the number to f32 before the arithmetic" {
+    // Distinguishing cases: computing in f64 and rounding once at the end
+    // would give 0.8999999761581421 for the scale and a small negative
+    // number for the shift, so these pin the narrow-first order.
+    let nine = Tensor.from_vec<f32>([1], [9.0])?
+    let scaled = nine.view().scale(0.1)?
+    assert Element.wide<f32>(scaled.get([0])?) == 0.9000000357627869
+    let negative = Tensor.from_vec<f32>([1], [-0.1])?
+    let shifted = negative.view().shift(0.1)?
+    assert shifted.get([0])?.to_bits() == 0
+}
+
+test "scale and shift keep reversed and negative-stride order" {
+    let base = Tensor.from_vec<f64>([5], [1.0, 2.0, 3.0, 4.0, 5.0])?
+    let backwards = base.view().slice(0, Slice { step: -1 })?
+    assert backwards.scale(10.0)?.into_vec() == [50.0, 40.0, 30.0, 20.0, 10.0]
+    assert backwards.shift(0.5)?.into_vec() == [5.5, 4.5, 3.5, 2.5, 1.5]
+    let every_other = base.view().slice(0, Slice { step: -2 })?
+    assert every_other.scale(-1.0)?.into_vec() == [-5.0, -3.0, -1.0]
+    assert every_other.shift(1.0)?.into_vec() == [6.0, 4.0, 2.0]
+}

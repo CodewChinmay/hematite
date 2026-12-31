@@ -29,7 +29,7 @@ namespace demo
 
 /// Predictions x * w + bias, for x of shape [rows, features] and w of shape [features].
 fn predict(x: hematite.View<f64>, w: hematite.View<f64>, bias: f64) -> hematite.Tensor<f64> needs { blas.Blas } fails { hematite.Error, blas.Error } {
-    x.matmul(w)?.view().add(hematite.Tensor.scalar<f64>(bias).view())?
+    x.matmul(w)?.view().shift(bias)?
 }
 
 pub fn main() fails { hematite.Error, blas.Error } {
@@ -142,6 +142,7 @@ Use another package for broader SciPy-style routines
 
 | Need | Call |
 |---|---|
+| Multiply by a plain number, or add one | `x.scale(0.5)?`, `x.shift(1.0)?`, also on `g` |
 | Math on every value | `x.sqrt()`, `x.exp()`, `x.log()`, `x.pow(2.0)`, `x.abs()`, `x.clip(0.0, 1.0)?` |
 | Column means that broadcast back | `x.reduce_axis(0, .Mean, .Keep)?` |
 | Spread per column, sample estimate | `x.stddev_axis(0, 1)?`, `x.variance_axis(0, 1)?` |

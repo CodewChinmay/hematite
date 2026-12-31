@@ -23,8 +23,7 @@ test "matrix times vector" {
 
 test "scale every value" {
     let x = hematite.Tensor.from_vec<f64>([3], [1.0, 2.0, 3.0])?
-    let half = hematite.Tensor.scalar<f64>(0.5)
-    assert x.view().mul(half.view())?.as_slice() == [0.5, 1.0, 1.5]
+    assert x.view().scale(0.5)?.as_slice() == [0.5, 1.0, 1.5]
 }
 
 test "subtract column means" {
