@@ -26,6 +26,7 @@ extended: | build
 check: check-docs check-lint check-debug check-release check-guard check-seeds check-exp
 
 # Public functions and types need a description, and functions a place in docs/API.md.
+# Snippets in docs/TRAINING.md must be copies of code in examples/letters.
 check-docs:
 	$(PYTHON) validation/documented.py
 
@@ -71,6 +72,9 @@ examples: | build
 	blood build --release --frozen digits.network.main -o build/network
 	blood build --release --frozen images.train.main -o build/train-images
 	blood build --release --frozen images.predict.main -o build/predict-images
+	blood test --release --frozen letters.letters_tests
+	blood build --release --frozen letters.train.main -o build/train-letters
+	blood build --release --frozen letters.generate.main -o build/generate-letters
 	$(PYTHON) validation/apps.py
 
 .PHONY: compare-arrays compare-numerics compare-migration

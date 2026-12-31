@@ -1,0 +1,9 @@
+/// `letters`: a small next-letter model trained and run with Hematite.
+Package {
+    name: "letters"
+    entry: "letters.train"
+    deps: [
+        Dep { name: "hematite" }
+        Dep { name: "blas", source: .Blood }
+    ]
+}

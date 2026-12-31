@@ -121,7 +121,7 @@ let step = g.value(slopes[0])?
 ```
 
 See [gradients in the API](docs/API.md#gradients) for every operation, and the [Gaussian process](examples/gaussian.blood) for a
-complete fitted model. You write the update rule yourself until v0.5.
+complete fitted model. You write the update rule yourself until v0.5. [Train a network](docs/TRAINING.md) shows what v0.5 adds.
 
 **Writing a machine learning or science library?** You can depend on Hematite without passing anything on to your users: it asks for no
 capabilities and no FFI. `View.from_slice` borrows your buffers and `into_vec` hands them back, so nothing locks you in, and
@@ -165,6 +165,7 @@ These programs show the library at work.
 | [Decay](examples/decay.blood) | Fits an exponential decay to noisy measurements and reports the error |
 | [Gaussian process](examples/gaussian.blood) | Fits a smooth curve with its uncertainty, using automatic gradients through `cholesky` and `solve` |
 | [Convolutional digit reader](examples/images) | Trains with Adam, saves weights and checks every score after loading them in another program |
+| [Next letter](examples/letters) | Trains a small text model, saves its weights and writes new text in another program |
 | [Heat](examples/heat.blood) | Simulates heat spreading over a two-dimensional plate |
 
 ```sh

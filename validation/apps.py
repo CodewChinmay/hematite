@@ -241,6 +241,36 @@ def images():
         print(f"images: {correct}/237 validation digits, identical scores after reload")
 
 
+
+def letters():
+    """Train briefly, reload the weights in the other program and compute the losses again."""
+    alphabet = "\n !\"'(),-.:;?abcdefghijklmnopqrstuvwxyz"
+    path = "examples/letters/alice.txt"
+    text = np.array([alphabet.index(c) for c in Path(path).read_text(encoding="ascii").lower()])
+    cut = len(text) * 9 // 10
+    answers = text[cut + 8:]
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        got = json.loads(subprocess.check_output(["build/train-letters", path, folder, "1", "300"], timeout=30))
+        story = subprocess.check_output(["build/generate-letters", path, folder / "model.safetensors",
+                                         folder / "reload.npy", "7", "50"], timeout=30, text=True)
+        if (folder / "scores.npy").read_bytes() != (folder / "reload.npy").read_bytes():
+            raise AssertionError("reloaded scores differ")
+        y = np.load(folder / "scores.npy")
+    if y.shape != (len(answers), len(alphabet)) or y.dtype != np.float32 or got["letters"] != len(answers):
+        raise AssertionError("invalid letter scores")
+    y = y.astype(np.float64)
+    top = y.max(axis=1)
+    loss = (np.log(np.exp(y - top[:, None]).sum(axis=1)) + top - y[np.arange(len(y)), answers]).mean()
+    counts = np.bincount(text[:cut], minlength=len(alphabet)) + 1
+    by_frequency = -np.log(counts / counts.sum())[answers].mean()
+    np.testing.assert_allclose(got["after"], loss, rtol=1e-6)
+    np.testing.assert_allclose(got["by_frequency"], by_frequency, rtol=1e-12)
+    if not loss < by_frequency - 0.3 or len(story) != len("Alice was ") + 50 + 1:
+        raise AssertionError(f"the letter model did not learn: {got}, {story!r}")
+    print(f"letters: held-out loss {loss:.3f} against {by_frequency:.3f} by letter frequency, identical scores after reload")
+
+
 if __name__ == "__main__":
     sensors()
     regression()
@@ -249,3 +279,4 @@ if __name__ == "__main__":
     heat()
     network()
     images()
+    letters()
