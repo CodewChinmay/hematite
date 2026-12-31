@@ -128,3 +128,18 @@ def scientific_cases(seed, rounds):
             if want[5] != math.pow(-math.inf, e):
                 raise AssertionError("independent power references disagree for -inf")
             yield case("pow", special, want, operand(e), check="ieee")
+
+    # Random, tied and sorted groups. These cases come last, so that the ones above keep their random values.
+    for i in range(rounds):
+        rank = 1 + choose(3)
+        a = view([1 + choose(9) for _ in range(rank)])
+        axis, keep = choose(2 * rank) - rank, bool(choose(2))
+        if i % 3 == 1:
+            a = operand(rng.integers(1, 5, a[1].shape))
+        elif i % 3 == 2:
+            a = operand(np.sort(rng.normal(size=a[1].shape), axis=axis))
+        x = a[1]
+        for q in ([0., 0.25, 0.5, 1.][choose(4)], rng.uniform()):
+            yield case("quantile", a, np.quantile(x, q), operand(q))
+            yield case("quantile_axis", a, np.quantile(x, q, axis=axis, keepdims=keep), operand(q), axis=axis, keep=keep)
+        yield case("median", a, np.median(x), check="close")
