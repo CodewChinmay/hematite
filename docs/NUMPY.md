@@ -125,7 +125,11 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 
 | Rank | NumPy | Hematite | Differences and limits |
 |---:|---|---|---|
-| 16 | `np.unique(x)` | [Roadmap](ROADMAP.md#v07-more-kinds-of-data) | Distinct values are part of v0.7. |
+| 16 | `np.unique(x)` | `x.unique()` | Sorted. One NaN, at the end. Both zeros give +0. For counts, `x.unique_counts()`. |
+| – | `np.isin(x, y)` | `x.isin(y)` | Returns a Mask. NaN is never found. |
+| – | `np.intersect1d(x, y)` | `x.intersect1d(y)` | Sorted. Never holds NaN. |
+| – | `np.union1d(x, y)` | `x.union1d(y)` | Sorted. At most one NaN. |
+| – | `np.setdiff1d(x, y)` | `x.setdiff1d(y)` | Sorted. Keeps a NaN of `x`. |
 | 17 | `np.any(m)` | `m.any()` | Whole mask. False when empty. |
 | 22 | `np.isnan(z)` | `z.is_nan()` | Returns a Mask. |
 | 25 | `np.all(m)` | `m.all()` | Whole mask. True when empty. |
@@ -148,6 +152,7 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 | 8 | `np.sum(a)` | `a.sum()` | Compensated in f64. f32 adds in f64. Empty sum is +0. |
 | 20 | `np.max(a)` | `a.reduce(.Max)?` | NaN propagates. Prefers +0. Empty input gives an error. |
 | 21 | `np.mean(a)` | `a.reduce(.Mean)?` | As `sum`. Empty input gives an error instead of a warning and NaN. |
+| – | `np.histogram(a, 3)[1]` | `a.histogram(3)?.edges` | `.counts` holds the counts. With your own edges, `histogram_edges`. |
 | 27 | `np.diff(b)` | `b.diff()?` | First differences along the last axis. |
 | 29 | `np.cumsum(b, axis=-1)` | `b.cumsum()?` | Compensated. NumPy flattens by default. |
 | 36 | `np.min(a)` | `a.reduce(.Min)?` | NaN propagates. Prefers -0. Empty input gives an error. |

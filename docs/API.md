@@ -387,6 +387,46 @@ An empty group returns `.EmptyReduction`.
 `v.diff(axis)?` subtracts each value from the next. `v.cumsum(axis)?` gives
 compensated running totals of the same shape. Both default to the last axis.
 
+## Unique values and sets
+
+These look at all values of an array, whatever its shape, and none of them can fail. Except for `isin`, the result has one axis, smallest value first.
+The two arrays need not have the same shape.
+
+| Call | Result |
+|---|---|
+| `v.unique()` | Each value once |
+| `v.unique_counts()` | A `hematite.UniqueCounts` with `values`, as from `unique`, and `counts`, a `hematite.Indices` that says how often each occurs |
+| `a.intersect1d(b)` | Each value that is in both |
+| `a.union1d(b)` | Each value that is in at least one of them |
+| `a.setdiff1d(b)` | Each value of `a` that is not in `b` |
+| `a.isin(b)` | A `Mask` with the shape of `a`, true where the value is anywhere in `b` |
+
+- **NaN.** Within one array all NaNs count as one value, which comes last. Between two arrays a NaN equals nothing: `intersect1d` never returns one,
+  `isin` is false for it, and `setdiff1d` keeps the NaN of `a` even if `b` has one. `union1d` returns one NaN. These are the rules of NumPy.
+- **Zeros.** -0 and +0 are one value. The result holds +0. NumPy may return either.
+- Values must be exactly equal. Results of calculations can differ in the last digit, so in f64 `0.1 + 0.2` and `0.3` are two values.
+
+## Histograms
+
+`v.histogram(bins, range)?` counts the values in bins of equal width, and `v.histogram_edges(edges)?` in bins that you choose. Both return a
+`hematite.Histogram` with `counts`, a `hematite.Indices`, and `edges`, a tensor with one value more than there are bins.
+
+```blood
+let h = v.histogram(20)?
+let fixed = v.histogram(4, .Some((0.0, 1.0)))?
+let own = v.histogram_edges([0.0, 1.0, 10.0, 100.0])?
+```
+
+- `bins` is 10 unless you give it. Without a range the bins run from the smallest to the largest value.
+- Bin i holds the values from edge i up to, but not including, edge i + 1. The last bin includes its right edge. The returned edges always decide,
+  also for a value that lies exactly on an edge.
+- Values outside the bins and NaNs are not counted.
+- If the two ends are equal, they move by 0.5 to each side. Without a range, an empty array has bins from 0 to 1.
+- Edges are computed in f64 and rounded once, so the last digits can differ from NumPy. A range may be wider than the largest number, which NumPy refuses.
+- Your own edges may repeat and may be infinite.
+- `.Length`: zero bins, or fewer than two edges. `.NotFinite`: no range, and NaN or infinity among the values. `.InvalidBounds`: a reversed or
+  nonfinite range, edges that decrease or are NaN, or so many bins that two edges would be the same number.
+
 ## NumPy files
 
 `Tensor.from_npy(bytes)?` reads one array and `v.to_npy()?` writes one. The
@@ -792,7 +832,7 @@ A project that also uses its `linalg` package directly must pick the same versio
 | `hematite.Error` variant | Check |
 |---|---|
 | `.ShapeOverflow` | Capacity of the requested shape, including nonzero dimensions of empty shapes |
-| `.Length` | Expected and actual element counts for a shape, or numbers of weights or gradients for an optimizer |
+| `.Length` | Expected and actual element counts for a shape, no bins or fewer than two edges for a histogram, or numbers of weights or gradients for an optimizer |
 | `.Rank` | Number of indices, minimum matrix rank, target broadcast rank or axes of `layer_norm` |
 | `.Axis`, `.Index` | Signed axis or coordinate outside its domain |
 | `.Permutation`, `.ZeroStep` | Repeated, missing or invalid axis, a zero slice step, or a zero stride in `conv2d`, `max_pool2d` or `mean_pool2d` |
@@ -804,12 +844,12 @@ A project that also uses its `linalg` package directly must pick the same versio
 | `.WindowSize` | A filter without rows or columns, or larger than the padded image, or a pool of size zero or larger than the image, with the image axis and both sizes |
 | `.MaskShape` | A mask whose shape differs from the view it selects from |
 | `.NotSquare`, `.RightSide` | A matrix that must be square, or a right-hand side with the wrong number of rows |
-| `.NotFinite` | NaN or infinity given to a solver, in the input or loss of `check_gradient`, or in a gradient given to an optimizer |
+| `.NotFinite` | NaN or infinity given to a solver, to `histogram` without a range, in the input or loss of `check_gradient`, or in a gradient given to an optimizer |
 | `.Singular`, `.NotPositiveDefinite`, `.NotConverged` | No unique solution, an unsuitable Cholesky input, or an iteration that did not settle |
 | `.UnknownNode`, `.NotOneValue` | A node that the graph does not have, or a loss that holds more or less than one value |
 | `.EmptyInput`, `.JoinShape` | Joining no arrays or checking a gradient at an empty input, or joining arrays whose other axes differ |
 | `.NotSingleton` | Squeezing an axis whose size is not one |
-| `.InvalidBounds` | NaN or reversed bounds in `clip`, a nonfinite end in `linspace`, a negative or NaN tolerance, an optimizer setting outside its range, or a setting of `layer_norm` or `dropout` outside its range |
+| `.InvalidBounds` | NaN or reversed bounds in `clip`, a nonfinite end in `linspace`, a range or edges that a histogram cannot use, a negative or NaN tolerance, an optimizer setting outside its range, or a setting of `layer_norm` or `dropout` outside its range |
 | `.DegreesOfFreedom` | Too few samples for the requested `ddof` |
 | `.InvalidNpy`, `.UnsupportedNpy` | Damaged NumPy data, or a valid format this version does not read |
 | `.InvalidNpz`, `.UnsupportedNpz` | A damaged NPZ archive or names that it cannot hold, or an archive with encryption, another compression or too many bytes |

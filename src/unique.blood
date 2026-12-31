@@ -1,0 +1,247 @@
+namespace hematite
+
+/// Result of `unique_counts`.
+pub struct UniqueCounts<T> {
+    /// Each value once, smallest first, as from `unique`.
+    pub values: Tensor<T>
+    /// How often each value occurs, in the same order.
+    pub counts: Indices
+}
+
+// Every value becomes a whole number with the same order. Zeros of both signs share one number. All NaNs share another, above infinity.
+priv enum Keys { Double(Vec<u64>), Single(Vec<u32>) }
+
+const DOUBLE_SIGN: u64 = 0x8000000000000000
+const SINGLE_SIGN: u32 = 0x80000000
+const DOUBLE_NAN: u64 = 0xfff8000000000000
+const SINGLE_NAN: u32 = 0xffc00000
+
+@inline(always)
+priv fn double_key(x: f64) -> u64 {
+    // Adding zero turns -0 into +0.
+    let bits = (x + 0.0).to_bits()
+    if x != x { DOUBLE_NAN } else if bits >= DOUBLE_SIGN { ~bits } else { bits | DOUBLE_SIGN }
+}
+
+@inline(always)
+priv fn single_key(x: f32) -> u32 {
+    let bits = (x + 0.0f32).to_bits()
+    if x != x { SINGLE_NAN } else if bits >= SINGLE_SIGN { ~bits } else { bits | SINGLE_SIGN }
+}
+
+// One key for each value, in logical order.
+priv fn keys_of<T: Element + Copy + std.Storable>(v: View<T>) -> Keys {
+    let .Some(xs) = v.as_slice() else {
+        let copy = v.to_tensor()
+        return keys_of(copy.view())
+    }
+    match Element.values(xs) {
+        .Double(values) => {
+            let out: Vec<u64> = Vec.filled(values.len(), 0)
+            for i in 0..values.len() { out[i] = double_key(values[i]) }
+            .Double(out)
+        },
+        .Single(values) => {
+            let out: Vec<u32> = Vec.filled(values.len(), 0)
+            for i in 0..values.len() { out[i] = single_key(values[i]) }
+            .Single(out)
+        },
+    }
+}
+
+// The values behind the keys, as one axis.
+priv fn from_keys<T: Element + Copy + std.Storable>(keys: Keys) -> Tensor<T> {
+    let data = match keys {
+        .Double(ks) => {
+            let out = Vec.with_capacity<f64>(ks.len())
+            for k in ks { out.push(std.f64.from_bits(if k >= DOUBLE_SIGN { k ^ DOUBLE_SIGN } else { ~k })) }
+            Element.release<T>(Buffer { double: out, single: [] })
+        },
+        .Single(ks) => {
+            let out = Vec.with_capacity<f32>(ks.len())
+            for k in ks { out.push(std.f32.from_bits(if k >= SINGLE_SIGN { k ^ SINGLE_SIGN } else { ~k })) }
+            Element.release<T>(Buffer { double: [], single: out })
+        },
+    }
+    Tensor { dims: [data.len()], data }
+}
+
+// Move the first of each run of equal keys to the front and return how many there are.
+// The write happens every time, so that random input costs no wrong guesses.
+priv fn drop_repeats<K: Copy + std.Storable + std.Eq>(mut ks: [K]) -> u64 {
+    if ks.is_empty() { return 0 }
+    let kept: u64 = 1
+    let previous = ks[0]
+    for i in 1..ks.len() {
+        let k = ks[i]
+        ks[kept] = k
+        kept += if k != previous { 1 } else { 0 }
+        previous = k
+    }
+    kept
+}
+
+// As drop_repeats, but return the length of each run.
+priv fn count_repeats<K: Copy + std.Storable + std.Eq>(mut ks: [K]) -> Vec<u64> {
+    let counts: Vec<u64> = []
+    if ks.is_empty() { return counts }
+    let start: u64 = 0
+    let previous = ks[0]
+    for i in 1..ks.len() {
+        let k = ks[i]
+        if k != previous {
+            counts.push(i - start)
+            ks[counts.len()] = k
+            previous = k
+            start = i
+        }
+    }
+    counts.push(ks.len() - start)
+    counts
+}
+
+priv fn sorted_keys<T: Element + Copy + std.Storable>(v: View<T>) -> Keys {
+    match move keys_of(v) {
+        .Double(ks) => {
+            std.slice.sort_u64(mut ks)
+            .Double(ks)
+        },
+        .Single(ks) => {
+            std.slice.sort_u32(mut ks)
+            .Single(ks)
+        },
+    }
+}
+
+priv fn distinct_keys<T: Element + Copy + std.Storable>(v: View<T>) -> Keys {
+    match move sorted_keys(v) {
+        .Double(ks) => {
+            let kept = drop_repeats(mut ks)
+            ks.truncate(kept)
+            .Double(ks)
+        },
+        .Single(ks) => {
+            let kept = drop_repeats(mut ks)
+            ks.truncate(kept)
+            .Single(ks)
+        },
+    }
+}
+
+/// The distinct values of the whole array, smallest first, as one axis.
+/// All NaNs count as one value, which comes last. -0 and +0 are one value, returned as +0.
+pub fn View.unique<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { from_keys(distinct_keys(v)) }
+
+/// The distinct values as from `unique`, and how often each one occurs.
+pub fn View.unique_counts<T: Element + Copy + std.Storable>(v: View<T>) -> UniqueCounts<T> {
+    let (keys, counts): (Keys, Vec<u64>) = match move sorted_keys(v) {
+        .Double(ks) => {
+            let counts = count_repeats(mut ks)
+            ks.truncate(counts.len())
+            (.Double(ks), counts)
+        },
+        .Single(ks) => {
+            let counts = count_repeats(mut ks)
+            ks.truncate(counts.len())
+            (.Single(ks), counts)
+        },
+    }
+    UniqueCounts { values: from_keys(keys), counts: Indices { dims: [counts.len()], data: counts } }
+}
+
+@derive(Copy, std.Eq)
+priv enum SetOperation { Intersection, Union, Difference }
+
+// Merge two sorted lists without repeats. A NaN of one list differs from a NaN of the other, but a union keeps only one.
+priv fn merge<K: Copy + std.Storable + std.Eq + std.Ord>(a: [K], b: [K], nan: K, op: SetOperation) -> Vec<K> {
+    let out = Vec.with_capacity<K>(if op == .Union { a.len() + b.len() } else { a.len() })
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < a.len() && j < b.len() {
+        let x = a[i]
+        let y = b[j]
+        let same = x == y
+        let left = x <= y
+        let keep = match op {
+            .Intersection => same && x != nan,
+            .Union => true,
+            .Difference => left && (!same || x == nan),
+        }
+        if keep { out.push(if left { x } else { y }) }
+        i += if left { 1 } else { 0 }
+        j += if y <= x { 1 } else { 0 }
+    }
+    if op != .Intersection { for x in a[i..] { out.push(x) } }
+    if op == .Union { for y in b[j..] { out.push(y) } }
+    out
+}
+
+priv fn combine_sets<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>, op: SetOperation) -> Tensor<T> {
+    from_keys(match (distinct_keys(a), distinct_keys(b)) {
+        (.Double(x), .Double(y)) => .Double(merge(x, y, DOUBLE_NAN, op)),
+        (.Single(x), .Single(y)) => .Single(merge(x, y, SINGLE_NAN, op)),
+        _ => {
+            // Both views have the same element type.
+            assert false
+            .Single([])
+        },
+    })
+}
+
+/// The distinct values that occur in both arrays, smallest first, as one axis.
+/// NaN is never in the result, because it equals nothing. Shapes need not match.
+pub fn View.intersect1d<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> { combine_sets(a, b, .Intersection) }
+
+/// The distinct values that occur in at least one of the arrays, smallest first, as one axis.
+/// All NaNs count as one value, which comes last. Shapes need not match.
+pub fn View.union1d<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> { combine_sets(a, b, .Union) }
+
+/// The distinct values of `a` that do not occur in `b`, smallest first, as one axis.
+/// A NaN in `a` stays, even if `b` has one, because it equals nothing. Shapes need not match.
+pub fn View.setdiff1d<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> { combine_sets(a, b, .Difference) }
+
+// How many sorted values come before the first one above x. Without a branch on the data, which would often be guessed wrong.
+@inline(always)
+priv fn count_up_to<K: Copy + std.Storable + std.Eq + std.Ord>(sorted: [K], x: K) -> u64 {
+    let base: u64 = 0
+    let size = sorted.len()
+    while size > 1 {
+        let half = size / 2
+        base = if sorted[base + half - 1] <= x { base + half } else { base }
+        size -= half
+    }
+    if size == 1 && sorted[base] <= x { base + 1 } else { base }
+}
+
+priv fn membership<K: Copy + std.Storable + std.Eq + std.Ord>(xs: [K], distinct: [K], nan: K) -> Vec<bool> {
+    let out = Vec.filled(xs.len(), false)
+    // A NaN would be the last key.
+    let n = distinct.len()
+    let sorted = if n > 0 && distinct[n - 1] == nan { distinct[0..n - 1] } else { distinct }
+    if sorted.len() <= 16 {
+        // One pass for each value. The compiler compares several keys at a time, which beats a search in a short list.
+        for y in sorted {
+            for i in 0..xs.len() { out[i] = (xs[i] == y) || out[i] }
+        }
+        return out
+    }
+    for i in 0..xs.len() {
+        let above = count_up_to(sorted, xs[i])
+        out[i] = above > 0 && sorted[above - 1] == xs[i]
+    }
+    out
+}
+
+/// True where a value of `v` occurs anywhere in `values`, in the shape of `v`.
+/// NaN is never found, because it equals nothing. -0 and +0 are equal.
+pub fn View.isin<T: Element + Copy + std.Storable>(v: View<T>, values: View<T>) -> Mask {
+    let data: Vec<bool> = match (keys_of(v), distinct_keys(values)) {
+        (.Double(x), .Double(y)) => membership(x, y, DOUBLE_NAN),
+        (.Single(x), .Single(y)) => membership(x, y, SINGLE_NAN),
+        _ => {
+            assert false
+            []
+        },
+    }
+    Mask { dims: v.shape().to_vec(), data }
+}
