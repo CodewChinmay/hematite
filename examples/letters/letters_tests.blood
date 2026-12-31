@@ -1,0 +1,46 @@
+namespace letters.letters_tests
+
+const TEXT: str = "The Mouse looked at her rather inquisitively, but it said nothing."
+
+test "every gradient matches finite differences" {
+    let (before, next) = letters.model.batch(letters.model.encode(TEXT)?, [8, 21, 40])
+    let rng = std.rand.seeded(3)
+    let weights = letters.model.initial<f64>(4, mut rng)?
+    provide { blas.Ref } {
+        for i in 0..weights.len() {
+            let report = hematite.check_gradient(weights[i].value.view(), |mut g, x| {
+                let w = g.inputs(weights)
+                w[i] = x
+                let h = letters.model.hidden(mut g, w, before)?
+                let scores = letters.model.output(mut g, w, h)?
+                g.cross_entropy(scores, next)?
+            })?
+            assert report.error < 1.0e-4
+        }
+    }
+}
+
+test "f32 and f64 weights give close scores" {
+    let (before, _) = letters.model.batch(letters.model.encode(TEXT)?, [8, 21, 40])
+    let first = std.rand.seeded(3)
+    let again = std.rand.seeded(3)
+    provide { blas.Ref } {
+        let single = letters.model.predict(letters.model.initial<f32>(32, mut first)?, before)?
+        let double = letters.model.predict(letters.model.initial<f64>(32, mut again)?, before)?
+        for i in 0..double.len() {
+            assert (single.as_slice()[i].to_f64() - double.as_slice()[i]).abs() < 1.0e-6
+        }
+    }
+}
+
+test "drawn classes follow the softmax" {
+    let rng = std.rand.seeded(5)
+    // The chances are 1/10, 0, 6/10 and 3/10.
+    let scores = hematite.Tensor.from_vec<f32>([4], [0.0, -std.f32.INFINITY, 1.7917595, 1.0986123])?
+    let counts = Vec.filled<f64>(4, 0.0)
+    for _ in 0..20000 { counts[letters.model.draw(scores.view(), mut rng)?.to_u64()] += 1.0 }
+    assert counts[1] == 0.0
+    assert (counts[0] / 20000.0 - 0.1).abs() < 0.015
+    assert (counts[2] / 20000.0 - 0.6).abs() < 0.015
+    assert (counts[3] / 20000.0 - 0.3).abs() < 0.015
+}
