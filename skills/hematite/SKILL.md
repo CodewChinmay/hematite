@@ -1,6 +1,6 @@
 ---
 name: hematite
-description: Add or use f32 and f64 arrays in Blood (.blood) code with the Hematite package, the closest thing to NumPy for Blood. Use when a Blood program needs arrays, matrix multiplication, linear systems, least squares, SVD or eigenvalues, broadcasting, elementwise math, masks, argmax, row selection, row or column sums and means, variance, covariance or correlation, random arrays, .npy files, strided slices or a replacement for hand-written loops over floats. Not for quantized model weights, GPU work, or 2D/3D geometry.
+description: NumPy-style arrays for Blood (.blood) code: f32 and f64 tensors (ndarrays) with the Hematite package. Use when a Blood program needs numerical computing, statistics, machine learning math, arrays, matrix multiplication, linear systems, least squares, SVD or eigenvalues, broadcasting, elementwise math, masks, argmax, row selection, row or column sums and means, variance, covariance or correlation, random arrays, .npy files, strided slices or a replacement for hand-written loops over floats. Not for quantized model weights, GPU work, or 2D/3D geometry.
 ---
 
 # Hematite

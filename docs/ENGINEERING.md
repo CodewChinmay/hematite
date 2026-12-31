@@ -543,3 +543,16 @@ took 128.93 and 141.52 ms respectively. Median process peak RSS was 4.31 and 4.4
 The largest observed peaks were 4,538,368 and 5,324,800 bytes. RSS includes loading and evaluation,
 so these figures cannot isolate the graph's allocations. See the [protocol](../examples/digits/README.md#training-on-apple-m4)
 and [raw samples](../benchmarks/results/apple-m4-digits.json).
+
+## 2026-12-31 · How coding agents find an array library
+
+- **Test.** Fresh agent sessions got a numerical task in Blood, a clean package cache and no mention of any library. Six got no hint to
+  look outside Blood's packages. Three were told that community packages are fine. One model, one run per case, so this is a first look
+  and not a rate.
+- **Result.** None of the six met Hematite. All six searched with `blood pkg search`, which lists first-party packages only, and none
+  searched the web. All six solved their task, five of them with `blas` and hand-written maths.
+- **With community packages allowed.** Searches for statistics and for neural networks did not return Hematite. One for least
+  squares did. That agent read the README, saw where the solvers come from and used that package directly.
+- **Decision.** The README now opens with the words people search for, the install command and a table of calls. It says what Hematite
+  adds around the solvers and keeps the credit. `llms.txt` gives agents the same facts. The prompts stay out of the repository,
+  because publishing them would spoil later runs.
