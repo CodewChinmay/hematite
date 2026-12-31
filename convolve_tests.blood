@@ -1,0 +1,373 @@
+namespace hematite
+
+// Small whole numbers, so that every sum below is exact in both types.
+priv fn conv_whole<T: Element + Copy + std.Storable>(shape: [u64], mut rng: std.rand.Rng) -> Tensor<T> fails { Error } {
+    let xs: Vec<T> = []
+    for _ in 0..volume(shape)? { xs.push(Element.narrow<T>(rng.below(9).to_f64() - 4.0)) }
+    Tensor.from_vec<T>(shape, xs)?
+}
+
+priv fn conv_grid<T: Element + Copy + std.Storable>(shape: [u64], xs: [f64]) -> Tensor<T> fails { Error } {
+    View.from_slice<f64>(shape, xs)?.convert<f64, T>()
+}
+
+// Exact comparison in which any NaN equals any other and the sign of zero does not matter.
+priv fn conv_equal<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> bool {
+    if !std.slice.eq(a.shape(), b.shape()) { return false }
+    for i in 0..a.len() {
+        let x = Element.wide<T>(flat(a, i))
+        let y = Element.wide<T>(flat(b, i))
+        if x != y && !(x.is_nan() && y.is_nan()) { return false }
+    }
+    true
+}
+
+// The definition, one product at a time: y[n, o, i, j] sums x[n, c, i s + r - p, j s + k - p] f[o, c, r, k]. The same
+// products, sorted by pixel or by weight, are the two gradients.
+priv fn conv_direct<T: Element + Copy + std.Storable>(makes: Part, x: View<T>, f: View<T>, y: View<T>, stride: u64, padding: u64) -> Tensor<T> fails { Error } {
+    let out = match makes { .Images => Tensor.zeros<T>(x.shape())?, .Filters => Tensor.zeros<T>(f.shape())?, .Outputs => Tensor.zeros<T>(y.shape())? }
+    let s = stride.to_i64()
+    let p = padding.to_i64()
+    for at in 0..y.len() {
+        let to = position(y.shape(), at)
+        for weight in 0..f.len() / std.num.max(f.shape()[0], 1) {
+            let w = position(f.shape(), weight)
+            let from: Vec<i64> = [to[0], w[1], to[2] * s + w[2] - p, to[3] * s + w[3] - p]
+            if from[2] < 0 || from[2] >= x.shape()[2].to_i64() || from[3] < 0 || from[3] >= x.shape()[3].to_i64() { continue }
+            let own: Vec<i64> = [to[1], w[1], w[2], w[3]]
+            let term = match makes {
+                .Images => Element.wide<T>(f.get(own)?) * Element.wide<T>(y.get(to)?),
+                .Filters => Element.wide<T>(x.get(from)?) * Element.wide<T>(y.get(to)?),
+                .Outputs => Element.wide<T>(x.get(from)?) * Element.wide<T>(f.get(own)?),
+            }
+            let place: [i64] = match makes { .Images => from.view_of(), .Filters => own.view_of(), .Outputs => to.view_of() }
+            out.set(place, Element.narrow<T>(Element.wide<T>(out.get(place)?) + term))?
+        }
+    }
+    out
+}
+
+priv struct ConvCase { x: Vec<u64>, f: Vec<u64>, stride: u64, padding: u64, down: u64, across: u64 }
+
+priv fn conv_cases() -> Vec<ConvCase> {
+    [
+        ConvCase { x: [2, 3, 6, 5], f: [4, 3, 3, 2], stride: 1, padding: 0, down: 4, across: 4 },
+        ConvCase { x: [2, 2, 5, 6], f: [3, 2, 3, 3], stride: 1, padding: 1, down: 5, across: 6 },
+        // One row and two columns are left over.
+        ConvCase { x: [2, 1, 6, 9], f: [2, 1, 3, 3], stride: 2, padding: 0, down: 2, across: 4 },
+        ConvCase { x: [1, 2, 7, 9], f: [2, 2, 2, 3], stride: 4, padding: 0, down: 2, across: 2 },
+        ConvCase { x: [2, 2, 5, 4], f: [2, 2, 2, 3], stride: 3, padding: 2, down: 3, across: 2 },
+        ConvCase { x: [2, 3, 4, 5], f: [4, 3, 1, 1], stride: 1, padding: 0, down: 4, across: 5 },
+        ConvCase { x: [2, 3, 4, 5], f: [2, 3, 1, 1], stride: 2, padding: 1, down: 3, across: 4 },
+        // As large as the image, and as large as the padded image.
+        ConvCase { x: [3, 2, 4, 5], f: [2, 2, 4, 5], stride: 1, padding: 0, down: 1, across: 1 },
+        ConvCase { x: [2, 1, 2, 3], f: [2, 1, 4, 5], stride: 1, padding: 1, down: 1, across: 1 },
+        // More padding than filter, so that some places see only padding.
+        ConvCase { x: [1, 1, 2, 1], f: [2, 1, 2, 1], stride: 1, padding: 3, down: 7, across: 7 },
+        ConvCase { x: [0, 2, 4, 4], f: [3, 2, 3, 3], stride: 1, padding: 0, down: 2, across: 2 },
+        ConvCase { x: [2, 2, 4, 4], f: [0, 2, 3, 3], stride: 1, padding: 0, down: 2, across: 2 },
+        ConvCase { x: [2, 0, 4, 4], f: [3, 0, 3, 3], stride: 1, padding: 0, down: 2, across: 2 },
+        ConvCase { x: [2, 2, 0, 3], f: [3, 2, 2, 3], stride: 1, padding: 1, down: 1, across: 3 },
+        ConvCase { x: [2, 1, 3, 3], f: [1, 1, 2, 2], stride: std.u64.MAX, padding: 0, down: 1, across: 1 },
+    ]
+}
+
+// Values, both gradients and all second derivatives of sum(w y), for whole numbers.
+priv fn conv_exact<T: Element + Copy + std.Storable>(c: ConvCase, mut rng: std.rand.Rng) needs { blas.Blas } fails { Error, blas.Error } {
+    // The direct loops multiply by the stride, and no case with a huge one has a second place.
+    let stride = std.num.min(c.stride, 100)
+    let x = conv_whole<T>(c.x, mut rng)?
+    let f = conv_whole<T>(c.f, mut rng)?
+    let w = conv_whole<T>([c.x[0], c.f[0], c.down, c.across], mut rng)?
+    let y = x.view().conv2d(f.view(), c.stride, c.padding)?
+    assert conv_equal(y.view(), conv_direct(.Outputs, x.view(), f.view(), w.view(), stride, c.padding)?.view())
+    let g = Graph.new<T>()
+    let a = g.input(x.view())
+    let b = g.input(f.view())
+    let weights = g.input(w.view())
+    let made = g.conv2d(a, b, c.stride, c.padding)?
+    assert conv_equal(g.value(made)?, y.view())
+    let slopes = g.gradient(g.sum(g.mul(made, weights)?)?, [a, b, weights])?
+    let dx = conv_direct(.Images, x.view(), f.view(), w.view(), stride, c.padding)?
+    let df = conv_direct(.Filters, x.view(), f.view(), w.view(), stride, c.padding)?
+    assert conv_equal(g.value(slopes[0])?, dx.view())
+    assert conv_equal(g.value(slopes[1])?, df.view())
+    assert conv_equal(g.value(slopes[2])?, y.view())
+    // The sum of u dx depends on f and w, and the sum of v df on x and w.
+    let u = conv_whole<T>(c.x, mut rng)?
+    let v = conv_whole<T>(c.f, mut rng)?
+    let bent = g.gradient(g.sum(g.mul(slopes[0], g.input(u.view()))?)?, [a, b, weights])?
+    assert conv_equal(g.value(bent[0])?, x.view().zeros_like().view())
+    assert conv_equal(g.value(bent[1])?, conv_direct(.Filters, u.view(), f.view(), w.view(), stride, c.padding)?.view())
+    assert conv_equal(g.value(bent[2])?, conv_direct(.Outputs, u.view(), f.view(), w.view(), stride, c.padding)?.view())
+    let turn = g.gradient(g.sum(g.mul(slopes[1], g.input(v.view()))?)?, [a, b, weights])?
+    assert conv_equal(g.value(turn[0])?, conv_direct(.Images, x.view(), v.view(), w.view(), stride, c.padding)?.view())
+    assert conv_equal(g.value(turn[1])?, f.view().zeros_like().view())
+    assert conv_equal(g.value(turn[2])?, conv_direct(.Outputs, x.view(), v.view(), w.view(), stride, c.padding)?.view())
+}
+
+test "convolution and its derivatives equal the direct sums of whole numbers" {
+    provide { Portable } {
+        let rng = std.rand.seeded(29)
+        for c in conv_cases() {
+            conv_exact<f64>(c, mut rng)?
+            conv_exact<f32>(c, mut rng)?
+        }
+    }
+}
+
+test "generated convolutions equal the direct sums" (seed: u64, mut t: std.Tape) {
+    provide { Portable } {
+        let rng = std.rand.seeded(seed)
+        let stride = t.pick(3) + 1
+        let padding = t.pick(3)
+        let rows = t.pick(3) + 1
+        let cols = t.pick(4) + 1
+        let height = rows + t.pick(5)
+        let width = cols + t.pick(9)
+        let channels = t.pick(3) + 1
+        let c = ConvCase {
+            x: [t.pick(3), channels, height, width], f: [t.pick(4) + 1, channels, rows, cols], stride, padding,
+            down: (height + 2 * padding - rows) / stride + 1, across: (width + 2 * padding - cols) / stride + 1,
+        }
+        conv_exact<f64>(c, mut rng)?
+        conv_exact<f32>(c, mut rng)?
+    }
+}
+
+test "a filter is not flipped and slides along rows first" {
+    provide { Portable } {
+        let x = conv_grid<f64>([1, 1, 3, 4], [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0])?
+        let f = conv_grid<f64>([1, 1, 2, 2], [1.0, 10.0, 100.0, 1000.0])?
+        let y = x.view().conv2d(f.view())?
+        assert conv_equal(y.view(), conv_grid<f64>([1, 1, 2, 3], [6521.0, 7632.0, 8743.0, 10965.0, 12076.0, 13187.0])?.view())
+        let z = x.view().conv2d(f.view(), 2, 1)?
+        assert conv_equal(z.view(), conv_grid<f64>([1, 1, 2, 3], [1000.0, 3200.0, 400.0, 9050.0, 12076.0, 1208.0])?.view())
+    }
+}
+
+priv fn conv_layouts<T: Element + Copy + std.Storable>() needs { blas.Blas } fails { Error, blas.Error } {
+    let rng = std.rand.seeded(30)
+    let whole = conv_whole<T>([3, 4, 9, 11], mut rng)?
+    let every = whole.view()
+    let views = [
+        every.slice(3, Slice { step: -1 })?,
+        every.slice(2, Slice { step: -1 })?,
+        every.slice(3, Slice { start: .Some(1), step: 2 })?.slice(2, Slice { start: .Some(2), stop: .Some(8) })?,
+        every.slice(0, Slice { start: .Some(1) })?.slice(1, Slice { step: -1 })?,
+        every.slice(0, Slice { step: -2 })?.slice(3, Slice { start: .Some(9), stop: .Some(0), step: -2 })?,
+        every.permute([0, 1, 3, 2])?,
+        every.permute([2, 1, 0, 3])?.slice(3, Slice { stop: .Some(6) })?,
+        every.slice(2, Slice { stop: .Some(1) })?.broadcast_to([3, 4, 5, 11])?,
+    ]
+    let block = conv_whole<T>([4, 4, 5, 4], mut rng)?
+    let filters = [
+        block.view().slice(2, Slice { stop: .Some(3) })?.slice(3, Slice { stop: .Some(3) })?,
+        block.view().slice(2, Slice { step: -2 })?.slice(3, Slice { step: -1 })?,
+        block.view().permute([1, 0, 3, 2])?.slice(2, Slice { start: .Some(1) })?.slice(3, Slice { start: .Some(1), step: 2 })?,
+    ]
+    for x in views {
+        for f in filters {
+            for step in 1u64..3 {
+                let y = x.conv2d(f, step, 1)?
+                assert conv_equal(y.view(), x.to_tensor().view().conv2d(f.to_tensor().view(), step, 1)?.view())
+                assert conv_equal(y.view(), conv_direct(.Outputs, x, f, y.view(), step, 1)?.view())
+            }
+        }
+    }
+}
+
+test "views with any layout give the values of their dense copies" {
+    provide { Portable } {
+        conv_layouts<f64>()?
+        conv_layouts<f32>()?
+    }
+}
+
+// The error of a refused call. `NotOneValue` stands for a call that was not refused.
+priv fn conv_error(x: View<f64>, f: View<f64>, stride: u64, padding: u64, graph: bool) -> Error needs { blas.Blas } fails { Error, blas.Error } {
+    try {
+        if graph {
+            let g = Graph.new<f64>()
+            let _ = g.conv2d(g.input(x), g.input(f), stride, padding)?
+        } else {
+            let _ = x.conv2d(f, stride, padding)?
+        }
+        Error.NotOneValue { size: 0 }
+    } catch {
+        Error.Rank { expected, actual } => Error.Rank { expected, actual },
+        Error.Contraction { left, right } => Error.Contraction { left, right },
+        Error.WindowSize { axis, window, size } => Error.WindowSize { axis, window, size },
+        Error.ZeroStep => Error.ZeroStep,
+        Error.ShapeOverflow => Error.ShapeOverflow,
+        _ => ?,
+    }
+}
+
+priv fn conv_refusal(x: [u64], f: [u64], stride: u64, padding: u64) -> Error needs { blas.Blas } fails { Error, blas.Error } {
+    // One value spread over a shape, so that huge images need no memory.
+    let one = Tensor.zeros<f64>([1])?
+    let none = Tensor.zeros<f64>([0])?
+    let a = if volume(x)? == 0 { none.view().reshape(x)? } else { one.view().broadcast_to(x)? }
+    let b = Tensor.zeros<f64>(f)?
+    let array = conv_error(a, b.view(), stride, padding, false)?
+    if a.len() <= 1000 { assert conv_error(a, b.view(), stride, padding, true)? == array }
+    array
+}
+
+test "wrong shapes, strides and sizes give typed errors" {
+    provide { Portable } {
+        let huge = std.u64.MAX
+        assert conv_refusal([1, 5, 5], [1, 1, 3, 3], 1, 0)? == Error.Rank { expected: 4, actual: 3 }
+        assert conv_refusal([1, 1, 5, 5], [1, 3, 3], 1, 0)? == Error.Rank { expected: 4, actual: 3 }
+        assert conv_refusal([1, 1, 5, 5], [1, 1, 3, 3], 0, 0)? == Error.ZeroStep
+        assert conv_refusal([1, 2, 5, 5], [1, 3, 3, 3], 1, 0)? == Error.Contraction { left: 2, right: 3 }
+        assert conv_refusal([1, 1, 4, 5], [1, 1, 5, 5], 1, 0)? == Error.WindowSize { axis: 2, window: 5, size: 4 }
+        assert conv_refusal([1, 1, 5, 4], [1, 1, 7, 7], 3, 1)? == Error.WindowSize { axis: 3, window: 7, size: 6 }
+        assert conv_refusal([0, 1, 4, 5], [1, 1, 5, 5], 1, 0)? == Error.WindowSize { axis: 2, window: 5, size: 4 }
+        assert conv_refusal([1, 1, 4, 5], [1, 1, 0, 1], 1, 0)? == Error.WindowSize { axis: 2, window: 0, size: 4 }
+        assert conv_refusal([1, 1, 4, 5], [1, 1, 1, 0], 1, 0)? == Error.WindowSize { axis: 3, window: 0, size: 5 }
+        assert conv_refusal([1, 1, 4, 5], [1, 1, 3, 3], 1, huge)? == Error.ShapeOverflow
+        assert conv_refusal([1, 1, 4, 5], [1, 1, 3, 3], 1, huge / 2)? == Error.ShapeOverflow
+        assert conv_refusal([1, 1, 4, 5], [1, 1, 3, 3], 1, 1 << 40)? == Error.ShapeOverflow
+        // Each output fits, but not all of them, and then not the patches of one image.
+        assert conv_refusal([1 << 29, 1, 1 << 15, 1 << 15], [4, 1, 1, 1], 1, 0)? == Error.ShapeOverflow
+        assert conv_refusal([1, 1, 1 << 29, 1 << 29], [1, 1, 3, 3], 1, 0)? == Error.ShapeOverflow
+    }
+}
+
+test "infinities and NaN reach only the places that meet them, and padding counts as zeros" {
+    provide { Portable } {
+        let inf = std.f64.INFINITY
+        let nan = std.f64.NAN
+        let x = conv_grid<f64>([1, 1, 1, 6], [nan, 1.0, 2.0, 3.0, inf, 5.0])?
+        let f = conv_grid<f64>([2, 1, 1, 2], [1.0, 2.0, 1.0, -1.0])?
+        let y = x.view().conv2d(f.view())?
+        assert conv_equal(y.view(), conv_grid<f64>([1, 2, 1, 5], [nan, 5.0, 8.0, inf, inf, nan, -1.0, -1.0, -inf, inf])?.view())
+        // Zero padding times an infinite weight is NaN, as in PyTorch.
+        let one = conv_grid<f64>([1, 1, 1, 2], [1.0, 1.0])?
+        let steep = conv_grid<f64>([1, 1, 1, 2], [inf, 1.0])?
+        let z = one.view().conv2d(steep.view(), 1, 1)?
+        assert conv_equal(z.view().select(2, 1)?, conv_grid<f64>([1, 1, 3], [nan, inf, inf])?.view())
+    }
+}
+
+// Ways to use a convolution on images of shape [2, 2, 3, 4], or on filters of shape [3, 2, 2, 2].
+priv fn conv_use<T: Element + Copy + std.Storable>(mut g: Graph<T>, n: Node, images: bool, way: u64) -> Node needs { blas.Blas } fails { Error, blas.Error } {
+    let rng = std.rand.seeded(17)
+    let shape: [u64; 4] = if images { [3, 2, 2, 2] } else { [2, 2, 3, 4] }
+    let other = g.input(Tensor.normal<T>(shape, mut rng)?.view())
+    let bend = g.mul(n, n)?
+    let (x, f) = if images { (bend, other) } else { (other, bend) }
+    match way {
+        0 => g.conv2d(x, f)?,
+        1 => g.conv2d(x, f, 1, 1)?,
+        2 => g.conv2d(x, f, 2)?,
+        3 => g.conv2d(x, f, 3, 2)?,
+        // A second layer, so that slopes pass through both.
+        4 => {
+            let y = g.conv2d(x, f, 1, 1)?
+            let next = g.input(Tensor.normal<T>([2, 3, 2, 2], mut rng)?.view())
+            g.conv2d(g.mul(y, y)?, next, 2)?
+        },
+        _ => {
+            let y = g.conv2d(x, f, 1, 1)?
+            // A fixed choice, because one that depends on y has a kink that finite differences can step over.
+            let flags: Vec<bool> = []
+            for i in 0..g.value(y)?.len() { flags.push(i % 3 == 0) }
+            g.where(Mask.from_vec(g.value(y)?.shape(), flags)?, g.mul(y, y)?, y)?
+        },
+    }
+}
+
+test "first and second derivatives of convolution pass the checker in both types" {
+    provide { Portable } {
+        let rng = std.rand.seeded(18)
+        for images in [true, false] {
+            let shape: [u64; 4] = if images { [2, 2, 3, 4] } else { [3, 2, 2, 2] }
+            let x = Tensor.normal<f64>(shape, mut rng)?
+            let single = x.view().convert<f64, f32>()
+            for way in 0u64..6 {
+                let once = check_gradient(x.view(), |mut g, n| total(mut g, conv_use(mut g, n, images, way)?)?)?
+                let twice = check_gradient(x.view(), |mut g, n| {
+                    let slopes = g.gradient(total(mut g, conv_use(mut g, n, images, way)?)?, [n])?
+                    total(mut g, slopes[0])?
+                })?
+                assert once.error < 1.0e-4 && twice.error < 1.0e-4
+                let rough = check_gradient(single.view(), |mut g, n| total(mut g, conv_use(mut g, n, images, way)?)?)?
+                assert rough.error < 5.0e-2
+                let rougher = check_gradient(single.view(), |mut g, n| {
+                    let slopes = g.gradient(total(mut g, conv_use(mut g, n, images, way)?)?, [n])?
+                    total(mut g, slopes[0])?
+                })?
+                assert rougher.error < 5.0e-2
+            }
+        }
+    }
+}
+
+// sqrt has an infinite slope at 0 and a finite one at 4, which is 1/4.
+priv fn conv_hidden<T: Element + Copy + std.Storable>() needs { blas.Blas } fails { Error, blas.Error } {
+    let inf = std.f64.INFINITY
+    let nan = std.f64.NAN
+    let ones = conv_grid<T>([1, 1, 1, 2], [1.0, 1.0])?
+    // The last pixel is behind the last place.
+    let g = Graph.new<T>()
+    let n = g.input(conv_grid<T>([1, 1, 1, 5], [4.0, 4.0, 4.0, 4.0, 0.0])?.view())
+    let y = g.conv2d(g.sqrt(n)?, g.input(ones.view()), 2)?
+    let slope = g.gradient(g.sum(y)?, [n])?[0]
+    assert conv_equal(g.value(slope)?, conv_grid<T>([1, 1, 1, 5], [0.25, 0.25, 0.25, 0.25, 0.0])?.view())
+    let bend = g.gradient(g.sum(slope)?, [n])?[0]
+    assert conv_equal(g.value(bend)?, conv_grid<T>([1, 1, 1, 5], [-0.03125, -0.03125, -0.03125, -0.03125, 0.0])?.view())
+    // A pixel between two places, because the stride is larger than the filter.
+    let m = g.input(conv_grid<T>([1, 1, 1, 5], [4.0, 4.0, 0.0, 4.0, 4.0])?.view())
+    let gap = g.gradient(g.sum(g.conv2d(g.sqrt(m)?, g.input(ones.view()), 3)?)?, [m])?[0]
+    assert conv_equal(g.value(gap)?, conv_grid<T>([1, 1, 1, 5], [0.25, 0.25, 0.0, 0.25, 0.25])?.view())
+    // A choice keeps only the last place, so the first pixels are not selected in any channel.
+    let k = g.input(conv_grid<T>([1, 2, 1, 4], [0.0, 0.0, 4.0, 4.0, 0.0, 0.0, 4.0, 4.0])?.view())
+    let pair = g.input(conv_grid<T>([1, 2, 1, 2], [1.0, 2.0, 3.0, 4.0])?.view())
+    let made = g.conv2d(g.sqrt(k)?, pair)?
+    let kept = g.where(Mask.from_vec([1, 1, 1, 3], [false, false, true])?, made, g.input(Tensor.zeros<T>([1, 1, 1, 1])?.view()))?
+    let some = g.gradient(g.sum(kept)?, [k])?[0]
+    assert conv_equal(g.value(some)?, conv_grid<T>([1, 2, 1, 4], [0.0, 0.0, 0.25, 0.5, 0.0, 0.0, 0.75, 1.0])?.view())
+    let twice = g.gradient(g.sum(some)?, [k])?[0]
+    assert conv_equal(g.value(twice)?, conv_grid<T>([1, 2, 1, 4], [0.0, 0.0, -0.03125, -0.0625, 0.0, 0.0, -0.09375, -0.125])?.view())
+    // An infinite pixel or weight does not reach a slope through a place that the choice leaves out.
+    let far = g.input(conv_grid<T>([1, 1, 1, 4], [inf, 1.0, 2.0, 3.0])?.view())
+    let steep = g.input(conv_grid<T>([2, 1, 1, 2], [1.0, 1.0, inf, nan])?.view())
+    let mask = Mask.from_vec([1, 2, 1, 3], [false, true, true, false, false, false])?
+    let part = g.where(mask, g.conv2d(far, steep)?, g.input(Tensor.zeros<T>([1, 1, 1, 1])?.view()))?
+    let both = g.gradient(g.sum(part)?, [far, steep])?
+    assert conv_equal(g.value(both[0])?, conv_grid<T>([1, 1, 1, 4], [0.0, 1.0, 2.0, 1.0])?.view())
+    assert conv_equal(g.value(both[1])?, conv_grid<T>([2, 1, 1, 2], [3.0, 5.0, 0.0, 0.0])?.view())
+    // The slope for the pixels depends on the first filter only, twice for each weight.
+    let again = g.gradient(g.sum(both[0])?, [far, steep])?
+    assert conv_equal(g.value(again[0])?, conv_grid<T>([1, 1, 1, 4], [0.0, 0.0, 0.0, 0.0])?.view())
+    assert conv_equal(g.value(again[1])?, conv_grid<T>([2, 1, 1, 2], [2.0, 2.0, 0.0, 0.0])?.view())
+    let third = g.gradient(g.sum(both[1])?, [far, steep])?
+    assert conv_equal(g.value(third[0])?, conv_grid<T>([1, 1, 1, 4], [0.0, 1.0, 2.0, 1.0])?.view())
+    assert conv_equal(g.value(third[1])?, conv_grid<T>([2, 1, 1, 2], [0.0, 0.0, 0.0, 0.0])?.view())
+}
+
+test "slopes behind unused pixels and masked places are exactly zero" {
+    provide { Portable } {
+        conv_hidden<f64>()?
+        conv_hidden<f32>()?
+    }
+}
+
+test "padding takes no part in a slope for the images" {
+    provide { Portable } {
+        // y = [w1 x, w0 x] with an infinite w1. The slope for x is w0 v1 + w1 v0, and its slopes for v are w1 and w0.
+        // The padding would add 0 times infinity to the second.
+        let inf = std.f64.INFINITY
+        let g = Graph.new<f64>()
+        let x = g.input(conv_grid<f64>([1, 1, 1, 1], [2.0])?.view())
+        let f = g.input(conv_grid<f64>([1, 1, 3, 2], [0.0, 0.0, 1.0, inf, 0.0, 0.0])?.view())
+        let v = g.input(conv_grid<f64>([1, 1, 1, 2], [1.0, 1.0])?.view())
+        let slope = g.gradient(g.sum(g.mul(g.conv2d(x, f, 1, 1)?, v)?)?, [x])?[0]
+        assert conv_equal(g.value(slope)?, conv_grid<f64>([1, 1, 1, 1], [inf])?.view())
+        let bend = g.gradient(g.sum(slope)?, [v])?[0]
+        assert conv_equal(g.value(bend)?, conv_grid<f64>([1, 1, 1, 2], [inf, 1.0])?.view())
+    }
+}

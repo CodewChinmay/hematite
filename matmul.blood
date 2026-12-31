@@ -46,6 +46,16 @@ priv fn matrix<T: Element + Copy + std.Storable>(v: View<T>, side: Side) -> Matr
     m
 }
 
+// A dense row-major matrix.
+priv fn plain_matrix(rows: u64, cols: u64) -> Matrix {
+    Matrix { rows, cols, row_step: cols.to_i64(), col_step: 1, trans: .NoTrans, ld: cols, pack: false }
+}
+
+// The transpose of a dense matrix, without moving its values.
+priv fn turned(m: Matrix) -> Matrix {
+    Matrix { rows: m.cols, cols: m.rows, row_step: m.col_step, col_step: m.row_step, trans: .Trans, ld: m.ld, pack: false }
+}
+
 priv fn product<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Product fails { Error } {
     if a.rank() == 0 || b.rank() == 0 { fail .Rank { expected: 1, actual: 0 } }
     let left = matrix(a, .Left)
@@ -102,7 +112,7 @@ priv fn multiply<T: Element + Copy + std.Storable>(p: Product, a: View<T>, b: Vi
         let by = offset_at(b.layout.base, p.batch, p.right_steps, i)
         let x = Element.values<T>(matrix_data(a, p.left, ax, mut xbuf))
         let y = Element.values<T>(matrix_data(b, p.right, by, mut ybuf))
-        if (try multiply_one(p, x, y, mut buffer, i * size)) is .Err(e) {
+        if (try multiply_one(p.left, x, p.right, y, 0.0, mut buffer, i * size)) is .Err(e) {
             failure = .Some(e)
             break
         }
@@ -111,16 +121,45 @@ priv fn multiply<T: Element + Copy + std.Storable>(p: Product, a: View<T>, b: Vi
     if failure is .Some(e) { fail e }
 }
 
-priv fn multiply_one(p: Product, a: Values, b: Values, mut c: Buffer, at: u64) needs { blas.Blas } fails { blas.Error } {
-    let m = p.left.rows
-    let k = p.left.cols
-    let n = p.right.cols
+// c = a b + beta c, where c starts at `at` of `out` and beta is 0 or 1. With `live`, only pairs whose elements are both
+// above zero there take part, and each sum is compensated.
+priv fn add_product<T: Element + Copy + std.Storable>(left: Matrix, a: [T], right: Matrix, b: [T], live: Option<([T], [T])>, beta: f64, mut out: Vec<T>, at: u64) needs { blas.Blas } fails { blas.Error } {
+    let .Some((l, r)) = live else {
+        let held: Vec<T> = []
+        std.mem.swap(mut held, mut out)
+        let buffer = Element.hold<T>(held)
+        let result = try multiply_one(left, Element.values<T>(a), right, Element.values<T>(b), beta, mut buffer, at)
+        out = Element.release<T>(buffer)
+        return result?
+    }
+    for i in 0..left.rows {
+        for j in 0..right.cols {
+            let to = at + i * right.cols + j
+            let acc = initial(.Sum)
+            if beta != 0.0 { accumulate(mut acc, .Sum, Element.wide<T>(out[to])) }
+            for h in 0..left.cols {
+                let u = i * left.row_step.to_u64() + h * left.col_step.to_u64()
+                let v = h * right.row_step.to_u64() + j * right.col_step.to_u64()
+                if Element.wide<T>(l[u]) > 0.0 && Element.wide<T>(r[v]) > 0.0 {
+                    accumulate(mut acc, .Sum, Element.wide<T>(a[u]) * Element.wide<T>(b[v]))
+                }
+            }
+            out[to] = Element.narrow<T>(finish(acc, .Sum, 1))
+        }
+    }
+}
+
+// c = a b + beta c, for a dense c that starts at `at`.
+priv fn multiply_one(left: Matrix, a: Values, right: Matrix, b: Values, beta: f64, mut c: Buffer, at: u64) needs { blas.Blas } fails { blas.Error } {
+    let m = left.rows
+    let k = left.cols
+    let n = right.cols
     match (a, b) {
         (.Double(x), .Double(y)) => {
-            blas.Blas.dgemm(p.left.trans, p.right.trans, m, n, k, 1.0, x, p.left.ld, y, p.right.ld, 0.0, mut c.double[at..at + m * n], n)?
+            blas.Blas.dgemm(left.trans, right.trans, m, n, k, 1.0, x, left.ld, y, right.ld, beta, mut c.double[at..at + m * n], n)?
         },
         (.Single(x), .Single(y)) => {
-            blas.Blas.sgemm(p.left.trans, p.right.trans, m, n, k, 1.0f32, x, p.left.ld, y, p.right.ld, 0.0f32, mut c.single[at..at + m * n], n)?
+            blas.Blas.sgemm(left.trans, right.trans, m, n, k, 1.0f32, x, left.ld, y, right.ld, beta.to_f32(), mut c.single[at..at + m * n], n)?
         },
         // Both operands of a product share one element type.
         _ => { assert false },
