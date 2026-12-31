@@ -1049,3 +1049,72 @@ Both averaged 93.83%. Every reload matched.
   size one passed, because the generated cases rarely contain them. A test with every smaller shape of four fixed shapes now catches both.
 - **Other workloads.** `make benchmark` against v0.3 showed column sums at 489.94 vs 395.94 us for n = 1024 and native covariance at 64.99 vs
   56.91 us for n = 128. With `--samples 41` they were 525.76 vs 529.38 and 70.73 vs 72.47 us. The other 28 comparisons were within 10%.
+
+## 2026-12-31 · Four exponentials at a time (#41)
+
+Blood 0.0.28 has four-lane f64 FMA but no vector rounding or integer conversion.
+Add 1.5 × 2^52 + 1023 in the same FMA that multiplies x by log2(e).
+The spacing there is one. Subtract the constant to recover n. Shift the low
+11 bits of the sum into the exponent field for 2^n. Two FMAs subtract n times
+the high and low parts of ln(2). For |x| ≤ 708 the scale is normal and
+|r| < 0.347. Evaluate 1 + r(1 + rP(r)) with fused steps. Multiply by 2^n.
+Replace only lanes outside that interval or unordered with Blood's scalar result.
+This includes all f64 subnormal results, overflow and underflow.
+
+To reproduce P, use mpmath 1.4.1 at 80 decimal digits. Round each coefficient
+of `chebyfit(f, [-0.347, 0.347], 11)` to f64, where f(r) is
+`(expm1(r) - r) / r**2` and f(0) is 0.5. The same operations run on a
+single value repeated in four lanes for tails and strided reads. Graph nodes
+use the array kernel, including when differentiating expm1. Explicit FMA has
+one rounding on both ARM and x86. Fixed output bits in `exp_tests.blood`
+check that contract in CI, including four inputs where Blood rounds differently.
+
+Run `make check-exp EXP_COUNT=1000000` for seed 41. One million uniform
+inputs each in [-745, -708], [-708, -1], [-1, 1], [1, 708] and [708, 710]
+differed from Blood by at most one step. The largest error in 50,000 samples
+against 80-digit Decimal was 0.80113961 ulp. Count overflow separately by
+classification. This is a measurement, not an exhaustive proof.
+Tests failed separately for a reversed ln(2) sign, multiplying q by itself
+instead of r, loading every block at zero, zeroing exceptional results and
+calling the old scalar function in the tail. Each fault was removed.
+
+### Timings
+
+Apple M4, macOS 27.3.1, Python 3.15.2, NumPy 2.6.0. Load averages
+6.47, 5.13, 4.59. Median µs per allocating call. Build
+`blood build --release benchmarks.expbench.main -o build/expbench`
+and run `build/expbench`. Copy the same benchmark into 2f5adf5 for the old
+kernel. Use the thread settings in `benchmarks/run.py`. Time NumPy's
+`np.exp(x)` on the same square arrays with values ((i % 17) - 8) / 8.
+Run old, NumPy, new and then reverse the order. Take the first four and
+five samples respectively after four untimed calls. Each sample has 128
+calls at size 128 and eight at 1024.
+
+| Type | Side | Before | After | NumPy |
+|---|---:|---:|---:|---:|
+| f64 | 128 | 43.357 | 16.828 | 33.803 |
+| f64 | 1024 | 2718.484 | 1071.453 | 2028.453 |
+| f32 | 128 | 41.410 | 19.488 | 22.356 |
+| f32 | 1024 | 2786.687 | 1187.390 | 1393.036 |
+
+Keep the four-value f32 load, f64 evaluation and single narrowing step.
+It cuts the large f32 time by more than half without a second polynomial.
+An early version called the four-lane kernel on each score separately.
+At 1024², f64 log_softmax went from 4793 to 13385 µs and cross_entropy
+from 3488 to 12384 µs. Keep Blood's scalar exp in those compensated sums.
+
+Run `make benchmark` on each revision. Interleave the saved binaries with
+`python3 benchmarks/run.py --baseline build/old --science-baseline build/old-science`.
+At 1024² transposed sum rose from 1028 to 1215 µs in separate runs and
+transposed copy from 992 to 1193 µs in the paired run. With
+`--only sum_t copy_t --samples 41` at load 5.10, 4.93, 4.54, sum took
+1024.611 and 1024.778 µs and copy took 986.555 and 978.333 µs.
+The largest remaining increase among the 30 paired workloads was 512²
+native matmul, 620.850 to 639.875 µs.
+
+Repeat `build/measure-elements` 21 times per build. The 2048² f64 add
+initially went from 1154500 to 1303338 ns. The medians were 1122880 and
+1107333 ns. The largest increase was f32 multiply at 2048², 495458 to
+503510 ns. In three repeats of `build/measure-products`, the 48² portable
+f32 product took 3908 and 3820 ns at the median after an initial 3914 and
+4320 ns. The 1² case went from 6 and 7 ns to 6 and 6 ns.

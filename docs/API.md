@@ -127,10 +127,21 @@ and need at least one. Check every input before allocating the result.
 
 `abs`, `sqrt`, `exp`, `expm1`, `log`, `log1p`, `sin`, `cos`, `tan` and
 `pow(exponent)` return a new tensor of the same shape and cannot fail.
-They apply Blood's f64 function to each value and round to the element type. Invalid inputs follow IEEE
+They compute in f64 and round to the element type. Invalid inputs follow IEEE
 rules. The square root or logarithm of a negative number is NaN, and the
 logarithm of zero is negative infinity. `pow` with an exponent of 0.5
 maps negative infinity to positive infinity, while `sqrt` gives NaN.
+
+`exp` and `Graph.exp` have an error limit of one unit in the last place
+for finite results. The unit is the spacing at the rounded exact result
+in the output type. Overflow gives positive infinity. Negative infinity
+maps to zero, positive infinity to itself and NaN to NaN. The same input
+has the same bits in a dense array, a strided view and a scalar tail.
+For f64 inputs outside [-708, 708], including all inputs with subnormal
+results, the kernel calls Blood's scalar `exp`.
+
+`v.exp_into(mut out)?` writes the same values into an existing tensor.
+A shape mismatch returns `.OutputShape` before any write.
 
 `v.clip(low, high)?` limits values to an inclusive range and keeps NaNs.
 NaN or reversed bounds return `.InvalidBounds`.
