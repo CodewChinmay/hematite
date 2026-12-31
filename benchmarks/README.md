@@ -26,10 +26,10 @@ This compares commits, so commit your work first. [The log](../docs/ENGINEERING.
 
 ## exp, log, sin and cos
 
-`main` after v0.5.0, on an Apple M4 with one thread, against NumPy 2.6.0. Median µs for one call on n × n values from 0.01 to 12.4,
+v0.5.1 on an Apple M4 with one thread, against NumPy 2.6.0. Median µs for one call on n × n values from 0.01 to 12.4,
 36 samples each. [Raw samples](results/apple-m4-functions.json).
 
-| Function | n | Type | v0.5.0 | New | NumPy | New / NumPy |
+| Function | n | Type | v0.5.0 | v0.5.1 | NumPy | v0.5.1 / NumPy |
 |---|---:|---|---:|---:|---:|---:|
 | `exp` | 128 | f32 | 18.2 | 16.6 | 20.7 | 0.80 |
 | `exp` | 128 | f64 | 16.6 | 15.2 | 24.8 | 0.61 |

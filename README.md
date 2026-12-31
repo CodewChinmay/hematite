@@ -10,7 +10,7 @@ Blood is a programming language. Hematite gives it `f32` and `f64` tensors (ndar
 algebra and machine learning on the CPU.
 
 ```sh
-blood pkg add github:desboisGIT/hematite@v0.5.0
+blood pkg add github:desboisGIT/hematite@v0.5.1
 ```
 
 One command, tested on Blood 0.0.28. It needs no permissions, no C code and no edits to your manifest. Slices and transposes are
@@ -30,7 +30,7 @@ views that copy nothing, and a wrong shape is an error your program can handle, 
 <a href="benchmarks/README.md#exp-log-sin-and-cos"><img src="site/speed.png" width="838" alt="Faster math. Milliseconds for one call on 1024 by 1024 f64 values, Hematite against NumPy: exp 0.96 and 1.57, log 1.72 and 1.86, sin 1.67 and 2.27, cos 1.68 and 2.27. One thread, Apple M4."></a>
 
 In f64, `exp`, `log`, `sin` and `cos` take 7 to 39% less time than NumPy 2.6.0. In f32, `exp` is faster too, but `log`, `sin` and `cos` are 7 to 30%
-slower. The faster `log`, `sin` and `cos` are on `main` and come with the next release. [All numbers](benchmarks/README.md#exp-log-sin-and-cos),
+slower. [All numbers](benchmarks/README.md#exp-log-sin-and-cos),
 and [where NumPy is faster](#evidence-and-limits).
 
 New in v0.5: layers, optimizers and saved weights for small and medium networks. Start with [a complete example](#train-a-network) or
@@ -73,7 +73,7 @@ that is ready for the examples below:
 
 ```sh
 blood new examples && cd examples
-blood pkg add github:desboisGIT/hematite@v0.5.0
+blood pkg add github:desboisGIT/hematite@v0.5.1
 blood pkg add blas   # for matrix products, gradients, conv2d and covariance_blas
 ```
 
