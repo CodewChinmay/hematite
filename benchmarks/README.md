@@ -1,5 +1,16 @@
 # CPU measurements
 
+## v0.4.0
+
+Measured on an Apple M4 on 2026-12-31 at [1dea289](https://github.com/desboisGIT/hematite/commit/1dea289a2377ddbe9d8ae6bd2406b2ba3bbd4c39), one thread.
+
+**Against v0.3.0.** 30 workloads take between 0.94 and 1.02 of the v0.3.0 time ([raw samples](results/apple-m4-v0.4.json)).
+The comparisons below therefore still hold.
+
+**Automatic gradients.** Training the f32 digit reader takes 144 ms with `Graph` and 129 ms with hand-written gradients, 1.11 times as
+long in the median pair. The peak memory is 4.7 MB and 4.6 MB. Run `python3 benchmarks/digits.py` to repeat it, and see
+[the earlier measurement](../examples/digits/README.md#training-on-apple-m4).
+
 ## v0.3.0
 
 Measured on an Apple M4 on 2026-12-30 at [a152383](https://github.com/desboisGIT/hematite/commit/a152383b3d1a71827bc81bdcdfd02294fd023f79), one thread.

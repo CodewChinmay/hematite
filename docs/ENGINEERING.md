@@ -664,3 +664,13 @@ gradient descent, with a loss that uses `cholesky` and `solve`. The data is synt
 - **Awkward in the library.** A graph has no operation for the diagonal of a matrix, so the example multiplies by the identity and sums the
   rows. It also has no short way to use a plain number, so the example has a small `constant` function.
 - **NumPy on macOS.** `slogdet` warned about a division by zero on a finite matrix with condition number 89. The check uses eigenvalues instead.
+
+## 2026-12-31 · v0.4.0 release preparation
+
+- **Nothing got slower.** Thirty workloads take 0.94 to 1.02 of the v0.3.0 time on the M4, and 0.89 to 1.04 in an earlier run. The limit is 1.10. The benchmark baseline is now v0.3.0.
+- **Training.** The digit reader takes 1.11 times the hand-written time in the median pair, 144 and 129 ms. The limit is 1.5.
+- **Long checks.** 4,096 seeds, AddressSanitizer and guarded underflow pass on all 204 tests. The NumPy comparison passes 8,192 array cases,
+  4,102 science cases and the fixed grid.
+- **Old programs.** Seven v0.3.0 examples compile without edits and print the same bytes as under v0.3.0.
+- **Search words.** The registry at blood.supply searches the package description. v0.3.0 was not found for numpy, tensor or machine
+  learning, so the description now starts with those words.

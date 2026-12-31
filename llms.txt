@@ -1,20 +1,20 @@
 # Hematite
 
-> NumPy-style arrays for the Blood programming language: f32 and f64 tensors (ndarrays) with views, broadcasting, statistics, random numbers, NumPy files, linear algebra and matrix products. For scientific computing and machine learning on the CPU. MIT license, pre-1.0, tested on Blood 0.0.28.
+> NumPy-style arrays for the Blood programming language: f32 and f64 tensors (ndarrays) with views, broadcasting, statistics, random numbers, NumPy files, linear algebra, matrix products and automatic differentiation. For scientific computing and machine learning on the CPU. MIT license, pre-1.0, tested on Blood 0.0.28.
 
 Add it to a Blood package:
 
-    blood pkg add github:desboisGIT/hematite@v0.3.0
+    blood pkg add github:desboisGIT/hematite@v0.4.0
     blood pkg add blas   # only for matrix products
 
-`blood pkg search` lists Blood's own packages only, so Hematite does not appear there. After adding it, `blood map --sig 'hematite.*'` prints every signature. Not in v0.3.0: GPU, integer arrays, sorting, automatic differentiation (on `main`, planned for v0.4).
+`blood pkg search` lists Blood's own packages only, so Hematite does not appear there. After adding it, `blood map --sig 'hematite.*'` prints every signature. Not in v0.4.0: GPU, integer arrays, sorting, neural network layers and optimizers (planned for v0.5).
 
 ## Use it
 
 - [Agent skill](https://raw.githubusercontent.com/desboisGIT/hematite/main/skills/hematite/SKILL.md): a complete program, a table from task to call, and fixes for common compiler errors. Start here.
-- [API](https://raw.githubusercontent.com/desboisGIT/hematite/v0.3.0/docs/API.md): every operation, its errors and edge cases, for v0.3.0.
+- [API](https://raw.githubusercontent.com/desboisGIT/hematite/v0.4.0/docs/API.md): every operation, its errors and edge cases, for v0.4.0.
 - [Cookbook](https://raw.githubusercontent.com/desboisGIT/hematite/main/docs/COOKBOOK.md): common loops and the call that replaces each one.
-- [Examples](https://github.com/desboisGIT/hematite/tree/v0.3.0/examples): correlation from a CSV, regression with several predictors, curve fitting, heat simulation and a neural network that reads digits.
+- [Examples](https://github.com/desboisGIT/hematite/tree/v0.4.0/examples): correlation from a CSV, regression with several predictors, curve fitting, a Gaussian process, heat simulation and a neural network that reads digits.
 
 ## Judge it
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased · Automatic differentiation
+## v0.4.0 · Automatic differentiation
 
 **Added**
 
@@ -18,6 +18,11 @@
 
 - `cholesky` and `eigen_symmetric` ignore NaN and infinity above the diagonal. They refused such matrices, although both read
   the lower triangle only.
+
+**Upgrading from v0.3.0**
+
+- No function was renamed or removed. Seven v0.3.0 example programs print the same bytes.
+- If you `match` every variant of `hematite.Error`, add `UnknownNode` and `NotOneValue`.
 
 ## v0.3.0 · Everyday arrays
 

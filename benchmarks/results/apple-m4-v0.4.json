@@ -1,0 +1,2266 @@
+{
+  "environment": {
+    "cpu": "Apple M4",
+    "machine": "arm64",
+    "system": "macOS 27.3.1",
+    "python": "3.15.2",
+    "numpy": "2.6.0",
+    "numpy_blas": "accelerate",
+    "native": "Apple Accelerate",
+    "threads": {
+      "VECLIB_MAXIMUM_THREADS": "1",
+      "OPENBLAS_NUM_THREADS": "1",
+      "MKL_NUM_THREADS": "1",
+      "OMP_NUM_THREADS": "1"
+    },
+    "blood": "blood 0.0.28 (#43475fb3, store vintage #b6a0044a)",
+    "clang": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+    "revision": "1dea289a2377ddbe9d8ae6bd2406b2ba3bbd4c39",
+    "dirty": false,
+    "baseline_revision": "09f18685cf04bb566c747dad455030c7e11c32fa"
+  },
+  "samples": 9,
+  "warmup": 3,
+  "rows": [
+    {
+      "workload": "add",
+      "n": 128,
+      "implementation": "hematite",
+      "iterations": 128,
+      "elapsed_ns": [
+        415292,
+        412000,
+        409292,
+        410042,
+        406625,
+        382958,
+        408000,
+        405792,
+        413833
+      ],
+      "allocations": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "workload": "add",
+      "n": 128,
+      "implementation": "baseline",
+      "iterations": 128,
+      "elapsed_ns": [
+        484709,
+        497458,
+        485084,
+        469209,
+        403709,
+        419916,
+        423333,
+        420625,
+        423209
+      ],
+      "allocations": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "workload": "add",
+      "n": 128,
+      "implementation": "numpy",
+      "iterations": 128,
+      "elapsed_ns": [
+        440458,
+        433292,
+        441042,
+        436250,
+        434958,
+        432500,
+        428166,
+        404833,
+        434292
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "add",
+      "n": 1024,
+      "implementation": "hematite",
+      "iterations": 8,
+      "elapsed_ns": [
+        1768625,
+        1873500,
+        1656916,
+        1718459,
+        1778709,
+        1961917,
+        1774750,
+        1754458,
+        1773250
+      ],
+      "allocations": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "workload": "add",
+      "n": 1024,
+      "implementation": "baseline",
+      "iterations": 8,
+      "elapsed_ns": [
+        1766167,
+        1879750,
+        1848500,
+        1735583,
+        1784417,
+        1910250,
+        1721542,
+        1751625,
+        1792250
+      ],
+      "allocations": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "workload": "add",
+      "n": 1024,
+      "implementation": "numpy",
+      "iterations": 8,
+      "elapsed_ns": [
+        1703000,
+        1714000,
+        1736208,
+        1747208,
+        1756541,
+        1762417,
+        1743958,
+        1739000,
+        1751792
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "allocate",
+      "n": 128,
+      "implementation": "hematite",
+      "iterations": 128,
+      "elapsed_ns": [
+        506875,
+        528875,
+        541625,
+        524458,
+        493041,
+        515041,
+        519041,
+        524083,
+        523083
+      ],
+      "allocations": [
+        256,
+        256,
+        256,
+        256,
+        256,
+        256,
+        256,
+        256,
+        256
+      ]
+    },
+    {
+      "workload": "allocate",
+      "n": 128,
+      "implementation": "baseline",
+      "iterations": 128,
+      "elapsed_ns": [
+        498583,
+        517916,
+        520042,
+        522792,
+        502459,
+        511583,
+        512583,
+        511500,
+        512291
+      ],
+      "allocations": [
+        256,
+        256,
+        256,
+        256,
+        256,
+        256,
+        256,
+        256,
+        256
+      ]
+    },
+    {
+      "workload": "allocate",
+      "n": 128,
+      "implementation": "numpy",
+      "iterations": 128,
+      "elapsed_ns": [
+        428708,
+        408500,
+        421042,
+        435000,
+        439500,
+        450666,
+        445541,
+        435458,
+        447167
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "allocate",
+      "n": 1024,
+      "implementation": "hematite",
+      "iterations": 8,
+      "elapsed_ns": [
+        2438167,
+        2362916,
+        2409167,
+        2300833,
+        2385292,
+        2377792,
+        2431917,
+        2387792,
+        2528917
+      ],
+      "allocations": [
+        16,
+        16,
+        16,
+        16,
+        16,
+        16,
+        16,
+        16,
+        16
+      ]
+    },
+    {
+      "workload": "allocate",
+      "n": 1024,
+      "implementation": "baseline",
+      "iterations": 8,
+      "elapsed_ns": [
+        2305667,
+        2383709,
+        2332208,
+        2364584,
+        2370917,
+        2349250,
+        2332875,
+        2373084,
+        2354875
+      ],
+      "allocations": [
+        16,
+        16,
+        16,
+        16,
+        16,
+        16,
+        16,
+        16,
+        16
+      ]
+    },
+    {
+      "workload": "allocate",
+      "n": 1024,
+      "implementation": "numpy",
+      "iterations": 8,
+      "elapsed_ns": [
+        1881666,
+        1744750,
+        1757291,
+        1771292,
+        2009583,
+        1812834,
+        1902542,
+        2077250,
+        1668834
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "row",
+      "n": 128,
+      "implementation": "hematite",
+      "iterations": 128,
+      "elapsed_ns": [
+        362875,
+        383166,
+        381167,
+        393666,
+        360625,
+        380541,
+        382667,
+        383708,
+        381000
+      ],
+      "allocations": [
+        384,
+        384,
+        384,
+        384,
+        384,
+        384,
+        384,
+        384,
+        384
+      ]
+    },
+    {
+      "workload": "row",
+      "n": 128,
+      "implementation": "baseline",
+      "iterations": 128,
+      "elapsed_ns": [
+        377500,
+        384875,
+        384875,
+        384958,
+        371000,
+        386125,
+        386792,
+        382542,
+        381792
+      ],
+      "allocations": [
+        384,
+        384,
+        384,
+        384,
+        384,
+        384,
+        384,
+        384,
+        384
+      ]
+    },
+    {
+      "workload": "row",
+      "n": 128,
+      "implementation": "numpy",
+      "iterations": 128,
+      "elapsed_ns": [
+        553792,
+        566917,
+        546375,
+        552833,
+        575667,
+        568125,
+        589250,
+        571667,
+        571167
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "row",
+      "n": 1024,
+      "implementation": "hematite",
+      "iterations": 8,
+      "elapsed_ns": [
+        1425958,
+        1426375,
+        1415916,
+        1404167,
+        1443958,
+        1438333,
+        1410708,
+        1390875,
+        1452416
+      ],
+      "allocations": [
+        24,
+        24,
+        24,
+        24,
+        24,
+        24,
+        24,
+        24,
+        24
+      ]
+    },
+    {
+      "workload": "row",
+      "n": 1024,
+      "implementation": "baseline",
+      "iterations": 8,
+      "elapsed_ns": [
+        1425166,
+        1484000,
+        1399875,
+        1413375,
+        1431375,
+        1430083,
+        1431000,
+        1427292,
+        1431708
+      ],
+      "allocations": [
+        24,
+        24,
+        24,
+        24,
+        24,
+        24,
+        24,
+        24,
+        24
+      ]
+    },
+    {
+      "workload": "row",
+      "n": 1024,
+      "implementation": "numpy",
+      "iterations": 8,
+      "elapsed_ns": [
+        1500125,
+        1495708,
+        1565500,
+        1622875,
+        1376625,
+        1330833,
+        1330458,
+        1348166,
+        1381083
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "reverse",
+      "n": 128,
+      "implementation": "hematite",
+      "iterations": 128,
+      "elapsed_ns": [
+        1087750,
+        1088208,
+        1137541,
+        1071458,
+        1085000,
+        1105292,
+        1093834,
+        1094708,
+        1081459
+      ],
+      "allocations": [
+        256,
+        256,
+        256,
+        256,
+        256,
+        256,
+        256,
+        256,
+        256
+      ]
+    },
+    {
+      "workload": "reverse",
+      "n": 128,
+      "implementation": "baseline",
+      "iterations": 128,
+      "elapsed_ns": [
+        1043875,
+        1071375,
+        1086667,
+        1084041,
+        1093666,
+        1082333,
+        1160917,
+        1072916,
+        1017500
+      ],
+      "allocations": [
+        256,
+        256,
+        256,
+        256,
+        256,
+        256,
+        256,
+        256,
+        256
+      ]
+    },
+    {
+      "workload": "reverse",
+      "n": 128,
+      "implementation": "numpy",
+      "iterations": 128,
+      "elapsed_ns": [
+        1109166,
+        1249583,
+        1074084,
+        1077667,
+        1150667,
+        1143791,
+        1143167,
+        1150417,
+        1146625
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "reverse",
+      "n": 1024,
+      "implementation": "hematite",
+      "iterations": 8,
+      "elapsed_ns": [
+        4007208,
+        3864166,
+        4072417,
+        3740333,
+        4047584,
+        4110917,
+        3730000,
+        3874167,
+        3832208
+      ],
+      "allocations": [
+        16,
+        16,
+        16,
+        16,
+        16,
+        16,
+        16,
+        16,
+        16
+      ]
+    },
+    {
+      "workload": "reverse",
+      "n": 1024,
+      "implementation": "baseline",
+      "iterations": 8,
+      "elapsed_ns": [
+        3998666,
+        3987209,
+        3878000,
+        3818125,
+        4120792,
+        3725208,
+        3837209,
+        3845375,
+        3815625
+      ],
+      "allocations": [
+        16,
+        16,
+        16,
+        16,
+        16,
+        16,
+        16,
+        16,
+        16
+      ]
+    },
+    {
+      "workload": "reverse",
+      "n": 1024,
+      "implementation": "numpy",
+      "iterations": 8,
+      "elapsed_ns": [
+        4220334,
+        4327792,
+        4092417,
+        4114125,
+        4321041,
+        4215209,
+        4197708,
+        4136875,
+        4012250
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "sum",
+      "n": 128,
+      "implementation": "hematite",
+      "iterations": 128,
+      "elapsed_ns": [
+        1362625,
+        1431667,
+        1413041,
+        1413125,
+        1423958,
+        1443541,
+        1395542,
+        1410291,
+        1431208
+      ],
+      "allocations": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "workload": "sum",
+      "n": 128,
+      "implementation": "baseline",
+      "iterations": 128,
+      "elapsed_ns": [
+        1398667,
+        1415917,
+        1416416,
+        1421334,
+        1398541,
+        1413584,
+        1409708,
+        1413042,
+        1412667
+      ],
+      "allocations": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "workload": "sum",
+      "n": 128,
+      "implementation": "numpy",
+      "iterations": 128,
+      "elapsed_ns": [
+        266042,
+        251208,
+        271041,
+        261000,
+        263708,
+        261583,
+        262916,
+        264833,
+        266500
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "sum",
+      "n": 1024,
+      "implementation": "hematite",
+      "iterations": 8,
+      "elapsed_ns": [
+        5670541,
+        5634791,
+        5641625,
+        5651041,
+        5711750,
+        5605791,
+        5663833,
+        5654208,
+        5635375
+      ],
+      "allocations": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "workload": "sum",
+      "n": 1024,
+      "implementation": "baseline",
+      "iterations": 8,
+      "elapsed_ns": [
+        5638875,
+        5644750,
+        5690584,
+        5734500,
+        5623875,
+        5626083,
+        5628500,
+        5659458,
+        5728750
+      ],
+      "allocations": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "workload": "sum",
+      "n": 1024,
+      "implementation": "numpy",
+      "iterations": 8,
+      "elapsed_ns": [
+        1021375,
+        1009083,
+        978250,
+        955834,
+        989166,
+        996833,
+        976709,
+        971166,
+        958875
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "columns",
+      "n": 128,
+      "implementation": "hematite",
+      "iterations": 32,
+      "elapsed_ns": [
+        165875,
+        185375,
+        188084,
+        176042,
+        174459,
+        185375,
+        179500,
+        178458,
+        184792
+      ],
+      "allocations": [
+        96,
+        96,
+        96,
+        96,
+        96,
+        96,
+        96,
+        96,
+        96
+      ]
+    },
+    {
+      "workload": "columns",
+      "n": 128,
+      "implementation": "baseline",
+      "iterations": 32,
+      "elapsed_ns": [
+        173000,
+        185583,
+        186500,
+        183209,
+        177083,
+        185292,
+        185292,
+        184708,
+        185125
+      ],
+      "allocations": [
+        96,
+        96,
+        96,
+        96,
+        96,
+        96,
+        96,
+        96,
+        96
+      ]
+    },
+    {
+      "workload": "columns",
+      "n": 128,
+      "implementation": "numpy",
+      "iterations": 32,
+      "elapsed_ns": [
+        109125,
+        99167,
+        98792,
+        98833,
+        104583,
+        105250,
+        103292,
+        109167,
+        109083
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "columns",
+      "n": 1024,
+      "implementation": "hematite",
+      "iterations": 3,
+      "elapsed_ns": [
+        1298417,
+        1306750,
+        1319459,
+        1329791,
+        1095042,
+        1102166,
+        1097791,
+        1103250,
+        1108792
+      ],
+      "allocations": [
+        9,
+        9,
+        9,
+        9,
+        9,
+        9,
+        9,
+        9,
+        9
+      ]
+    },
+    {
+      "workload": "columns",
+      "n": 1024,
+      "implementation": "baseline",
+      "iterations": 3,
+      "elapsed_ns": [
+        1107250,
+        1180125,
+        1105458,
+        1093250,
+        1100500,
+        1105500,
+        1103250,
+        1105583,
+        1109791
+      ],
+      "allocations": [
+        9,
+        9,
+        9,
+        9,
+        9,
+        9,
+        9,
+        9,
+        9
+      ]
+    },
+    {
+      "workload": "columns",
+      "n": 1024,
+      "implementation": "numpy",
+      "iterations": 3,
+      "elapsed_ns": [
+        422750,
+        417292,
+        417084,
+        415083,
+        417041,
+        406333,
+        404291,
+        403416,
+        405958
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "center",
+      "n": 128,
+      "implementation": "hematite",
+      "iterations": 32,
+      "elapsed_ns": [
+        321959,
+        332833,
+        333125,
+        333000,
+        332750,
+        370500,
+        346209,
+        330292,
+        336542
+      ],
+      "allocations": [
+        288,
+        288,
+        288,
+        288,
+        288,
+        288,
+        288,
+        288,
+        288
+      ]
+    },
+    {
+      "workload": "center",
+      "n": 128,
+      "implementation": "baseline",
+      "iterations": 32,
+      "elapsed_ns": [
+        309458,
+        313208,
+        318791,
+        324625,
+        328167,
+        329333,
+        332250,
+        344417,
+        347334
+      ],
+      "allocations": [
+        288,
+        288,
+        288,
+        288,
+        288,
+        288,
+        288,
+        288,
+        288
+      ]
+    },
+    {
+      "workload": "center",
+      "n": 128,
+      "implementation": "numpy",
+      "iterations": 32,
+      "elapsed_ns": [
+        251625,
+        268125,
+        274041,
+        257750,
+        268500,
+        274292,
+        273292,
+        273542,
+        273791
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "center",
+      "n": 1024,
+      "implementation": "hematite",
+      "iterations": 3,
+      "elapsed_ns": [
+        1891375,
+        1776000,
+        1694417,
+        1765458,
+        1877833,
+        1879708,
+        1843167,
+        1866417,
+        1845583
+      ],
+      "allocations": [
+        27,
+        27,
+        27,
+        27,
+        27,
+        27,
+        27,
+        27,
+        27
+      ]
+    },
+    {
+      "workload": "center",
+      "n": 1024,
+      "implementation": "baseline",
+      "iterations": 3,
+      "elapsed_ns": [
+        1886375,
+        1906042,
+        1865625,
+        1966250,
+        1823209,
+        1858292,
+        1833667,
+        1871625,
+        1835250
+      ],
+      "allocations": [
+        27,
+        27,
+        27,
+        27,
+        27,
+        27,
+        27,
+        27,
+        27
+      ]
+    },
+    {
+      "workload": "center",
+      "n": 1024,
+      "implementation": "numpy",
+      "iterations": 3,
+      "elapsed_ns": [
+        953709,
+        945625,
+        944167,
+        948583,
+        966042,
+        1056834,
+        1084458,
+        1012750,
+        989459
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "sum_t",
+      "n": 128,
+      "implementation": "hematite",
+      "iterations": 32,
+      "elapsed_ns": [
+        379166,
+        388333,
+        388125,
+        390250,
+        375083,
+        396584,
+        385125,
+        388208,
+        388375
+      ],
+      "allocations": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "workload": "sum_t",
+      "n": 128,
+      "implementation": "baseline",
+      "iterations": 32,
+      "elapsed_ns": [
+        358333,
+        383834,
+        379291,
+        387291,
+        388083,
+        411666,
+        405584,
+        397667,
+        424875
+      ],
+      "allocations": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "workload": "sum_t",
+      "n": 128,
+      "implementation": "numpy",
+      "iterations": 32,
+      "elapsed_ns": [
+        67667,
+        66792,
+        61500,
+        63791,
+        65583,
+        64583,
+        72667,
+        63458,
+        66459
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "sum_t",
+      "n": 1024,
+      "implementation": "hematite",
+      "iterations": 3,
+      "elapsed_ns": [
+        3298250,
+        3839542,
+        3417125,
+        3459083,
+        2988292,
+        2986417,
+        2995083,
+        2972625,
+        3526291
+      ],
+      "allocations": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "workload": "sum_t",
+      "n": 1024,
+      "implementation": "baseline",
+      "iterations": 3,
+      "elapsed_ns": [
+        3333500,
+        3240000,
+        3087042,
+        3008750,
+        3656042,
+        3508083,
+        3686500,
+        3593292,
+        3612042
+      ],
+      "allocations": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "workload": "sum_t",
+      "n": 1024,
+      "implementation": "numpy",
+      "iterations": 3,
+      "elapsed_ns": [
+        391083,
+        379666,
+        378750,
+        380166,
+        403250,
+        384875,
+        378417,
+        377042,
+        376541
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "copy_t",
+      "n": 128,
+      "implementation": "hematite",
+      "iterations": 32,
+      "elapsed_ns": [
+        354708,
+        381167,
+        369958,
+        368709,
+        368583,
+        371541,
+        371417,
+        371416,
+        372042
+      ],
+      "allocations": [
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64
+      ]
+    },
+    {
+      "workload": "copy_t",
+      "n": 128,
+      "implementation": "baseline",
+      "iterations": 32,
+      "elapsed_ns": [
+        362417,
+        368625,
+        381125,
+        367625,
+        369833,
+        372458,
+        373500,
+        373125,
+        371292
+      ],
+      "allocations": [
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64
+      ]
+    },
+    {
+      "workload": "copy_t",
+      "n": 128,
+      "implementation": "numpy",
+      "iterations": 32,
+      "elapsed_ns": [
+        194791,
+        176666,
+        183541,
+        185083,
+        195417,
+        186834,
+        202500,
+        193541,
+        190042
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "copy_t",
+      "n": 1024,
+      "implementation": "hematite",
+      "iterations": 3,
+      "elapsed_ns": [
+        2943167,
+        2917750,
+        2927417,
+        2953875,
+        3042500,
+        2915625,
+        2920417,
+        2956709,
+        2885375
+      ],
+      "allocations": [
+        6,
+        6,
+        6,
+        6,
+        6,
+        6,
+        6,
+        6,
+        6
+      ]
+    },
+    {
+      "workload": "copy_t",
+      "n": 1024,
+      "implementation": "baseline",
+      "iterations": 3,
+      "elapsed_ns": [
+        2870958,
+        2965833,
+        2910125,
+        2902959,
+        2922750,
+        2933667,
+        2949375,
+        2936625,
+        3125042
+      ],
+      "allocations": [
+        6,
+        6,
+        6,
+        6,
+        6,
+        6,
+        6,
+        6,
+        6
+      ]
+    },
+    {
+      "workload": "copy_t",
+      "n": 1024,
+      "implementation": "numpy",
+      "iterations": 3,
+      "elapsed_ns": [
+        2521625,
+        2565833,
+        2566875,
+        2555208,
+        2503375,
+        2532583,
+        2522417,
+        2531750,
+        2520083
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "std",
+      "n": 128,
+      "implementation": "hematite",
+      "iterations": 32,
+      "elapsed_ns": [
+        615666,
+        654208,
+        642875,
+        654750,
+        646791,
+        666791,
+        671958,
+        661667,
+        656708
+      ],
+      "allocations": [
+        96,
+        96,
+        96,
+        96,
+        96,
+        96,
+        96,
+        96,
+        96
+      ]
+    },
+    {
+      "workload": "std",
+      "n": 128,
+      "implementation": "baseline",
+      "iterations": 32,
+      "elapsed_ns": [
+        730458,
+        732292,
+        731791,
+        735417,
+        666750,
+        666084,
+        663958,
+        656709,
+        665166
+      ],
+      "allocations": [
+        96,
+        96,
+        96,
+        96,
+        96,
+        96,
+        96,
+        96,
+        96
+      ]
+    },
+    {
+      "workload": "std",
+      "n": 128,
+      "implementation": "numpy",
+      "iterations": 32,
+      "elapsed_ns": [
+        550791,
+        545208,
+        546000,
+        545541,
+        546375,
+        544417,
+        538458,
+        527834,
+        533042
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "std",
+      "n": 1024,
+      "implementation": "hematite",
+      "iterations": 3,
+      "elapsed_ns": [
+        4652500,
+        4448125,
+        4460083,
+        4497791,
+        4145958,
+        4147667,
+        4144000,
+        4188208,
+        4155875
+      ],
+      "allocations": [
+        9,
+        9,
+        9,
+        9,
+        9,
+        9,
+        9,
+        9,
+        9
+      ]
+    },
+    {
+      "workload": "std",
+      "n": 1024,
+      "implementation": "baseline",
+      "iterations": 3,
+      "elapsed_ns": [
+        4184209,
+        4196791,
+        4151500,
+        4165250,
+        4581291,
+        4556334,
+        4585041,
+        4581334,
+        4396208
+      ],
+      "allocations": [
+        9,
+        9,
+        9,
+        9,
+        9,
+        9,
+        9,
+        9,
+        9
+      ]
+    },
+    {
+      "workload": "std",
+      "n": 1024,
+      "implementation": "numpy",
+      "iterations": 3,
+      "elapsed_ns": [
+        1746292,
+        1747292,
+        1733583,
+        1730959,
+        1736458,
+        1735666,
+        1778792,
+        1697666,
+        1724541
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "exp",
+      "n": 128,
+      "implementation": "hematite",
+      "iterations": 32,
+      "elapsed_ns": [
+        1293625,
+        1306417,
+        1310542,
+        1320584,
+        1296375,
+        1309667,
+        1312584,
+        1309833,
+        1311125
+      ],
+      "allocations": [
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64
+      ]
+    },
+    {
+      "workload": "exp",
+      "n": 128,
+      "implementation": "baseline",
+      "iterations": 32,
+      "elapsed_ns": [
+        1306875,
+        1306209,
+        1306250,
+        1353750,
+        1302292,
+        1307250,
+        1307292,
+        1307292,
+        1321375
+      ],
+      "allocations": [
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64
+      ]
+    },
+    {
+      "workload": "exp",
+      "n": 128,
+      "implementation": "numpy",
+      "iterations": 32,
+      "elapsed_ns": [
+        976292,
+        977833,
+        1001625,
+        1001083,
+        1001042,
+        1000875,
+        1048250,
+        1030375,
+        1002708
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "exp",
+      "n": 1024,
+      "implementation": "hematite",
+      "iterations": 3,
+      "elapsed_ns": [
+        7808250,
+        7819041,
+        7800167,
+        7904708,
+        7917875,
+        7864666,
+        7850375,
+        7922625,
+        7886000
+      ],
+      "allocations": [
+        6,
+        6,
+        6,
+        6,
+        6,
+        6,
+        6,
+        6,
+        6
+      ]
+    },
+    {
+      "workload": "exp",
+      "n": 1024,
+      "implementation": "baseline",
+      "iterations": 3,
+      "elapsed_ns": [
+        7794833,
+        7812875,
+        7826834,
+        7809083,
+        7820542,
+        7893125,
+        7839625,
+        7881917,
+        7823542
+      ],
+      "allocations": [
+        6,
+        6,
+        6,
+        6,
+        6,
+        6,
+        6,
+        6,
+        6
+      ]
+    },
+    {
+      "workload": "exp",
+      "n": 1024,
+      "implementation": "numpy",
+      "iterations": 3,
+      "elapsed_ns": [
+        6022375,
+        5971375,
+        5970916,
+        5975750,
+        5932250,
+        5984000,
+        5994458,
+        6011541,
+        6002708
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "cov",
+      "n": 32,
+      "implementation": "hematite",
+      "iterations": 32,
+      "elapsed_ns": [
+        436584,
+        457292,
+        465083,
+        449834,
+        441958,
+        451166,
+        454209,
+        456584,
+        460875
+      ],
+      "allocations": [
+        224,
+        224,
+        224,
+        224,
+        224,
+        224,
+        224,
+        224,
+        224
+      ]
+    },
+    {
+      "workload": "cov",
+      "n": 32,
+      "implementation": "baseline",
+      "iterations": 32,
+      "elapsed_ns": [
+        447625,
+        464000,
+        454791,
+        458708,
+        449583,
+        453167,
+        453625,
+        453625,
+        453041
+      ],
+      "allocations": [
+        224,
+        224,
+        224,
+        224,
+        224,
+        224,
+        224,
+        224,
+        224
+      ]
+    },
+    {
+      "workload": "cov",
+      "n": 32,
+      "implementation": "numpy",
+      "iterations": 32,
+      "elapsed_ns": [
+        360958,
+        351625,
+        340750,
+        335958,
+        349833,
+        403333,
+        332916,
+        334250,
+        335916
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "native_cov",
+      "n": 32,
+      "implementation": "hematite",
+      "iterations": 640,
+      "elapsed_ns": [
+        3442292,
+        3397333,
+        3345333,
+        3248625,
+        3349000,
+        3285791,
+        3253709,
+        3256625,
+        3257083
+      ],
+      "allocations": [
+        7680,
+        7680,
+        7680,
+        7680,
+        7680,
+        7680,
+        7680,
+        7680,
+        7680
+      ]
+    },
+    {
+      "workload": "native_cov",
+      "n": 32,
+      "implementation": "baseline",
+      "iterations": 640,
+      "elapsed_ns": [
+        3310958,
+        3277375,
+        3250500,
+        3265500,
+        3284917,
+        3268542,
+        3300542,
+        3213625,
+        3246792
+      ],
+      "allocations": [
+        7680,
+        7680,
+        7680,
+        7680,
+        7680,
+        7680,
+        7680,
+        7680,
+        7680
+      ]
+    },
+    {
+      "workload": "native_cov",
+      "n": 32,
+      "implementation": "numpy",
+      "iterations": 640,
+      "elapsed_ns": [
+        6871167,
+        6494167,
+        6485167,
+        6455042,
+        6457042,
+        6637709,
+        6475542,
+        6603375,
+        6404833
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "cov",
+      "n": 128,
+      "implementation": "hematite",
+      "iterations": 1,
+      "elapsed_ns": [
+        793666,
+        805958,
+        817208,
+        784000,
+        783875,
+        785000,
+        804875,
+        788458,
+        821333
+      ],
+      "allocations": [
+        7,
+        7,
+        7,
+        7,
+        7,
+        7,
+        7,
+        7,
+        7
+      ]
+    },
+    {
+      "workload": "cov",
+      "n": 128,
+      "implementation": "baseline",
+      "iterations": 1,
+      "elapsed_ns": [
+        778416,
+        780750,
+        785666,
+        785833,
+        901917,
+        812209,
+        808000,
+        783583,
+        782375
+      ],
+      "allocations": [
+        7,
+        7,
+        7,
+        7,
+        7,
+        7,
+        7,
+        7,
+        7
+      ]
+    },
+    {
+      "workload": "cov",
+      "n": 128,
+      "implementation": "numpy",
+      "iterations": 1,
+      "elapsed_ns": [
+        38583,
+        38500,
+        35583,
+        37541,
+        37042,
+        40791,
+        37708,
+        30833,
+        37292
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "native_cov",
+      "n": 128,
+      "implementation": "hematite",
+      "iterations": 20,
+      "elapsed_ns": [
+        1194875,
+        1183833,
+        1182958,
+        1192583,
+        1203792,
+        1208459,
+        1260958,
+        1198625,
+        1179458
+      ],
+      "allocations": [
+        240,
+        240,
+        240,
+        240,
+        240,
+        240,
+        240,
+        240,
+        240
+      ]
+    },
+    {
+      "workload": "native_cov",
+      "n": 128,
+      "implementation": "baseline",
+      "iterations": 20,
+      "elapsed_ns": [
+        1202666,
+        1183917,
+        1182417,
+        1177417,
+        1256041,
+        1258084,
+        1254417,
+        1254208,
+        1256750
+      ],
+      "allocations": [
+        240,
+        240,
+        240,
+        240,
+        240,
+        240,
+        240,
+        240,
+        240
+      ]
+    },
+    {
+      "workload": "native_cov",
+      "n": 128,
+      "implementation": "numpy",
+      "iterations": 20,
+      "elapsed_ns": [
+        679542,
+        677833,
+        687375,
+        674667,
+        681459,
+        678250,
+        679375,
+        679375,
+        674208
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "matmul",
+      "n": 128,
+      "implementation": "hematite",
+      "iterations": 50,
+      "elapsed_ns": [
+        457333,
+        467000,
+        470167,
+        478417,
+        462750,
+        462541,
+        467167,
+        461417,
+        461458
+      ],
+      "allocations": [
+        50,
+        50,
+        50,
+        50,
+        50,
+        50,
+        50,
+        50,
+        50
+      ]
+    },
+    {
+      "workload": "matmul",
+      "n": 128,
+      "implementation": "baseline",
+      "iterations": 50,
+      "elapsed_ns": [
+        458125,
+        501292,
+        479166,
+        468583,
+        459625,
+        478208,
+        472333,
+        467042,
+        467041
+      ],
+      "allocations": [
+        50,
+        50,
+        50,
+        50,
+        50,
+        50,
+        50,
+        50,
+        50
+      ]
+    },
+    {
+      "workload": "matmul",
+      "n": 128,
+      "implementation": "numpy",
+      "iterations": 50,
+      "elapsed_ns": [
+        599875,
+        599917,
+        608625,
+        599625,
+        597042,
+        600084,
+        599959,
+        599875,
+        599875
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "direct",
+      "n": 128,
+      "implementation": "cblas",
+      "iterations": 50,
+      "elapsed_ns": [
+        456709,
+        480542,
+        468750,
+        467375,
+        468709,
+        498625,
+        474666,
+        479584,
+        469875
+      ],
+      "allocations": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "workload": "reference",
+      "n": 128,
+      "implementation": "hematite",
+      "iterations": 1,
+      "elapsed_ns": [
+        1914917,
+        1772834,
+        1873291,
+        1859833,
+        1897792,
+        1897500,
+        1897459,
+        1936833,
+        1796500
+      ],
+      "allocations": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "workload": "reference",
+      "n": 128,
+      "implementation": "baseline",
+      "iterations": 1,
+      "elapsed_ns": [
+        1894792,
+        1897375,
+        1896916,
+        1903333,
+        1893292,
+        1881541,
+        1900209,
+        1900083,
+        1900208
+      ],
+      "allocations": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "workload": "matmul",
+      "n": 512,
+      "implementation": "hematite",
+      "iterations": 5,
+      "elapsed_ns": [
+        3014625,
+        3043417,
+        3031542,
+        3027458,
+        3063500,
+        3030917,
+        3038375,
+        3125125,
+        3031583
+      ],
+      "allocations": [
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5
+      ]
+    },
+    {
+      "workload": "matmul",
+      "n": 512,
+      "implementation": "baseline",
+      "iterations": 5,
+      "elapsed_ns": [
+        3021125,
+        3043750,
+        2998750,
+        3000417,
+        3054500,
+        3056667,
+        3054917,
+        3057750,
+        3051583
+      ],
+      "allocations": [
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5
+      ]
+    },
+    {
+      "workload": "matmul",
+      "n": 512,
+      "implementation": "numpy",
+      "iterations": 5,
+      "elapsed_ns": [
+        3220250,
+        3277416,
+        3014500,
+        3043500,
+        3033375,
+        3011500,
+        3003167,
+        3043583,
+        3016167
+      ],
+      "allocations": null
+    },
+    {
+      "workload": "direct",
+      "n": 512,
+      "implementation": "cblas",
+      "iterations": 5,
+      "elapsed_ns": [
+        2994416,
+        3031250,
+        2998417,
+        3012750,
+        3087042,
+        3043458,
+        3124375,
+        3091875,
+        3073333
+      ],
+      "allocations": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "workload": "reference",
+      "n": 512,
+      "implementation": "hematite",
+      "iterations": 1,
+      "elapsed_ns": [
+        118991667,
+        119872042,
+        120406916,
+        120437000,
+        120947417,
+        120377417,
+        120628750,
+        121319959,
+        120808834
+      ],
+      "allocations": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "workload": "reference",
+      "n": 512,
+      "implementation": "baseline",
+      "iterations": 1,
+      "elapsed_ns": [
+        119459208,
+        120661417,
+        121236500,
+        120031709,
+        124648791,
+        132982667,
+        119895375,
+        120425417,
+        120007750
+      ],
+      "allocations": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ]
+    }
+  ]
+}

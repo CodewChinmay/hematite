@@ -1,6 +1,6 @@
 ---
 name: hematite
-description: NumPy-style arrays for Blood (.blood) code: f32 and f64 tensors (ndarrays) with the Hematite package. Use when a Blood program needs numerical computing, statistics, machine learning math, arrays, matrix multiplication, linear systems, least squares, SVD or eigenvalues, broadcasting, elementwise math, masks, argmax, row selection, row or column sums and means, variance, covariance or correlation, random arrays, .npy files, strided slices or a replacement for hand-written loops over floats. Not for quantized model weights, GPU work, or 2D/3D geometry.
+description: NumPy-style arrays for Blood (.blood) code: f32 and f64 tensors (ndarrays) with the Hematite package. Use when a Blood program needs numerical computing, statistics, machine learning math, automatic differentiation (autograd), gradients, gradient descent, arrays, matrix multiplication, linear systems, least squares, SVD or eigenvalues, broadcasting, elementwise math, masks, argmax, row selection, row or column sums and means, variance, covariance or correlation, random arrays, .npy files, strided slices or a replacement for hand-written loops over floats. Not for quantized model weights, GPU work, or 2D/3D geometry.
 ---
 
 # Hematite
@@ -11,7 +11,7 @@ on macOS arm64 with 0.0.23, 0.0.25 and 0.0.26. Keep the project's `toolchain` pi
 ## Add it to a project
 
 ```sh
-blood pkg add github:desboisGIT/hematite@v0.3.0
+blood pkg add github:desboisGIT/hematite@v0.4.0
 blood pkg add blas   # only if you multiply matrices
 ```
 
@@ -77,6 +77,7 @@ Use another package for broader SciPy-style routines
 | Change element type | `x.convert<f64, f32>()` |
 | Solve a x = b, or fit it | `a.solve(b)?`, `a.least_squares(b)?.x` |
 | Factor a matrix | `a.qr()?`, `a.svd()?`, `a.cholesky()?`, `a.eigen_symmetric()?` |
+| Gradient of a loss for weights `w` | See [gradients](#gradients) |
 | Join or stack tensors `a`, `b` | `hematite.concatenate([a.view(), b.view()], 0)?`, `hematite.stack([a.view(), b.view()], 0)?` |
 | Ranges and random values | `Tensor.arange<f64>(0, 10)?`, `Tensor.linspace<f64>(0.0, 1.0, 5)?`, `Tensor.normal<f32>([2, 3], mut rng)?` |
 | NumPy file bytes | `Tensor.from_npy<f64>(bytes)?`, `x.to_npy()?` |
@@ -85,9 +86,28 @@ Math methods return a `Tensor`, so chain through `.view()`:
 `x.abs().view().reduce(.Max)?`. Variance divides by n unless you pass
 `1`. Covariance divides by n - 1.
 
-## Not in v0.3
+## Gradients
 
-- No sort, matrix printing or automatic differentiation. Loop over `tensor.as_slice()`, which is row-major.
+`hematite.Graph` records operations and returns exact gradients. A function that takes the graph as `mut g: hematite.Graph<f64>`
+can build any loss:
+
+```text
+let g = hematite.Graph.new<f64>()
+let w = g.input(weights.view())
+let error = g.sub(g.matmul(g.input(inputs.view()), w)?, g.input(targets.view()))?
+let loss = g.reduce(g.mul(error, error)?, .Mean)?
+let slope = g.value(g.gradient(loss, [w])?[0])?
+weights = weights.view().sub(slope.mul(rate.view())?.view())?
+```
+
+- `weights` is an owned tensor, and `rate` a one-value tensor from `Tensor.scalar<f64>(0.1)`. Make a new graph for each step.
+- Graph operations take nodes, not views. Turn data and constants into nodes with `g.input(view)`.
+- `gradient` needs a `blas` provider even without a product, and the loss must hold one value.
+- Test your own function with `hematite.check_gradient(weights.view(), |mut g, w| ...)?`. In f64, `error` should be below 1e-4.
+
+## Not in v0.4
+
+- No neural network layers, optimizers, sort or matrix printing. Loop over `tensor.as_slice()`, which is row-major.
 - `Tensor.as_slice()` returns `[T]`. `View.as_slice()` returns
   `Option<[T]>`, because a view may not be contiguous.
 - `covariance()` is accurate but slow for many columns. Use
@@ -105,10 +125,10 @@ Math methods return a `Tensor`, so chain through `.view()`:
 - A view owns metadata only. For independent values use `to_tensor()`.
   For reuse, prepare views outside the loop and pass a separate owner to
   `apply_into` or `matmul_into`. The output shape must match exactly.
-- Read [the contracts](https://github.com/desboisGIT/hematite/blob/v0.3.0/docs/API.md) for negative slices, empty groups,
+- Read [the contracts](https://github.com/desboisGIT/hematite/blob/v0.4.0/docs/API.md) for negative slices, empty groups,
   reshape failures, signed zero and nonfinite inputs. Propagate typed errors.
 - When replacing hand-written loops, use the tested translations in
   [the cookbook](https://github.com/desboisGIT/hematite/blob/main/docs/COOKBOOK.md) and check its list of cases to leave alone.
-- For large products without FFI, `provide { hematite.Portable }`. For small ones start with [blas.Ref](https://github.com/desboisGIT/hematite/blob/v0.3.0/examples/main.blood). Accelerate and OpenBLAS use
-  [a trusted application root](https://github.com/desboisGIT/hematite/blob/v0.3.0/examples/native/main.blood). Preserve the
+- For large products without FFI, `provide { hematite.Portable }`. For small ones start with [blas.Ref](https://github.com/desboisGIT/hematite/blob/v0.4.0/examples/main.blood). Accelerate and OpenBLAS use
+  [a trusted application root](https://github.com/desboisGIT/hematite/blob/v0.4.0/examples/native/main.blood). Preserve the
   consumer's FFI policy. Keep the library itself free of FFI.

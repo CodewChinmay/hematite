@@ -11,7 +11,7 @@ done, and [where you can help](#who-does-what).
 | **v0.1** | Reliable arrays: views, broadcasting, reductions, matrix products | Released | |
 | **v0.2** | Scientific computing: math, masks, statistics, random numbers, NumPy files | Released | |
 | **v0.3** | Everyday arrays: `f32`, indexing, fast portable products, linear algebra | Released | |
-| **v0.4** | Automatic differentiation | Early January 2027 | The digit reader trains with no hand-written gradients |
+| **v0.4** | Automatic differentiation | Released | |
 | **v0.5** | Neural networks | Mid-January 2027 | A small convolutional network trains, saves, loads and predicts, all in Blood |
 | **v0.6** | Speed and memory | End of January 2027 | No everyday operation takes more than twice NumPy's time on the same machine, except where we document why |
 | **v0.7** | More kinds of data | February 2027 | The 100 most used NumPy functions each have an equivalent, or a written reason why not |
@@ -20,7 +20,7 @@ done, and [where you can help](#who-does-what).
 | **v1.0** | Stable | Not before May 2027 | At least three independent projects have used it through two releases |
 
 These are targets, not promises. A release ships when it meets its criteria, even if that is late. The first three
-releases were all published on 30 December 2026. Later ones will be slower: they are larger, and v1.0 depends on
+releases were all published on 30 December 2026, and v0.4 on 31 December. Later ones will be slower: they are larger, and v1.0 depends on
 other people using the library. Progress is on the [milestones](https://github.com/desboisGIT/hematite/milestones).
 
 ## What would make it hard to skip

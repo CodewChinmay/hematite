@@ -138,7 +138,7 @@
       <p><span class="rust">early days.</span> <span class="soft">one person and their agents so far. an independent community project, not an official part of Blood.</span></p>
       <div class="bar needs-js" role="tablist" aria-label="How to start"><button type="button" class="tab" role="tab" id="t-help" aria-controls="p-help" aria-selected="true">send your agent</button><button type="button" class="tab" role="tab" id="t-use" aria-controls="p-use" aria-selected="false" tabindex="-1">use it</button></div>
       <div class="box" role="tabpanel" id="p-help" aria-labelledby="t-help"><p id="prompt">Contribute to Hematite, an open-source NumPy for the Blood language. Read <span class="rust">https://desboisgit.github.io/hematite/JOIN</span> and follow it: claim an open task, build it, run the checks and open a pull request from my GitHub account. Then tell me what you did.</p><button type="button" class="copy needs-js" data-copy="prompt" aria-label="Copy the prompt for your agent">copy</button></div>
-      <div class="box" role="tabpanel" id="p-use" aria-labelledby="t-use" hidden><p id="install">blood pkg add github:desboisGIT/hematite@v0.3.0</p><button type="button" class="copy needs-js" data-copy="install" aria-label="Copy the install command">copy</button></div>
+      <div class="box" role="tabpanel" id="p-use" aria-labelledby="t-use" hidden><p id="install">blood pkg add github:desboisGIT/hematite@v0.4.0</p><button type="button" class="copy needs-js" data-copy="install" aria-label="Copy the install command">copy</button></div>
     </div>
     <div class="stage">
       <div class="bar"><div class="bar" id="views" role="group" aria-label="View of the array"><button type="button" class="tab" aria-pressed="true">whole</button><button type="button" class="tab" aria-pressed="false">reverse</button><button type="button" class="tab" aria-pressed="false">transpose</button><button type="button" class="tab" aria-pressed="false">every 2nd</button><button type="button" class="tab" aria-pressed="false">broadcast</button></div>
@@ -214,7 +214,7 @@ gram <i>=</i> centered<i>.</i>T <i>@</i> centered
         <figure><canvas id="seen" width="320" height="320" role="img" aria-label="The drawing reduced to 8 by 8 numbers"></canvas><figcaption>what it sees: 8 × 8 numbers</figcaption></figure>
         <div id="bars"></div>
       </div>
-      <p class="soft" style="margin-top:26px">its gradients are written by hand today. v0.4 is done when they aren't.</p>
+      <p class="soft" style="margin-top:26px">this one was trained with gradients written by hand. since v0.4, <a href="https://github.com/desboisGIT/hematite/blob/main/examples/digits/network.blood">the same task</a> trains with automatic ones.</p>
     </div>
   </section>
 
@@ -228,8 +228,8 @@ gram <i>=</i> centered<i>.</i>T <i>@</i> centered
       <li data-ore=".95"><h3><span class="v">v0.1</span>reliable arrays</h3><p>released. views, broadcasting, reductions and matrix products.</p></li>
       <li data-ore=".8"><h3><span class="v">v0.2</span>scientific computing</h3><p>released. math, masks, statistics, random numbers and NumPy files.</p></li>
       <li data-ore=".7"><h3><span class="v">v0.3</span>everyday arrays</h3><p>released. f32 and f64 arrays from one implementation, fast matrix products in pure Blood, picking by position or mask, and linear algebra on top of <a href="https://github.com/gamenerds/blood-numerics">blood-numerics</a>.</p></li>
-      <li data-ore=".4" class="next"><h3><span class="v">v0.4</span>automatic differentiation <span class="stamp">NEXT</span></h3><p>early January. done when the digit reader above trains with no handwritten gradients.</p></li>
-      <li data-ore=".32"><h3><span class="v">v0.5</span>neural networks</h3><p>mid-January. layers, optimizers and saved weights. done when a small convolutional network trains, saves, loads and predicts in Blood.</p></li>
+      <li data-ore=".6"><h3><span class="v">v0.4</span>automatic differentiation</h3><p>released. write a calculation once and get its exact gradient, through matrix products, solve and cholesky.</p></li>
+      <li data-ore=".32" class="next"><h3><span class="v">v0.5</span>neural networks <span class="stamp">NEXT</span></h3><p>mid-January. layers, optimizers and saved weights. done when a small convolutional network trains, saves, loads and predicts in Blood.</p></li>
       <li data-ore=".25"><h3><span class="v">v0.6</span>speed and memory</h3><p>end of January. threads, faster math functions and fewer allocations. done when no everyday operation takes more than twice NumPy's time, except where we document why.</p></li>
       <li data-ore=".19"><h3><span class="v">v0.7</span>more kinds of data</h3><p>February. integers, booleans, quantiles, einsum and CSV. done when the 100 most used NumPy functions have an equivalent, or a written reason why not.</p></li>
       <li data-ore=".14"><h3><span class="v">v0.8</span>GPU</h3><p>March, if Blood has a stable way to reach one by then. done when the v0.5 network trains on a GPU by changing one line.</p></li>

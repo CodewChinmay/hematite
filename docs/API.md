@@ -267,7 +267,7 @@ Providers add in different orders, so results can differ in the last digits.
 
 ## Gradients
 
-*New since v0.3.0, not in a release yet.* A `Graph<T>` records operations as they run and gives the gradient of the result.
+A `Graph<T>` records operations as they run and gives the gradient of the result.
 
 ```blood
 let g = hematite.Graph.new<f64>()
@@ -322,7 +322,8 @@ let white = g.solve(l, g.sub(y, mean)?)?
   of a `cholesky` or `solve` gradient again, a triangular matrix inside the rule counts as used in full. An unused element
   behind an infinite or NaN slope can then get NaN instead of zero.
 
-`gradient` needs a `blas` provider, such as `hematite.Portable`, even when the graph has no product. [Issues in the v0.4 milestone](https://github.com/desboisGIT/hematite/milestone/1) add the rest.
+`gradient` needs a `blas` provider, such as `hematite.Portable`, even when the graph has no product. QR, SVD,
+eigenvalues, cumulative sums and statistics have no gradient yet.
 
 `gradient(loss, wanted)` needs a loss that holds one value. It returns one node per wanted node, with the same shape. The gradient is
 zero where the loss does not depend on the node. Because gradients are nodes, you can take the gradient of a gradient.
