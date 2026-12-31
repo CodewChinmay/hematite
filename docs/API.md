@@ -40,7 +40,7 @@ drift. With f32, memory halves and arithmetic uses twice the SIMD lanes.
 | `v.zeros_like()`, `ones_like()`, `full_like(value)` | Dense tensor with the shape of a view. |
 | `Tensor.arange(start, stop, step)?` | Integer half-open range stored as floats. The step defaults to 1. A step pointing away from the stop gives shape `[0]`. |
 | `Tensor.linspace(start, stop, n, endpoint)?` | Evenly spaced values between finite bounds. The endpoint is included by default. One sample is the start. |
-| `Tensor.uniform(shape, mut rng)?`, `normal(shape, mut rng)?` | Draw from [0, 1) or the standard normal using your own `std.rand` stream. The same seed gives the same values. |
+| `Tensor.uniform(shape, mut rng)?`, `normal(shape, mut rng)?` | Draw from [0, 1) or the standard normal using your own `std.rand` stream. The same seed gives the same values. More are under [random numbers](#random-numbers). |
 | `Tensor.he_normal(shape, mut rng)?` | Starting weights for a layer followed by `relu`: normal, with standard deviation sqrt(2 / inputs). Two axes are `[inputs, outputs]`, the reverse of PyTorch. More are filters, `[outputs, channels, rows, columns]`, where inputs are channels × rows × columns. `.Rank` for fewer than two axes. |
 | `Tensor.xavier_uniform(shape, mut rng)?` | Starting weights for a layer followed by tanh or sigmoid: uniform between plus and minus sqrt(6 / (inputs + outputs)). Same axes, and the outputs of a filter are also multiplied by rows × columns. `.Rank` for fewer than two axes. |
 | `t.shape()`, `rank()`, `len()`, `is_empty()` | Borrow the extents, count axes, count elements, or test whether any extent is zero. Also available on views. |
@@ -58,6 +58,49 @@ no elements. The product of **nonzero** extents must fit in
 byte counts representable across transforms. There is no library rank cap.
 Applications should still impose memory and work limits on untrusted sizes.
 Representability does not guarantee that the host can allocate a buffer.
+
+## Random numbers
+
+Each call takes your own `std.rand` stream. The same seed gives the same bits on every system.
+
+```blood
+let rng = std.rand.seeded(7)
+let order = hematite.permutation(rows, mut rng)?
+let batch = x.view().take(0, order[0..32])?
+```
+
+Orders and picks are a `Vec<i64>` of positions, which `take` and `cross_entropy` read directly.
+
+| Call | Result | Random numbers used |
+|---|---|---|
+| `hematite.permutation(n, mut rng)?` | The positions 0 to n - 1 in random order, with the bits of `rng.shuffle` | Those of `rng.shuffle` |
+| `hematite.choice(n, count, repeats, mut rng)?` | `count` positions from 0 to n - 1, each equally likely. `repeats` is `.Allow` or `.Never` | About one for each pick |
+| `hematite.weighted_choice(weights, count, repeats, mut rng)?` | Positions of a vector of weights. A weight of 2 is picked twice as often as a weight of 1, and a weight of 0 never | `.Allow`: one for each pick. `.Never`: one for each weight |
+| `Tensor.integers(shape, low, high, mut rng)?` | Whole numbers from `low` up to, but not including, `high`, each equally likely | One for each value, and very rarely more |
+| `Tensor.exponential(shape, scale, mut rng)?` | Waiting times with mean `scale` | One for each value |
+| `Tensor.gamma(shape, alpha, scale, mut rng)?` | Gamma distribution with mean `alpha * scale` | Varies |
+| `Tensor.poisson(shape, mean, mut rng)?` | How many events happen if `mean` are expected | One for each value if the mean is below 10. From 10 it varies |
+| `Tensor.binomial(shape, tries, chance, mut rng)?` | How many of `tries` succeed | One for each value if fewer than 10 successes or fewer than 10 failures are expected. Otherwise it varies |
+
+- **Without repeats** the order of the picks is random too. `weighted_choice` with `.Never` picks one after the other, each time by the weights that are left.
+- **Weights** need not add up to 1. They may have any size.
+- **Whole numbers** are stored as f32 or f64. `integers` refuses a range with numbers that the type cannot hold exactly: beyond 2²⁴ in f32 and 2⁵³ in f64.
+  Larger Poisson and binomial results are rounded.
+- **f32** gets the f64 values, rounded once. A shorter array is the start of a longer one from the same seed.
+- **Zero** is allowed: a scale, `alpha`, mean, chance or number of tries of zero gives only zeros. A chance of 1 gives `tries`.
+- A value too large for the type becomes infinite, and one too small becomes zero. With an `alpha` below 0.001 about half of the f64 values or more are that small.
+- **Errors.** `.InvalidBounds`: a negative, NaN or infinite setting, a chance above 1, a negative weight, or `low` not below `high`. `.NotFinite`: a NaN or infinite weight.
+  `.ZeroWeight`: all weights are zero. `.EmptyInput`: a pick from nothing. `.Length`: more picks without repeats than there are positions, or positive weights.
+  `.Rank`: weights with another number of axes than one. A refused or empty call uses no random numbers.
+
+Some distributions need no function of their own:
+
+- Normal with another mean and spread: `Tensor.normal(shape, mut rng)?`, then `scale` and `shift`. Log-normal: then `exp()`.
+- Chi-square with k degrees of freedom: `Tensor.gamma(shape, k / 2.0, 2.0, mut rng)?`.
+- Beta: `x / (x + y)` for two gamma arrays with scale 1. Dirichlet: a gamma array divided by its sum.
+- True or false with a given chance: compare `Tensor.uniform` with it, or draw `binomial` with one try.
+
+These numbers are not for secrets.
 
 ## Views
 
@@ -1006,7 +1049,7 @@ A project that also uses its `linalg` package directly must pick the same versio
 | `hematite.Error` variant | Check |
 |---|---|
 | `.ShapeOverflow` | Capacity of the requested shape, including nonzero dimensions of empty shapes |
-| `.Length` | Expected and actual element counts for a shape, no bins or fewer than two edges for a histogram, numbers of weights or positions along an axis or of known points for `interp`, or numbers of weights or gradients for an optimizer; also a number of frequencies that does not fit `irfft` |
+| `.Length` | Expected and actual element counts for a shape, no bins or fewer than two edges for a histogram, numbers of weights or positions along an axis or of known points for `interp`, or numbers of weights or gradients for an optimizer; also more picks without repeats than positions or positive weights, or a number of frequencies that does not fit `irfft` |
 | `.Rank` | Number of indices, minimum matrix rank, target broadcast rank, axes of `layer_norm`, or an input that must be a vector; also real and imaginary parts with different ranks |
 | `.Axis`, `.Index` | Signed axis or coordinate outside its domain |
 | `.Permutation`, `.ZeroStep` | Repeated, missing or invalid axis, a zero slice step, or a zero stride in `conv2d`, `max_pool2d` or `mean_pool2d` |
@@ -1014,17 +1057,17 @@ A project that also uses its `linalg` package directly must pick the same versio
 | `.Broadcast` | Incompatible extents and their aligned output axis, also between values and their weights or positions; also real and imaginary parts with different shapes |
 | `.OutputShape` | Incorrect reused destination, even when element counts match, or a weight or gradient whose shape the optimizer does not expect |
 | `.EmptyReduction` | At least one empty group lacks an identity, or `cross_entropy` got no rows |
-| `.ZeroWeight` | Weights of an average that add up to zero |
+| `.ZeroWeight` | Weights of an average that add up to zero, or weights for `weighted_choice` that are all zero |
 | `.Contraction` | Unequal inner matrix dimensions, or images and filters with different numbers of channels |
 | `.WindowSize` | A filter without rows or columns, or larger than the padded image, or a pool of size zero or larger than the image, with the image axis and both sizes |
 | `.MaskShape` | A mask whose shape differs from the view it selects from |
 | `.NotSquare`, `.RightSide` | A matrix that must be square, or a right-hand side with the wrong number of rows |
-| `.NotFinite` | NaN or infinity given to a solver, to `histogram` without a range, in the input or loss of `check_gradient`, or in a gradient given to an optimizer |
+| `.NotFinite` | NaN or infinity given to a solver, to `histogram` without a range, among the weights of `weighted_choice`, in the input or loss of `check_gradient`, or in a gradient given to an optimizer |
 | `.Singular`, `.NotPositiveDefinite`, `.NotConverged` | No unique solution, an unsuitable Cholesky input, or an iteration that did not settle |
 | `.UnknownNode`, `.NotOneValue` | A node that the graph does not have, or a loss that holds more or less than one value |
-| `.EmptyInput`, `.JoinShape` | Joining no arrays, an empty input of `convolve` or `correlate`, no known points for `interp`, or checking a gradient at an empty input, or joining arrays whose other axes differ; also a Fourier transform of no values |
+| `.EmptyInput`, `.JoinShape` | Joining no arrays, an empty input of `convolve` or `correlate`, no known points for `interp`, or checking a gradient at an empty input, or joining arrays whose other axes differ; also picks from nothing, or a Fourier transform of no values |
 | `.NotSingleton` | Squeezing an axis whose size is not one |
-| `.InvalidBounds` | NaN or reversed bounds in `clip`, a nonfinite end in `linspace`, a range or edges that a histogram cannot use, positions for `interp` that do not increase, a negative or NaN tolerance, an optimizer setting outside its range, or a setting of `layer_norm` or `dropout` outside its range; also a `spacing` of frequencies that is 0, NaN or infinite |
+| `.InvalidBounds` | NaN or reversed bounds in `clip`, a nonfinite end in `linspace`, a range or edges that a histogram cannot use, positions for `interp` that do not increase, a negative or NaN tolerance, an optimizer setting outside its range, or a setting of `layer_norm` or `dropout` outside its range; also a setting or range of a [random draw](#random-numbers), or a `spacing` of frequencies that is 0, NaN or infinite |
 | `.DegreesOfFreedom` | Too few samples for the requested `ddof` |
 | `.InvalidNpy`, `.UnsupportedNpy` | Damaged NumPy data, or a valid format this version does not read |
 | `.TextNumber`, `.TextColumns`, `.TextSeparator` | A text that is no number, a line with another number of columns, or a separator that cannot be used in [a table](#tables-as-text) |
