@@ -153,10 +153,10 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 | 36 | `np.min(a)` | `a.reduce(.Min)?` | NaN propagates. Prefers -0. Empty input gives an error. |
 | 71 | `np.average(a)` | `a.reduce(.Mean)?` | Unweighted only. Reduces all axes. |
 | 75 | `np.std(a)` | `a.stddev()?` | Divides by n. Pass 1 for n minus one. Invalid divisor gives an error. |
-| 83 | `np.median(a)` | [#49](https://github.com/desboisGIT/hematite/issues/49) | Whole array or one axis. |
+| 83 | `np.median(a)` | `a.median()?` | Whole array. Use `quantile_axis(axis, 0.5)` for one axis. NaN propagates. Empty input gives an error. |
 | 87 | `np.cov(b, rowvar=False)` | `b.covariance()?` | Variables are columns. NumPy defaults to rows. Both divide by n minus one. |
 | 92 | `np.var(a)` | `a.variance()?` | Divides by n. Pass 1 for n minus one. NaNs propagate. |
-| 96 | `np.percentile(a, 25)` | [#49](https://github.com/desboisGIT/hematite/issues/49) | Use the planned quantile with 0.25 instead of 25. |
+| 96 | `np.percentile(a, 25)` | `a.quantile(0.25)?` | Fractions from 0 to 1, as `np.quantile`. The default linear method only. |
 
 ## Products and linear algebra
 
