@@ -170,6 +170,8 @@ let y = x.view().conv2d(filters.view(), 1, 1)?
   `channels * rows * columns * down * across` elements of memory.
 - `.Rank`: an array without four axes. `.Contraction`: different numbers of channels. `.ZeroStep`: a zero stride.
   `.WindowSize`: a filter without rows or columns, or larger than the padded image. `.ShapeOverflow`: a result, padding or patch matrix that is too large.
+- Products are added in the element type, as in `matmul`. The rounding error grows with the number of terms: at most about 6e-8 times that
+  number in f32, relative to the sum of absolute terms. For a filter gradient, the terms also run over all places and images. Use f64 when that matters.
 
 `x.max_pool2d(size, stride)?` replaces each square of `size` by `size` pixels with its largest pixel, and `x.mean_pool2d(size, stride)?`
 with its mean. Without a stride the squares lie side by side.

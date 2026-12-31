@@ -410,3 +410,12 @@ test "padding takes part in a slope for the filters, also behind a choice" {
         assert conv_equal(g.value(slope)?, conv_grid<f64>([1, 1, 1, 2], [std.f64.NAN, inf])?.view())
     }
 }
+
+test "an empty batch does not copy a filter that is spread over a huge shape" {
+    provide { Portable } {
+        let one = Tensor.full<f64>([1], 1.0)?
+        let none = Tensor.zeros<f64>([0, 1, 1, 1])?
+        let y = none.view().conv2d(one.view().broadcast_to([1 << 58, 1, 1, 1])?)?
+        assert std.slice.eq(y.shape(), [0, 1 << 58, 1, 1])
+    }
+}
