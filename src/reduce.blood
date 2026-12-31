@@ -330,15 +330,95 @@ priv fn load_columns<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, i:
     Element.four<T>(v.data, at.to_u64())
 }
 
+// Compensated sums of 16 neighbouring columns, with the numbers of accept_four as long as nothing overflows.
+priv fn sixteen_sums<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, j: u64) -> LaneSums {
+    let s = lane_sums()
+    let at = v.layout.base + j.to_i64()
+    for i in 0..g.size {
+        let row = v.data[(at + i.to_i64() * g.stride).to_u64()..]
+        let xs = row[0..16]
+        for k in 0..4 { add_four<f64>(mut s, k, Element.four<T>(xs, 4 * k)) }
+    }
+    s
+}
+
+// f32 columns first add in f64 without compensation. This is the largest size in each column, for the error of such a sum.
+// NaN can get lost here, but not in the sum.
+priv struct SingleSums {
+    sums: LaneSums
+    largest: [simd<f32, 8>; 2]
+}
+
+priv fn single_sums(data: [f32], base: i64, stride: i64, size: u64) -> SingleSums {
+    let s = lane_sums()
+    let zero = std.simd.f32x8.splat(0.0)
+    let most = [zero, zero]
+    for i in 0..size {
+        let row = data[(base + i.to_i64() * stride).to_u64()..]
+        let xs = row[0..16]
+        for k in 0..4 { add_four<f32>(mut s, k, Element.four<f32>(xs, 4 * k)) }
+        for k in 0..2 { most[k] = std.simd.f32x8.max(most[k], std.simd.f32x8.abs(std.simd.f32x8.load_slice(xs, 8 * k))) }
+    }
+    SingleSums { sums: s, largest: most }
+}
+
+// The f32 results of 16 columns, or None if a compensated sum could round to another f32.
+priv fn single_columns<T: Element + Copy + std.Storable>(xs: [f32], g: Groups, base: i64, divisor: f64) -> Option<[T; 16]> {
+    let s = single_sums(xs, base, g.stride, g.size)
+    let n = g.size.to_f64()
+    let out = [Element.narrow<T>(0.0); 16]
+    for k in 0..16 {
+        let sum = std.simd.f64x4.to_array(s.sums.total[k / 4])[k % 4]
+        // An infinite or NaN total is already the result.
+        out[k] = Element.narrow<T>(sum / divisor)
+        if !sum.is_finite() { continue }
+        // At least twice the distance to the compensated sum. If both ends round to one f32, so does that sum.
+        let error = n * n * std.f64.EPSILON * std.simd.f32x8.to_array(s.largest[k / 8])[k % 8].to_f64()
+        let low = Element.narrow<T>((sum - error) / divisor)
+        let high = Element.narrow<T>((sum + error) / divisor)
+        if Element.wide<T>(low).to_bits() != Element.wide<T>(high).to_bits() { return .None }
+    }
+    .Some(out)
+}
+
+// The results of 16 columns, or None if one of them needs the care of accept_four.
+priv fn sixteen_columns<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, op: Reduction, j: u64) -> Option<[T; 16]> {
+    let divisor = if op == .Mean { g.size.to_f64() } else { 1.0 }
+    if Element.values<T>(v.data) is .Single(xs) {
+        if single_columns<T>(xs, g, v.layout.base + j.to_i64(), divisor) is .Some(out) { return .Some(out) }
+    }
+    let s = sixteen_sums(v, g, j)
+    let out = [Element.narrow<T>(0.0); 16]
+    for k in 0..4 {
+        let totals = std.simd.f64x4.to_array(s.total[k])
+        let sums = std.simd.f64x4.to_array(s.total[k] + s.correction[k])
+        for l in 0..4 {
+            // An infinite or NaN total is already the result. A finite one can have a NaN correction, close to overflow.
+            let sum = if totals[l].is_finite() { sums[l] } else { totals[l] }
+            if totals[l].is_finite() && !sum.is_finite() { return .None }
+            out[4 * k + l] = Element.narrow<T>(sum / divisor)
+        }
+    }
+    .Some(out)
+}
+
 priv fn column_sums<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, op: Reduction, mut data: Vec<T>) {
-    let j: u64 = 0
-    while g.count - j >= 4 {
+    // Columns before this one have failed in a group of 16.
+    let careful: u64 = 0
+    while g.count - data.len() >= 4 {
+        let j = data.len()
+        if j >= careful && g.count - j >= 16 {
+            if sixteen_columns(v, g, op, j) is .Some(out) {
+                for x in out { data.push(x) }
+                continue
+            }
+            careful = j + 16
+        }
         let s = four_sums()
         for i in 0..g.size { accept_four(mut s, load_columns(v, g, i, j)) }
         let result = s.total + s.correction
         if op == .Mean { result = result / std.simd.f64x4.splat(g.size.to_f64()) }
         for x in std.simd.f64x4.to_array(result) { data.push(Element.narrow<T>(x)) }
-        j += 4
     }
 }
 

@@ -80,6 +80,117 @@ priv fn four_moments<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, j:
     ])
 }
 
+// The same steps and bits as four_moments, for 16 columns.
+// None if the differences have an infinite sum. If the sum is NaN, so are the squares, as they should be.
+priv fn sixteen_moments<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, j: u64) -> Option<[Moments; 16]> {
+    let zero = std.simd.f64x4.splat(0.0)
+    let at = v.layout.base + j.to_i64()
+    let origin = [zero; 4]
+    let top = v.data[at.to_u64()..]
+    for k in 0..4 { origin[k] = Element.four<T>(top, 4 * k) }
+    let scale = [zero; 4]
+    let all = [zero; 4]
+    for i in 0..g.size {
+        let row = v.data[(at + i.to_i64() * g.stride).to_u64()..]
+        let xs = row[0..16]
+        for k in 0..4 {
+            let d = std.simd.f64x4.abs(Element.four<T>(xs, 4 * k) - origin[k])
+            all[k] = all[k] + d
+            scale[k] = std.simd.f64x4.max(scale[k], d)
+        }
+    }
+    let out = [Moments { origin: 0.0, scale: std.f64.NAN, mean: 0.0, squares: std.f64.NAN }; 16]
+    let some = false
+    for k in 0..4 { some = some || std.simd.boolx4.any(all[k] == all[k]) }
+    if !some { return .Some(out) }
+    let denom = [zero; 4]
+    for k in 0..4 {
+        if !std.simd.boolx4.all((all[k] <= std.simd.f64x4.splat(std.f64.MAX)) | (all[k] != all[k])) { return .None }
+        denom[k] = std.simd.f64x4.select(scale[k] > zero, scale[k], std.simd.f64x4.splat(1.0))
+    }
+    // No scaled value is above one in size, so nothing overflows from here on.
+    let sum = lane_sums()
+    for i in 0..g.size {
+        let row = v.data[(at + i.to_i64() * g.stride).to_u64()..]
+        let xs = row[0..16]
+        for k in 0..4 {
+            add_four<f64>(mut sum, k, (Element.four<T>(xs, 4 * k) - origin[k]) / denom[k])
+        }
+    }
+    let mean = [zero; 4]
+    for k in 0..4 { mean[k] = (sum.total[k] + sum.correction[k]) / std.simd.f64x4.splat(g.size.to_f64()) }
+    let squares = lane_sums()
+    for i in 0..g.size {
+        let row = v.data[(at + i.to_i64() * g.stride).to_u64()..]
+        let xs = row[0..16]
+        for k in 0..4 {
+            let z = (Element.four<T>(xs, 4 * k) - origin[k]) / denom[k] - mean[k]
+            add_four<f64>(mut squares, k, z * z)
+        }
+    }
+    for k in 0..4 {
+        let a = std.simd.f64x4.to_array(origin[k])
+        let b = std.simd.f64x4.to_array(scale[k])
+        let c = std.simd.f64x4.to_array(mean[k])
+        let d = std.simd.f64x4.to_array(squares.total[k] + squares.correction[k])
+        for l in 0..4 { out[4 * k + l] = Moments { origin: a[l], scale: b[l], mean: c[l], squares: d[l] } }
+    }
+    .Some(out)
+}
+
+// The distances of 16 neighbouring f32 columns from their first row: their sums in total, and the sums of their squares in correction.
+priv fn single_distances(data: [f32], base: i64, stride: i64, size: u64) -> LaneSums {
+    let s = lane_sums()
+    let origin = lane_sums().total
+    let top = data[base.to_u64()..]
+    for k in 0..4 { origin[k] = Element.four<f32>(top, 4 * k) }
+    for i in 0..size {
+        let row = data[(base + i.to_i64() * stride).to_u64()..]
+        let xs = row[0..16]
+        for k in 0..4 {
+            let d = Element.four<f32>(xs, 4 * k) - origin[k]
+            s.total[k] = s.total[k] + d
+            s.correction[k] = std.simd.f64x4.fma(d, d, s.correction[k])
+        }
+    }
+    s
+}
+
+// The f32 variances or deviations of 16 columns, or None if those of four_moments could round to another f32.
+priv fn single_spreads<T: Element + Copy + std.Storable>(xs: [f32], g: Groups, base: i64, divisor: f64, root: bool) -> Option<[T; 16]> {
+    let s = single_distances(xs, base, g.stride, g.size)
+    let n = g.size.to_f64()
+    let out = [Element.narrow<T>(std.f64.NAN); 16]
+    for k in 0..16 {
+        let sum = std.simd.f64x4.to_array(s.total[k / 4])[k % 4]
+        let all = std.simd.f64x4.to_array(s.correction[k / 4])[k % 4]
+        // The squares of finite f32 values cannot overflow here, so this column has a NaN or an infinity.
+        if !all.is_finite() { continue }
+        let squares = all - sum * sum / n
+        // More than the rounding errors here and in four_moments together, which are below (3n + 30) * 2^-53 * all.
+        // If both ends round to one f32, so does the result of four_moments.
+        let error = 4.0 * (n + 8.0) * std.f64.EPSILON * all
+        let low = (squares - error) / divisor
+        let high = (squares + error) / divisor
+        out[k] = Element.narrow<T>(if root { low.sqrt() } else { low })
+        let other = Element.narrow<T>(if root { high.sqrt() } else { high })
+        if low < 0.0 || Element.wide<T>(out[k]).to_bits() != Element.wide<T>(other).to_bits() { return .None }
+    }
+    .Some(out)
+}
+
+// The variances or deviations of 16 columns, or None if one of them needs more care.
+priv fn sixteen_spreads<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, ddof: u64, root: bool, j: u64) -> Option<[T; 16]> {
+    if Element.values<T>(v.data) is .Single(xs) {
+        let quick = single_spreads<T>(xs, g, v.layout.base + j.to_i64(), (g.size - ddof).to_f64(), root)
+        if quick is .Some(out) { return .Some(out) }
+    }
+    let .Some(ms) = sixteen_moments(v, g, j) else { return .None }
+    let out = [Element.narrow<T>(0.0); 16]
+    for k in 0..16 { out[k] = Element.narrow<T>(spread_value(ms[k], g.size - ddof, root)) }
+    .Some(out)
+}
+
 // The moments of a whole array with the lanes of sum(), so that every layout gives the same bits. The mean keeps its
 // lost digits, and the squares need no scaling. None if there are few values, or if they need the care of moments():
 // NaN, infinities, and squares that overflow or underflow.
@@ -140,9 +251,22 @@ priv fn spread_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, ddo
     if g.count != 0 { require_samples(g.size, ddof)? }
     let data = Vec.with_capacity<T>(g.count)
     if adjacent_columns(v, g, axis) {
+        // Columns before this one have failed in a group of 16.
+        let careful: u64 = 0
         while g.count - data.len() >= 4 {
-            let .Some(ms) = four_moments(v, g, data.len()) else { break }
-            for m in ms { data.push(Element.narrow<T>(spread_value(m, g.size - ddof, root))) }
+            let j = data.len()
+            if j >= careful && g.count - j >= 16 {
+                if sixteen_spreads(v, g, ddof, root, j) is .Some(out) {
+                    for x in out { data.push(x) }
+                    continue
+                }
+                careful = j + 16
+            }
+            if four_moments(v, g, j) is .Some(ms) {
+                for m in ms { data.push(Element.narrow<T>(spread_value(m, g.size - ddof, root))) }
+            } else {
+                for k in j..j + 4 { data.push(Element.narrow<T>(spread(v, group_at(g, v, k), ddof, root))) }
+            }
         }
     }
     for i in data.len()..g.count { data.push(Element.narrow<T>(spread(v, group_at(g, v, i), ddof, root))) }

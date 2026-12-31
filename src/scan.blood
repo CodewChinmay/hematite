@@ -15,7 +15,130 @@ pub fn Indices.get(p: Indices, indices: [i64]) -> u64 fails { Error } {
     p.data[dense_index(p.dims, indices)?]
 }
 
+// Dense values are searched in blocks. The first block that improves on the best value holds the position, and
+// only that block is searched again. A NaN ends the search in its block.
+const BLOCK: u64 = 512
+
+@inline(always)
+priv fn better_f64(x: simd<f64, 4>, y: simd<f64, 4>, maximum: bool) -> simd<f64, 4> {
+    std.simd.f64x4.select(if maximum { x > y } else { x < y }, x, y)
+}
+
+priv fn extreme_f64(xs: [f64], maximum: bool) -> u64 {
+    let first = xs[0]
+    if first.is_nan() { return 0 }
+    let best = first
+    let block: u64 = 0
+    let from: u64 = 0
+    while from < xs.len() {
+        let part = xs[from..std.num.min(from + BLOCK, xs.len())]
+        let start = std.simd.f64x4.splat(best)
+        let most = [start, start, start, start]
+        // A lane that meets a NaN keeps it.
+        let nan = std.simd.f64x4.splat(0.0)
+        let i: u64 = 0
+        while part.len() - i >= 16 {
+            let four = part[i..i + 16]
+            for k in 0..4 {
+                let x = std.simd.f64x4.load_slice(four, 4 * k)
+                nan = std.simd.f64x4.select(x == x, nan, x)
+                most[k] = better_f64(x, most[k], maximum)
+            }
+            i += 16
+        }
+        let end = best
+        let lost = !std.simd.boolx4.all(nan == nan)
+        let m = better_f64(better_f64(most[0], most[1], maximum), better_f64(most[2], most[3], maximum), maximum)
+        if !std.simd.boolx4.all(m == start) {
+            for x in std.simd.f64x4.to_array(m) { if if maximum { x > end } else { x < end } { end = x } }
+        }
+        while i < part.len() {
+            let x = part[i]
+            if x.is_nan() { lost = true }
+            if if maximum { x > end } else { x < end } { end = x }
+            i += 1
+        }
+        if lost { return from + first_nan_f64(part) }
+        if end != best {
+            best = end
+            block = from
+        }
+        from += part.len()
+    }
+    while xs[block] != best { block += 1 }
+    block
+}
+
+priv fn first_nan_f64(xs: [f64]) -> u64 {
+    let i: u64 = 0
+    while !xs[i].is_nan() { i += 1 }
+    i
+}
+
+@inline(always)
+priv fn better_f32(x: simd<f32, 8>, y: simd<f32, 8>, maximum: bool) -> simd<f32, 8> {
+    std.simd.f32x8.select(if maximum { x > y } else { x < y }, x, y)
+}
+
+priv fn extreme_f32(xs: [f32], maximum: bool) -> u64 {
+    let first = xs[0]
+    if first.is_nan() { return 0 }
+    let best = first
+    let block: u64 = 0
+    let from: u64 = 0
+    while from < xs.len() {
+        let part = xs[from..std.num.min(from + BLOCK, xs.len())]
+        let start = std.simd.f32x8.splat(best)
+        let most = [start, start, start, start]
+        // A lane that meets a NaN keeps it.
+        let nan = std.simd.f32x8.splat(0.0)
+        let i: u64 = 0
+        while part.len() - i >= 32 {
+            let four = part[i..i + 32]
+            for k in 0..4 {
+                let x = std.simd.f32x8.load_slice(four, 8 * k)
+                nan = std.simd.f32x8.select(x == x, nan, x)
+                most[k] = better_f32(x, most[k], maximum)
+            }
+            i += 32
+        }
+        let end = best
+        let lost = !std.simd.boolx8.all(nan == nan)
+        let m = better_f32(better_f32(most[0], most[1], maximum), better_f32(most[2], most[3], maximum), maximum)
+        if !std.simd.boolx8.all(m == start) {
+            for x in std.simd.f32x8.to_array(m) { if if maximum { x > end } else { x < end } { end = x } }
+        }
+        while i < part.len() {
+            let x = part[i]
+            if x.is_nan() { lost = true }
+            if if maximum { x > end } else { x < end } { end = x }
+            i += 1
+        }
+        if lost { return from + first_nan_f32(part) }
+        if end != best {
+            best = end
+            block = from
+        }
+        from += part.len()
+    }
+    while xs[block] != best { block += 1 }
+    block
+}
+
+priv fn first_nan_f32(xs: [f32]) -> u64 {
+    let i: u64 = 0
+    while !xs[i].is_nan() { i += 1 }
+    i
+}
+
 priv fn extreme_index<T: Element + Copy + std.Storable>(v: View<T>, s: Series, maximum: bool) -> u64 {
+    if s.stride == 1 && !s.logical && s.size >= FEW {
+        let from = s.base.to_u64()
+        return match Element.values<T>(v.data) {
+            .Double(xs) => extreme_f64(xs[from..from + s.size], maximum),
+            .Single(xs) => extreme_f32(xs[from..from + s.size], maximum),
+        }
+    }
     let at: u64 = 0
     let best = sample(v, s, 0)
     if best.is_nan() { return 0 }

@@ -354,3 +354,116 @@ test "whole f64 sums recover small terms that f32 lanes can lose" {
     // 1 is far below the last bit of 1e30 in f64, and shares its lane.
     assert sum_of(ys)? == 1.0f32
 }
+
+// Compare every column with the scalar loops, for sums, means, variances and deviations.
+priv fn check_columns<T: Element + Copy + std.Storable>(v: View<T>) fails { Error } {
+    let g = groups(v, 0, .Drop)?
+    for op in [Reduction.Sum, Reduction.Mean] {
+        let out = v.reduce_axis(0, op)?
+        assert out.len() == g.count
+        for j in 0..g.count {
+            let s = group_at(g, v, j)
+            assert same_number(out.as_slice()[j], Element.narrow<T>(stripe(v.data, op, s.base, s.stride, s.size)))
+        }
+    }
+    let ddof: u64 = if g.size > 1 { 1 } else { 0 }
+    let variance = v.variance_axis(0, ddof)?
+    let deviation = v.stddev_axis(0)?
+    for j in 0..g.count {
+        let s = group_at(g, v, j)
+        assert same_number(variance.as_slice()[j], Element.narrow<T>(spread(v, s, ddof, false)))
+        assert same_number(deviation.as_slice()[j], Element.narrow<T>(spread(v, s, 0, true)))
+    }
+}
+
+// The m × n values with padding and an offset, then with reversed rows, and then with reversed columns.
+priv fn check_column_layouts<T: Element + Copy + std.Storable>(xs: Vec<T>, m: u64, n: u64) fails { Error } {
+    let store = Tensor.full<T>([m + 1, n + 5], Element.narrow<T>(std.f64.NAN))?
+    for i in 0..m { for j in 0..n { store.data[(i + 1) * (n + 5) + 2 + j] = xs[i * n + j] } }
+    let v = store.view().slice(0, Slice { start: .Some(1) })?.slice(1, Slice { start: .Some(2), stop: .Some(-3) })?
+    check_columns(v)?
+    check_columns(v.slice(0, Slice { step: -1 })?)?
+    check_columns(v.slice(1, Slice { step: -1 })?)?
+}
+
+priv fn check_column_kinds(m: u64, n: u64, kinds: [u64], mut rng: std.rand.Rng) fails { Error } {
+    let special = [std.f64.NAN, std.f64.INFINITY, std.f64.NEG_INFINITY, std.f64.MAX, -std.f64.MAX, -0.0, 0.0, 5e-324, 1e-45, 3e38]
+    for kind in kinds {
+        let values = if n == 0 { 0 } else { std.num.min(kind, 3) }
+        let double = hard_values<f64>(m * n, values, mut rng)
+        let single = hard_values<f32>(m * n, values, mut rng)
+        if kind == 4 && n != 0 {
+            // A few special values, so that some groups of columns have none.
+            for _ in 0..1 + rng.next() % 4 {
+                let at = rng.next() % (m * n)
+                let x = special[rng.next() % 10]
+                double[at] = x
+                single[at] = x.to_f32()
+                // Often a second one in the same column.
+                let other = rng.next() % m * n + at % n
+                double[other] = -x
+                single[other] = -x.to_f32()
+            }
+        }
+        check_column_layouts(double, m, n)?
+        check_column_layouts(single, m, n)?
+    }
+}
+
+test "columns have the bits of the scalar loops" (seed: u64, mut t: std.Tape) {
+    let rng = std.rand.seeded(seed)
+    check_column_kinds(1 + t.pick(20), t.pick(37), [0, 1, 2, 3, 4], mut rng)?
+}
+
+test "columns have the bits of the scalar loops at every width" {
+    let rng = std.rand.seeded(16)
+    for n in 0..=36 { check_column_kinds(1 + n % 5, n, [3, 4], mut rng)? }
+}
+
+test "f32 columns that lose digits without compensation keep their bits" {
+    for n in [16u64, 20, 33] {
+        // Beside 2^60 a plain f64 sum loses the last digit of 2^24 + 2.
+        let xs = Vec.filled(3 * n, 0.0f32)
+        for j in 0..n {
+            xs[j] = 1152921504606846976.0
+            xs[n + j] = 16777218.0
+            xs[2 * n + j] = -1152921504606846976.0
+        }
+        let x = Tensor.from_vec<f32>([3, n], xs.clone())?
+        assert x.view().reduce_axis(0, .Sum)?.into_vec() == Vec.filled(n, 16777218.0f32)
+        check_columns(x.view())?
+        for j in 0..n {
+            xs[j] = 1e30
+            xs[n + j] = 1.0
+            xs[2 * n + j] = -1e30
+        }
+        let y = Tensor.from_vec<f32>([3, n], xs.clone())?
+        assert y.view().reduce_axis(0, .Sum)?.into_vec() == Vec.filled(n, 1.0f32)
+        check_columns(y.view())?
+        for value in [0.0f32, -0.0, 7.5, std.f32.MAX, 1e-45] { check_columns(Tensor.full<f32>([5, n], value)?.view())? }
+        for value in [0.0f64, -0.0, 7.5, std.f64.MAX, 5e-324] { check_columns(Tensor.full<f64>([5, n], value)?.view())? }
+    }
+}
+
+test "f32 variances exactly between two results keep their bits" {
+    // Four whole numbers with an odd sum: 16 times the variance is odd, and often has 25 binary digits.
+    let rng = std.rand.seeded(25)
+    for _ in 0..20 {
+        let xs = Vec.with_capacity<f32>(4 * 32)
+        for i in 0..4 * 32 { xs.push((2 * (rng.next() % 2000) + (if i < 32 { 1 } else { 0 })).to_f32()) }
+        let x = Tensor.from_vec<f32>([4, 32], xs)?
+        let v = x.view()
+        let g = groups(v, 0, .Drop)?
+        let out = v.variance_axis(0)?
+        for j in 0..32 { assert same_number(out.as_slice()[j], Element.narrow<f32>(spread(v, group_at(g, v, j), 0, false))) }
+    }
+}
+
+test "ordinary columns take the wide path" {
+    let rng = std.rand.seeded(6)
+    let x = Tensor.normal<f64>([50, 16], mut rng)?
+    let y = Tensor.normal<f32>([50, 16], mut rng)?
+    let g = groups(x.view(), 0, .Drop)?
+    assert sixteen_columns(x.view(), g, .Sum, 0) is .Some(_) && sixteen_spreads(x.view(), g, 0, true, 0) is .Some(_)
+    assert single_columns<f32>(y.as_slice(), g, 0, 50.0) is .Some(_) && single_spreads<f32>(y.as_slice(), g, 0, 49.0, false) is .Some(_)
+}

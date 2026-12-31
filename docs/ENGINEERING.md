@@ -2034,3 +2034,61 @@ Generated tests copy views of rank 0 to 6, and take positions along every axis. 
 and an axis of up to 109 values. One value in eight is a NaN with a random payload. Every result is compared bit for bit with one value read at a time. Another test
 compares `normal` and `he_normal` with the standard stream at every length from 0 to 130 and at 5,000, with the state of the generator. We planted 12 faults, and 11 made a
 test fail. The other one moved the limit between two ranges of the logarithm by one unit in the last place, which random draws almost never reach.
+
+## Sixteen columns at a time, and positions of extremes in blocks
+
+`reduce_axis(0, op)` with `.Sum` or `.Mean`, `variance_axis(0)` and `stddev_axis(0)` handled four columns at a time. From 16 columns on they now take 16.
+`argmin`, `argmax` and their axis versions compared one value after the other. Dense groups of at least 64 values now use SIMD. **No result changed.**
+
+- **f64 columns** keep their order and their compensation. The error of an addition comes from six operations without a comparison, as in whole sums.
+  An infinite or NaN total is the result in any case. If only the correction is not finite, the 16 columns run again four at a time.
+- **f32 sums** first add in f64 without compensation, together with the largest absolute value of each column. For n values of at most size a, twice the error of
+  that sum is below n² × 2^-52 × a. If the sum minus this bound and the sum plus it round to the same f32, the compensated sum rounds to it as well. Otherwise
+  the 16 columns are added again with compensation.
+- **f32 variances** use the same idea with one pass over the values: the sum of the distances d from the first row, and the sum of d². The bound is
+  4(n + 8) × 2^-52 × the sum of d², which also covers the rounding errors of the old steps.
+- **f64 variances** keep the three passes and the scaling of the old code.
+- **Positions.** A block of 512 values gives its best value and says if it has a NaN. The first block that improves the best value is searched again at the end.
+  A NaN ends the search in its block. So ties, zeros of both signs and NaN follow the old rules.
+- **Not changed:** groups along another axis, fewer than 16 columns, reversed columns, and positions in values that are not next to each other.
+
+### Times
+
+Median µs of 7 samples on n × n values, on an Apple M4 with Blood 0.0.28 and one thread, against NumPy 2.6.0:
+
+| Call | n | Type | Before | New | NumPy | New / NumPy |
+|---|---:|---|---:|---:|---:|---:|
+| `reduce_axis(0, .Sum)` | 128 | f32 | 6.3 | 2.1 | 2.3 | 0.89 |
+| `reduce_axis(0, .Sum)` | 128 | f64 | 5.8 | 3.7 | 3.3 | 1.11 |
+| `reduce_axis(0, .Sum)` | 1024 | f32 | 404 | 116 | 68 | 1.69 |
+| `reduce_axis(0, .Sum)` | 1024 | f64 | 451 | 231 | 134 | 1.72 |
+| `reduce_axis(0, .Mean)` | 1024 | f32 | 403 | 116 | 70 | 1.65 |
+| `reduce_axis(0, .Mean)` | 1024 | f64 | 451 | 232 | 136 | 1.71 |
+| `stddev_axis(0)` | 128 | f32 | 22.0 | 2.5 | 11.9 | 0.21 |
+| `stddev_axis(0)` | 128 | f64 | 20.8 | 14.1 | 16.0 | 0.88 |
+| `stddev_axis(0)` | 1024 | f32 | 1,424 | 134 | 276 | 0.48 |
+| `stddev_axis(0)` | 1024 | f64 | 1,542 | 937 | 575 | 1.63 |
+| `argmax()` | 1024 | f32 | 1,057 | 113 | 359 | 0.31 |
+| `argmax()` | 1024 | f64 | 1,056 | 153 | 587 | 0.26 |
+| `argmax_axis(1)` | 128 | f32 | 15.3 | 7.6 | 5.4 | 1.42 |
+| `argmax_axis(1)` | 1024 | f32 | 1,046 | 265 | 345 | 0.77 |
+| `argmax_axis(1)` | 1024 | f64 | 1,044 | 239 | 560 | 0.43 |
+
+The old f64 column sum varied between 361 and 451 µs from run to run.
+`argmax_axis(0)` still takes about 1,050 µs, 0.7 to 0.9 times NumPy's time.
+f32 columns whose sums cancel are added twice. With 1024 × 1024 such values a sum takes 374 µs instead of 396. A NaN in every column costs nothing extra.
+
+### What did not work
+
+- **Four columns at a time again after a failed group of 16.** Sums with a NaN in every column took up to 1.6 times as long as before. A total that is
+  not finite needs no second try, and f32 columns now use the compensated sums of 16 columns.
+- **Keeping the scaled f64 values** for the third pass saved the second division: 817 µs instead of 970. But it needs 16 more columns of f64 memory, which
+  for a tall matrix is as large as the matrix. We divide twice.
+- **Flags for NaN in a vector of bools** took 280 µs for `argmax()` in f32, more than f64. Now a lane keeps the NaN it met.
+
+### Tests
+
+Generated tests compare 0 to 36 columns with the scalar loops, bit for bit, in both types: padding, offsets, reversed rows and columns, values that cancel,
+NaN, infinities, zeros of both signs, overflow and subnormal values. Whole numbers whose f32 variance is exactly between two results test the bound for variances.
+Positions are compared with the scalar loop for lengths around the blocks, with one extreme or NaN at every place, and with many ties.
+8,192 seeds passed. We planted seven faults. Six made a test fail. The seventh only changed which path runs, so no result can show it.
