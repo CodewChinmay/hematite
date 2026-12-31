@@ -1,5 +1,29 @@
 # CPU measurements
 
+## Speed of a pull request
+
+The `Speed` workflow builds your pull request and its base on one Linux machine and runs them in turn. Open the job and read its summary.
+Each row is one workload. A ratio of 1.20 means that your version took 1.20 times as long, so it is slower. Below 1 it is faster.
+
+- **slower**: more than 1.10 times the base time, and again in a second, longer measurement. Please explain it or fix it.
+- **not confirmed**: slow once and not again. Treat it as noise.
+- **same binary**: both builds of that program are byte for byte the same, so there was nothing to time.
+- **no result from the base**: the base can't run this workload, for example because your pull request adds it.
+
+Both sides run your version of the benchmark programs, so changing a benchmark does not look like changing the library. If yours needs a
+function that the base does not have, the base runs its own version and the summary says so.
+`train_digits` and `train_images` train two small models, and catch slower gradients. A slowdown in one kernel is only a part of
+their time, so a ratio of 1.05 there can matter.
+
+A slowdown does not fail the job. The job is skipped when nothing that the programs use has changed, such as in a pull request for the documentation.
+It does not cover macOS or ARM. If you change code for those, time it on your own machine:
+
+```sh
+python3 benchmarks/pull_request.py --base origin/main --head HEAD
+```
+
+This compares commits, so commit your work first. [The log](../docs/ENGINEERING.md) has the measurements behind the limit.
+
 ## v0.4.0
 
 Measured on an Apple M4 on 2026-12-31 at [1dea289](https://github.com/desboisGIT/hematite/commit/1dea289a2377ddbe9d8ae6bd2406b2ba3bbd4c39), one thread.

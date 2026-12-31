@@ -48,6 +48,7 @@ make verify
 | `make consumer` | Install the local Git HEAD into an isolated consumer, run it and expect compiler rejection for a dangling view and for aliased output |
 | `make compare` | Release build and deterministic differential checks against NumPy and math.fsum |
 | `make benchmark` | Release timings with correctness checks. See [the methodology](benchmarks/README.md). |
+| `python3 benchmarks/pull_request.py --base origin/main` | Compare the speed of your last commit with `main`. Each pull request that changes the library runs this too. See [how to read the table](benchmarks/README.md#speed-of-a-pull-request). |
 
 The consumer target uses committed source. Rerun it after committing
 your edits. The other targets examine your working tree. Keep the
