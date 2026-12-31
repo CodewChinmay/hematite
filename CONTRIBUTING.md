@@ -100,7 +100,7 @@ test. Reduce the input and keep a regression in the sibling
    approaches in [the engineering log](docs/ENGINEERING.md).
 3. Update public contracts and executable examples together. Run
    `make verify` and submit a focused pull request with the verification
-   commands and platform. Both hosted systems must pass.
+   commands and platform. All three hosted systems must pass: Linux on x86-64, Linux on ARM and macOS on ARM.
 4. For a release, tag the exact verified commit, push that tag, then add
    the public tag in a fresh consumer with a separate package cache.
    Run the portable and native examples and confirm the locked commit.
