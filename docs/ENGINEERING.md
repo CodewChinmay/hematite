@@ -1732,8 +1732,8 @@ To reproduce the coefficients, use mpmath 1.4.1 at 60 digits or more and round `
 
 ### Error
 
-The f32 results come from every f32 value, compared with Blood's f64 functions: `make check-curves CURVES_COUNT=300000 CURVES_STRIDE=1`. The f64 results come from
-300,000 samples each, compared with Decimal. They are measurements, not a proof. The kernels of `exp`, `log`, `sin` and `cos` in f64 did not change.
+The f32 results come from every f32 value, compared with Blood's f64 functions: `make check-curves CURVES_COUNT=300000 CURVES_STRIDE=1`. The exponents of
+`pow` were 3, 0.7 and -1.3. The f64 results come from 300,000 samples each, compared with Decimal. They are measurements, not a proof. The kernels of `exp`, `log`, `sin` and `cos` in f64 did not change.
 
 | Function | f32, worst ulp | f64, worst ulp |
 |---|---:|---:|
