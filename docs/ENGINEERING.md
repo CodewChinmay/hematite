@@ -1200,3 +1200,15 @@ other workloads, and is reported only if it is above the limit again.
 - **Public functions.** `blood map` lists 22 new functions and no changed or removed signature since v0.4.0.
 - **Old programs.** Ten v0.4.0 example programs compile without edits. Eight give the same output and weights, bit for bit. The decay fit changes in the last digit of its RMSE
   and the Gaussian process fit around the 15th digit, both through `exp`.
+
+### Speed against v0.4.0
+
+Commit `6474a1a` against `v0.4.0` (`39b2628`), on an Apple M4 that was in normal use.
+
+- **Arrays, statistics and products.** `python3 benchmarks/pull_request.py --base v0.4.0` timed 30 workloads that both versions can run. The largest ratio was 1.06, for
+  `std` at 1024, and nothing passed the limit of 1.10. `exp` took 0.41 times as long. Training the dense digit reader took 0.77 times as long, with each version running its own program.
+- **Elementwise arithmetic.** `benchmarks.elements` ran 66 times for each version, in alternating order. Every median was between 0.99 and 1.02 times v0.4.0.
+  A single pair of runs had shown `add` at 128 as 1.32 and `div` at 2048 as 1.20. Eleven pairs still left two doubtful cases. One pair of runs is not enough here.
+- **Pure Blood products.** `benchmarks.products` ran three times for each version. No best time and no median was more than 5% slower.
+- **Digit reader.** The graph took 0.86 times as long as the hand-written gradient. The limit is 1.5.
+- **Long tests.** Every part of `make extended` passed on the same commit.
