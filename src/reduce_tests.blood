@@ -163,7 +163,7 @@ priv fn sum_error<T: Element + Copy + std.Storable>(xs: [T], sum: f64) -> f64 {
 }
 
 // The same logical values [m, n] in six layouts, each with other values around or between them.
-priv fn check_sum_layouts<T: Element + Copy + std.Storable>(xs: Vec<T>, m: u64, n: u64) fails { Error, std.Malformed } {
+priv fn check_sum_layouts<T: Element + Copy + std.Storable>(xs: Vec<T>, m: u64, n: u64) fails { Error } {
     let nan = Element.narrow<T>(std.f64.NAN)
     let want = sum_by_lanes(xs.view_of())
     let mean = Element.narrow<T>(want / (m * n).to_f64())
@@ -257,7 +257,7 @@ test "whole sums agree with scalar lanes at every length" {
     assert row.sum().to_bits() == row.to_tensor().view().sum().to_bits()
 }
 
-priv fn check_special_sums<T: Element + Copy + std.Storable>() fails { Error, std.Malformed } {
+priv fn check_special_sums<T: Element + Copy + std.Storable>() fails { Error } {
     let inf = Element.narrow<T>(std.f64.INFINITY)
     let less = Element.narrow<T>(std.f64.NEG_INFINITY)
     let nan = Element.narrow<T>(std.f64.NAN)

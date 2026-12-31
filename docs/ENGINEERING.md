@@ -1649,7 +1649,8 @@ lane i mod 16, where i is the logical position. Reductions along an axis, `cumsu
   added again in order. A sum is therefore never infinite or NaN where v0.5.1 gave a finite one. The reverse can happen: the result can be finite
   where v0.5.1 overflowed. An f32 total cannot overflow in f64.
 - **Few values.** With fewer than 64 values the sum stays in order, with the bits of v0.5.1. This depends on the number of values only, so every layout does the same.
-- **Callers.** `Graph.sum` and `Graph.reduce` use the new sum. No other library function takes a whole-array sum of more than an axis.
+- **Callers.** `Graph.sum` and `Graph.reduce` use the new sum. The slope of a whole maximum counts its ties with it, and that count is exact.
+  No other library function adds a whole array.
 
 ### Times
 

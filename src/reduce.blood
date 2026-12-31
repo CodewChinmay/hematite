@@ -69,7 +69,6 @@ priv fn row_in_order<T: Element + Copy + std.Storable>(v: View<T>, i: u64) -> Ro
 
 // Whole-array sums. Value i goes to lane i % 16, where i is the logical position,
 // so every layout of the same values adds the same numbers in the same order.
-@derive(Copy)
 priv struct LaneSums {
     total: [simd<f64, 4>; 4]
     correction: [simd<f64, 4>; 4]
@@ -112,7 +111,8 @@ priv fn four_apart<T: Element + Copy + std.Storable>(r: Row<T>, i: u64) -> simd<
 
 // Add the values from position `from` that fill all lanes, and return the position after them.
 priv fn add_row<T: Element + Copy + std.Storable>(mut s: LaneSums, r: Row<T>, from: u64, width: u64) -> u64 {
-    let sums = s
+    // Local totals can stay in registers.
+    let sums = LaneSums { total: s.total, correction: s.correction }
     let i = from
     if r.step == 1 {
         let start = r.base.to_u64()
