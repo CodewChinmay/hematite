@@ -1,0 +1,60 @@
+namespace validation.sincos
+
+fn check<T: hematite.Element + Copy + std.Storable>(count: u64, group: u64, mut rng: std.rand.Rng) needs { std.sys.Host } fails { hematite.Error, std.sys.IoError } {
+    let xs = Vec.with_capacity<T>(count)
+    let single = hematite.Element.size<T>() == 4
+    for i in 0..count {
+        let u = rng.unit()
+        let x = if group == 0 { u * 0.7853981633974483 }
+            else if group == 1 { u * 10.0 }
+            else if group == 2 { u * 8192.0 }
+            else if group == 3 {
+                let n = (1 + i % 5215).to_f64()
+                let center = n.fma(1.5707963267948966, n * 6.123233995736766e-17)
+                let step = if single { 536870912u64 } else { 1 }
+                // Visit the nearest value first, then alternate sides.
+                let band = (i / 5215) % 191
+                let offset = step * ((band + 1) / 2)
+                if band % 2 == 0 { std.f64.from_bits(center.to_bits() + offset) }
+                else { std.f64.from_bits(center.to_bits() - offset) }
+            } else if group == 4 {
+                if single { std.f64.from_bits(((1036 + i % 115) << 52) | ((rng.next() >> 41) << 29)) }
+                else { std.f64.from_bits(((1036 + i % 1011) << 52) | (rng.next() >> 12)) }
+            } else if single { (1 + rng.next() % 8388607).to_f64() * 1.401298464324817e-45 }
+            else { std.f64.from_bits(1 + rng.next() % 4503599627370495) }
+        xs.push(hematite.Element.narrow<T>(if rng.next() & 1 == 0 { x } else { -x }))
+    }
+    let v = hematite.View.from_slice<T>([count], xs)?
+    let s = v.sin()
+    let c = v.cos()
+    let worst: u64 = 0
+    for i in 0..count {
+        let x = hematite.Element.wide<T>(xs[i])
+        let a = hematite.Element.wide<T>(s.as_slice()[i]).to_bits()
+        let b = hematite.Element.wide<T>(c.as_slice()[i]).to_bits()
+        let scalar = [hematite.Element.wide<T>(hematite.Element.narrow<T>(x.sin())).to_bits(),
+            hematite.Element.wide<T>(hematite.Element.narrow<T>(x.cos())).to_bits()]
+        let actual = [a, b]
+        for j in 0..2 {
+            let y = actual[j]
+            let z = scalar[j]
+            let delta = if y > z { y - z } else { z - y }
+            if single || group >= 4 { assert delta == 0 }
+            assert delta <= 1
+            if delta > worst { worst = delta }
+        }
+        if i % 101 == 0 { std.sys.Stdio.write_out("${x.to_bits()} $a $b\n")? }
+    }
+    std.sys.Stdio.write_out("$worst\n")?
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow, hematite.Error } {
+    provide { std.sys.Host } {
+        let count = std.num.parse_u64(std.os.args()[0])?
+        let rng = std.rand.seeded(114)
+        for group in 0..6 {
+            check<f64>(count, group, mut rng)?
+            check<f32>(count, group, mut rng)?
+        }
+    }
+}

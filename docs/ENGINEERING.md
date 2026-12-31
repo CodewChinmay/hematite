@@ -1372,3 +1372,84 @@ Set the four thread variables in `benchmarks/run.py` to one. Run old,
 NumPy, new and then reverse the order. After four warm-ups take the first
 four samples on the first pass and five on the second. Each sample has
 128 calls at side 128 or eight at side 1024.
+
+## 2026-12-31 · Four sines or cosines at a time (#114)
+
+Use the absolute value. Fuse multiplication by 2/π with addition of
+1.5 × 2^52. Subtract the bias to get the nearest integer n. For cosine
+increase the bias by one. The bottom two bits of the biased result now
+select the polynomial and its sign for either function. Restore the input
+sign for sine by XOR. This preserves negative zero.
+
+Stop at 8192 radians. Then n ≤ 5215 and needs at most 13 bits.
+Split π/2 into its nearest f64, the remaining part rounded to a multiple
+of 2^-88 and the final remainder rounded to f64. Subtract n times the
+first part with FMA. The difference is exact. For n ≥ 2 both terms
+are multiples of 2^-52 and the result is below one in magnitude.
+For n = 1 the grid can be as fine as 2^-53. The middle part has 35
+significant bits, so its product needs at most 48. Recover the rounding
+error of adding this product and fuse in the final remainder.
+The spare bits also keep the sum exact near cancellation. Larger
+arguments and nonfinite values use Blood's scalar function lane by lane.
+
+For the coefficients use mpmath 1.4.1 at 80 decimal digits. Set r = √z.
+Round the results of `chebyfit(f, [0, mp.mpf('.618')], 7)` to f64.
+Use (sin(r)/r − 1)/z and (cos(r) − 1 + z/2)/z² with limits −1/6 and
+1/24 at zero. Evaluate both with explicit FMA. Apply the reduction
+error times 1 − z/2 for sine and times −r for cosine before the last
+addition. Round once for f32. Tails and strided reads repeat a lane.
+Graph derivatives call the same two functions.
+
+Removing the last part of π/2 failed near the first multiple. Scalar
+tails failed the bit checks. The tests also caught changing −1/6 to
+−0.1666, selecting with the wrong quadrant bit and swapping the sign
+bit source. All five faults were removed.
+
+The migration check caught changes to the heat example. It starts with
+two sine waves. After 40 steps, 40 of 825 cells changed by up to three
+ulps on this Mac. Pin the complete new output and compare the old field
+within 1e-14 relative error to allow for platform differences in scalar
+sine. The independent analytic check found a maximum absolute error of
+3e-15.
+
+### Error
+
+Run `make check-sincos SINCOS_COUNT=1000000` with seed 114. Each row
+covers a million inputs per type. Both functions agreed with Blood
+within one step in f64 and exactly in f32. The Blood tests also cover
+both signs of the nearest f64 to every multiple of π/2 in range.
+The table gives maximum ulp errors for every 101st pair against Decimal.
+Use Machin's formula and 410 digits for reduction, then 80 digits for
+the series. These are sample maxima. Subnormal errors round to zero here.
+
+| Range | sin f64 | cos f64 | sin f32 | cos f32 |
+|---|---:|---:|---:|---:|
+| ±π/4 | 0.63888536 | 0.78363038 | 0.49996570 | 0.49994782 |
+| ±10 | 0.78439058 | 0.77265389 | 0.49999917 | 0.49985662 |
+| ±8192 | 0.76528327 | 0.77726908 | 0.49998751 | 0.49990653 |
+| Near multiples of π/2 | 0.49994866 | 0.49992000 | 0.49999825 | 0.49996986 |
+| Beyond 8192 | 0.68614145 | 0.73494417 | 0.49999002 | 0.49993457 |
+| Subnormal | 0.00000000 | 0.00000000 | 0.00000000 | 0.00000000 |
+
+### Timings
+
+Apple M4, macOS 27.3.1, Blood 0.0.28, Python 3.15.2, NumPy 2.6.0.
+Load averages 1.92, 2.25, 2.57. Median µs per allocating call.
+
+| Function | Square side | Type | 3b91997 | Four lanes | NumPy |
+|---|---:|---|---:|---:|---:|
+| sin | 128 | f32 | 59.50 | 27.75 | 21.48 |
+| sin | 128 | f64 | 58.91 | 25.87 | 35.62 |
+| sin | 1024 | f32 | 3813.30 | 1754.07 | 1355.77 |
+| sin | 1024 | f64 | 3759.52 | 1652.96 | 2267.30 |
+| cos | 128 | f32 | 58.93 | 28.04 | 21.64 |
+| cos | 128 | f64 | 58.28 | 25.90 | 35.70 |
+| cos | 1024 | f32 | 3728.16 | 1762.36 | 1349.16 |
+| cos | 1024 | f64 | 3734.70 | 1655.23 | 2266.39 |
+
+Build `blood build --release benchmarks.expbench.main -o build/expbench`
+here and with the same benchmark in an archive of 3b91997. Use jobs
+4 and 5. Time NumPy on the same inputs `(1 + i % 1240) / 100`.
+Set the four thread variables in `benchmarks/run.py` to one. Run old,
+NumPy, new and then reverse the order. Each pass has four warm-ups
+and nine samples of 128 calls at side 128 or eight at side 1024.
