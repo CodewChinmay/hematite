@@ -1000,12 +1000,12 @@ A project that also uses its `linalg` package directly must pick the same versio
 | `hematite.Error` variant | Check |
 |---|---|
 | `.ShapeOverflow` | Capacity of the requested shape, including nonzero dimensions of empty shapes |
-| `.Length` | Expected and actual element counts for a shape, no bins or fewer than two edges for a histogram, numbers of weights or positions along an axis or of known points for `interp`, or numbers of weights or gradients for an optimizer |
-| `.Rank` | Number of indices, minimum matrix rank, target broadcast rank, axes of `layer_norm`, or an input that must be a vector |
+| `.Length` | Expected and actual element counts for a shape, no bins or fewer than two edges for a histogram, numbers of weights or positions along an axis or of known points for `interp`, or numbers of weights or gradients for an optimizer; also a number of frequencies that does not fit `irfft` |
+| `.Rank` | Number of indices, minimum matrix rank, target broadcast rank, axes of `layer_norm`, or an input that must be a vector; also real and imaginary parts with different ranks |
 | `.Axis`, `.Index` | Signed axis or coordinate outside its domain |
 | `.Permutation`, `.ZeroStep` | Repeated, missing or invalid axis, a zero slice step, or a zero stride in `conv2d`, `max_pool2d` or `mean_pool2d` |
 | `.NonContiguous` | A reshape would require an element copy |
-| `.Broadcast` | Incompatible extents and their aligned output axis, also between values and their weights or positions |
+| `.Broadcast` | Incompatible extents and their aligned output axis, also between values and their weights or positions; also real and imaginary parts with different shapes |
 | `.OutputShape` | Incorrect reused destination, even when element counts match, or a weight or gradient whose shape the optimizer does not expect |
 | `.EmptyReduction` | At least one empty group lacks an identity, or `cross_entropy` got no rows |
 | `.ZeroWeight` | Weights of an average that add up to zero |
@@ -1016,9 +1016,9 @@ A project that also uses its `linalg` package directly must pick the same versio
 | `.NotFinite` | NaN or infinity given to a solver, to `histogram` without a range, in the input or loss of `check_gradient`, or in a gradient given to an optimizer |
 | `.Singular`, `.NotPositiveDefinite`, `.NotConverged` | No unique solution, an unsuitable Cholesky input, or an iteration that did not settle |
 | `.UnknownNode`, `.NotOneValue` | A node that the graph does not have, or a loss that holds more or less than one value |
-| `.EmptyInput`, `.JoinShape` | Joining no arrays, an empty input of `convolve` or `correlate`, no known points for `interp`, or checking a gradient at an empty input, or joining arrays whose other axes differ |
+| `.EmptyInput`, `.JoinShape` | Joining no arrays, an empty input of `convolve` or `correlate`, no known points for `interp`, or checking a gradient at an empty input, or joining arrays whose other axes differ; also a Fourier transform of no values |
 | `.NotSingleton` | Squeezing an axis whose size is not one |
-| `.InvalidBounds` | NaN or reversed bounds in `clip`, a nonfinite end in `linspace`, a range or edges that a histogram cannot use, positions for `interp` that do not increase, a negative or NaN tolerance, an optimizer setting outside its range, or a setting of `layer_norm` or `dropout` outside its range |
+| `.InvalidBounds` | NaN or reversed bounds in `clip`, a nonfinite end in `linspace`, a range or edges that a histogram cannot use, positions for `interp` that do not increase, a negative or NaN tolerance, an optimizer setting outside its range, or a setting of `layer_norm` or `dropout` outside its range; also a `spacing` of frequencies that is 0, NaN or infinite |
 | `.DegreesOfFreedom` | Too few samples for the requested `ddof` |
 | `.InvalidNpy`, `.UnsupportedNpy` | Damaged NumPy data, or a valid format this version does not read |
 | `.TextNumber`, `.TextColumns`, `.TextSeparator` | A text that is no number, a line with another number of columns, or a separator that cannot be used in [a table](#tables-as-text) |
