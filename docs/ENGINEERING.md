@@ -1373,6 +1373,97 @@ NumPy, new and then reverse the order. After four warm-ups take the first
 four samples on the first pass and five on the second. Each sample has
 128 calls at side 128 or eight at side 1024.
 
+## 2026-12-31 · Four sines or cosines at a time (#114)
+
+Use the absolute value. Fuse multiplication by 2/π with addition of
+1.5 × 2^52. Subtract the bias to get the nearest integer n. For cosine
+increase the bias by one. The bottom two bits of the biased result now
+select the polynomial and its sign for either function. Restore the input
+sign for sine by XOR. This preserves negative zero.
+
+Stop at 8192 radians. Then n ≤ 5215 and needs at most 13 bits.
+Split π/2 into its nearest f64, the remaining part rounded to a multiple
+of 2^-88 and the final remainder rounded to f64. Subtract n times the
+first part with FMA. The difference is exact. For n ≥ 2 both terms
+are multiples of 2^-52 and the result is below one in magnitude.
+For n = 1 the grid can be as fine as 2^-53. The middle part has 35
+significant bits, so its product needs at most 48. Recover the rounding
+error of adding this product and fuse in the final remainder.
+The spare bits also keep the sum exact near cancellation. Larger
+arguments and nonfinite values use Blood's scalar function lane by lane.
+
+For the coefficients use mpmath 1.4.1 at 80 decimal digits. Set r = √z.
+Round the results of `chebyfit(f, [0, mp.mpf('.618')], 7)` to f64.
+Use (sin(r)/r − 1)/z and (cos(r) − 1 + z/2)/z² with limits −1/6 and
+1/24 at zero. Evaluate both with explicit FMA. Apply the reduction
+error times 1 − z/2 for sine and times −r for cosine before the last
+addition. Round once for f32. Tails and strided reads repeat a lane.
+Graph derivatives call the same two functions.
+
+Removing the last part of π/2 failed near the first multiple. Scalar
+tails failed the bit checks. The tests also caught changing −1/6 to
+−0.1666, selecting with the wrong quadrant bit and swapping the sign
+bit source. All five faults were removed.
+
+The migration check caught changes to the heat example. It starts with
+two sine waves. After 40 steps, 40 of 825 cells changed by up to three
+ulps on this Mac. Pin the complete new output and compare the old field
+within 1e-14 relative error to allow for platform differences in scalar
+sine. The independent analytic check found a maximum absolute error of
+3e-15.
+
+### Error
+
+Run `make check-sincos SINCOS_COUNT=1000000` with seed 114. Each row
+covers a million inputs per type. Both functions agreed with Blood
+within one step in f64 and exactly in f32. The Blood tests also cover
+both signs of the nearest f64 to every multiple of π/2 in range.
+The table gives maximum ulp errors for every 101st pair against Decimal.
+Use Machin's formula and 410 digits for reduction, then 80 digits for
+the series. These are sample maxima. Subnormal errors round to zero here.
+
+| Range | sin f64 | cos f64 | sin f32 | cos f32 |
+|---|---:|---:|---:|---:|
+| ±π/4 | 0.63888536 | 0.78363038 | 0.49996570 | 0.49994782 |
+| ±10 | 0.78439058 | 0.77265389 | 0.49999917 | 0.49985662 |
+| ±8192 | 0.76528327 | 0.77726908 | 0.49998751 | 0.49990653 |
+| Near multiples of π/2 | 0.49994866 | 0.49992000 | 0.49999825 | 0.49996986 |
+| Beyond 8192 | 0.68614145 | 0.73494417 | 0.49999002 | 0.49993457 |
+| Subnormal | 0.00000000 | 0.00000000 | 0.00000000 | 0.00000000 |
+
+### Timings
+
+Apple M4, macOS 27.3.1, Blood 0.0.28, Python 3.15.2, NumPy 2.6.0.
+Load averages 1.92, 2.25, 2.57. Median µs per allocating call.
+
+| Function | Square side | Type | 3b91997 | Four lanes | NumPy |
+|---|---:|---|---:|---:|---:|
+| sin | 128 | f32 | 59.50 | 27.75 | 21.48 |
+| sin | 128 | f64 | 58.91 | 25.87 | 35.62 |
+| sin | 1024 | f32 | 3813.30 | 1754.07 | 1355.77 |
+| sin | 1024 | f64 | 3759.52 | 1652.96 | 2267.30 |
+| cos | 128 | f32 | 58.93 | 28.04 | 21.64 |
+| cos | 128 | f64 | 58.28 | 25.90 | 35.70 |
+| cos | 1024 | f32 | 3728.16 | 1762.36 | 1349.16 |
+| cos | 1024 | f64 | 3734.70 | 1655.23 | 2266.39 |
+
+Build `blood build --release benchmarks.expbench.main -o build/expbench`
+here and with the same benchmark in an archive of 3b91997. Use jobs
+4 and 5. Time NumPy on the same inputs `(1 + i % 1240) / 100`.
+Set the four thread variables in `benchmarks/run.py` to one. Run old,
+NumPy, new and then reverse the order. Each pass has four warm-ups
+and nine samples of 128 calls at side 128 or eight at side 1024.
+
+### A slower exp, and the fix
+
+The first version of this change made `exp` 9 to 13% slower, although its kernel had not changed. 25 alternating pairs of runs showed it in all four
+sizes and types. The loop held a call to the scalar function for values outside the fast range. With `sin` and `cos` in the package the compiler
+stopped inlining that call, and a call in the loop appears to cost the constants their registers. Marking the functions as never inlined did not help.
+
+`exp_dense` and `trig_write` now run the loop without that call and note whether a value was outside the range. Only then does a second pass
+replace those values. The bits are the same. The same change made `log` 4 to 7% slower, probably because its test needs two comparisons,
+so `log` keeps its form.
+
 ## 2026-12-31 · Four exponentials at a time in scores (#115)
 
 `log_softmax` and `cross_entropy` read up to four scores of a group, subtract the largest and call the kernel of `exp`.
@@ -1380,33 +1471,34 @@ The results are added one by one with the same compensated sum, in the same orde
 A short tail fills the unused lanes with the largest score and uses the same kernel. So a group gives the same bits
 as a row, a column, reversed or at any offset. Nothing is allocated for a row. Graph values and gradients call the array methods.
 
+The exponential was only part of the time. Contiguous rows of eight or more scores also find their largest score four at a time,
+and `log_softmax` writes contiguous rows four at a time.
+
 ### Timings
 
-Apple M4, Blood 0.0.28, other work on the machine, load averages 5.80, 3.74, 3.12. The old library is an archive of 691c846.
-`benchmarks/expbench.blood` ran four times for each library, in alternating order. Median µs per call, f64:
+Apple M4, Blood 0.0.28, load average about 4. The old library is the commit before, with the SIMD `sin` and `cos`.
+`benchmarks/expbench.blood` ran three times for each library, in alternating order. Median µs per call:
 
-| Call | Side | Before | After | Ratio |
-|---|---:|---:|---:|---:|
-| `log_softmax` | 128 | 91.75 | 69.36 | 0.76 |
-| `log_softmax` | 1024 | 6179.03 | 4602.60 | 0.74 |
-| `cross_entropy` | 128 | 67.34 | 58.70 | 0.87 |
-| `cross_entropy` | 1024 | 4424.28 | 3458.43 | 0.78 |
+| Call | Side | Type | Before | Only `exp` | All three | Ratio |
+|---|---:|---|---:|---:|---:|---:|
+| `log_softmax` | 128 | f32 | 74.4 | 65.9 | 47.5 | 0.64 |
+| `log_softmax` | 128 | f64 | 72.7 | 63.6 | 45.0 | 0.62 |
+| `log_softmax` | 1024 | f32 | 4493.6 | 3993.7 | 2728.8 | 0.61 |
+| `log_softmax` | 1024 | f64 | 4453.4 | 3876.8 | 2593.0 | 0.58 |
+| `cross_entropy` | 128 | f32 | 56.6 | 50.0 | 40.1 | 0.71 |
+| `cross_entropy` | 128 | f64 | 54.9 | 48.5 | 38.1 | 0.69 |
+| `cross_entropy` | 1024 | f32 | 3523.1 | 3112.3 | 2352.6 | 0.67 |
+| `cross_entropy` | 1024 | f64 | 3406.7 | 3009.4 | 2259.1 | 0.66 |
 
-A temporary program timed 1,200 rows of normal random scores. Each run gives the median of 15 samples of 40 calls
-(10 calls for 100 scores). The table has the median of three alternating runs, in ns per row:
+A temporary program timed 1,200 rows of normal random scores. Median µs for all rows, f64:
 
-| Scores in a row | `log_softmax` f64 | f32 | `cross_entropy` f64 | f32 |
+| Scores in a row | `log_softmax` before | After | `cross_entropy` before | After |
 |---:|---:|---:|---:|---:|
-| 1 | 7.7 → 5.4 | 7.6 → 4.9 | 9.1 → 4.3 | 9.3 → 3.4 |
-| 2 | 28.1 → 22.2 | 27.1 → 19.3 | 22.2 → 18.9 | 23.4 → 19.1 |
-| 3 | 31.5 → 24.0 | 32.6 → 25.9 | 27.4 → 23.7 | 27.8 → 21.4 |
-| 10 | 65.7 → 51.0 | 66.5 → 52.7 | 49.9 → 39.4 | 50.4 → 43.3 |
-| 100 | 475.9 → 388.6 | 464.1 → 404.2 | 366.0 → 293.3 | 383.5 → 309.7 |
-
-Columns of 1 to 100 scores took 0.57 to 0.90 times as long.
-
-`python3 benchmarks/pull_request.py --base origin/main --head HEAD` measured 104.7 ms instead of 109.6 for `train_digits` (0.96)
-and 8.66 ms instead of 8.59 for `train_images` (1.01). The array and science binaries were identical.
+| 1 | 9.3 | 7.1 | 10.6 | 5.7 |
+| 2 | 32.5 | 31.4 | 27.2 | 22.5 |
+| 3 | 36.7 | 34.6 | 32.7 | 26.6 |
+| 10 | 77.8 | 52.1 | 59.8 | 45.1 |
+| 100 | 548.3 | 355.5 | 440.0 | 309.7 |
 
 ### What did not work
 

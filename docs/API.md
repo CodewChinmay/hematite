@@ -154,6 +154,13 @@ for finite results in f64 and f32. The bits agree across dense arrays,
 strided views and tails. The kernel calls Blood's scalar `ln` for subnormal
 inputs, zeros, negative values, infinities and NaNs.
 
+`sin`, `cos`, `Graph.sin` and `Graph.cos` have the same limit of one unit
+in the last place for finite inputs. They compute in f64 and round once
+for f32. Dense arrays, tails and strided views give the same bits.
+The kernel uses Blood's scalar functions for |x| > 8192 radians and
+for nonfinite inputs. Infinities and NaNs give NaN. Sine preserves
+the sign of zero. Cosine of either zero is one.
+
 `v.clip(low, high)?` limits values to an inclusive range and keeps NaNs.
 NaN or reversed bounds return `.InvalidBounds`.
 

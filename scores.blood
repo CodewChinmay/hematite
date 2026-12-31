@@ -31,7 +31,21 @@ priv fn peak<T: Element + Copy + std.Storable>(v: View<T>, s: Series) -> Peak {
     // NaN is never larger, but it makes the sum NaN.
     let top = std.f64.NEG_INFINITY
     let at: u64 = 0
-    for i in 0..s.size {
+    let first: u64 = 0
+    if s.stride == 1 && s.size >= 8 {
+        // Largest value of each lane, then the first position that holds the largest of them.
+        let most = wide_constant(top)
+        while s.size - first >= 4 {
+            let x = Element.four<T>(v.data, s.base.to_u64() + first)
+            most = std.simd.f64x4.select(x > most, x, most)
+            first += 4
+        }
+        let lanes = most.to_array()
+        for x in lanes { if x > top { top = x } }
+        // Equal scores can be zeros of either sign. That never shows, because two largest scores make `rest` positive.
+        if top > std.f64.NEG_INFINITY { while score(v, s, at) != top { at += 1 } }
+    }
+    for i in first..s.size {
         let x = score(v, s, i)
         if x > top { top = x; at = i }
     }
@@ -58,7 +72,18 @@ pub fn View.log_softmax<T: Element + Copy + std.Storable>(v: View<T>, axis: i64 
         let s = group_at(from, v, j)
         let p = peak(v, s)
         let base = offset_at(0, into.shape, into.steps, j)
-        for i in 0..s.size {
+        let start: u64 = 0
+        if s.stride == 1 && into.stride == 1 {
+            let from_top = wide_constant(p.top)
+            let rest = wide_constant(p.rest)
+            let to = base.to_u64()
+            while s.size - start >= 4 {
+                let y = ((Element.four<T>(v.data, s.base.to_u64() + start) - from_top) - rest).to_array()
+                for k in 0..4 { out.data[to + start + k] = Element.narrow<T>(y[k]) }
+                start += 4
+            }
+        }
+        for i in start..s.size {
             out.data[(base + into.stride * i.to_i64()).to_u64()] = Element.narrow<T>((score(v, s, i) - p.top) - p.rest)
         }
     }

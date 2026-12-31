@@ -443,3 +443,20 @@ test "short tails use the exponential of full blocks" {
         }
     }
 }
+
+test "rows and columns agree for zeros of both signs and a largest score in any position" {
+    for n in 1u64..14 {
+        for first in 0..n {
+            let xs = Vec.filled(n, -900.0f64)
+            for i in first..n { xs[i] = if (i - first) % 2 == 0 { -0.0 } else { 0.0 } }
+            let a = Tensor.from_vec<f64>([1, n], xs)?
+            let row = a.view().log_softmax()?
+            let column = a.view().transpose()?.log_softmax(0)?
+            for i in 0..n { assert row.as_slice()[i].to_bits() == column.as_slice()[i].to_bits() }
+            let single = Vec.filled(n, -900.0f64)
+            single[first] = 3.0
+            let b = Tensor.from_vec<f64>([1, n], move single)?.view().log_softmax()?
+            for i in 0..n { assert b.as_slice()[i] == (if i == first { 0.0 } else { -903.0 }) }
+        }
+    }
+}
