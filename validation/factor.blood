@@ -1,0 +1,78 @@
+// Probe for factor.py. Input: any number of cases, each one byte for the type (4 or 8) and the matrices a, b and s as NPY files.
+// Output for each case: solve, inverse, cholesky of s, eigen_symmetric of s and svd. Square matrices only for the first four.
+// Every file has its length before it, as eight little-endian bytes. A length below 10 stands for an error instead.
+namespace validation.factor
+
+fn put<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, x: hematite.View<T>) fails { hematite.Error } {
+    let bytes = x.convert<T, f64>().view().to_npy()?
+    out.push_u64_le(bytes.len())
+    out.push_bytes(bytes)
+}
+
+fn put_error(mut out: Vec<u8>, e: hematite.Error) {
+    out.push_u64_le(match e {
+        .Singular => 1u64,
+        .NotPositiveDefinite => 2u64,
+        .NotConverged => 3u64,
+        .NotFinite => 4u64,
+        _ => 9u64,
+    })
+}
+
+fn put_one<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, move x: Result<hematite.Tensor<T>, hematite.Error>) fails { hematite.Error } {
+    match x {
+        .Ok(t) => put(mut out, t.view())?,
+        .Err(e) => put_error(mut out, e),
+    }
+}
+
+fn answer<T: hematite.Element + Copy + std.Storable>(wide_a: hematite.View<f64>, wide_b: hematite.View<f64>, wide_s: hematite.View<f64>, mut out: Vec<u8>) fails { hematite.Error } {
+    let a = wide_a.convert<f64, T>()
+    let b = wide_b.convert<f64, T>()
+    let s = wide_s.convert<f64, T>()
+    if a.shape()[0] == a.shape()[1] {
+        put_one<T>(mut out, try a.view().solve(b.view()))?
+        put_one<T>(mut out, try a.view().inverse())?
+        put_one<T>(mut out, try s.view().cholesky())?
+        match try s.view().eigen_symmetric() {
+            .Ok(e) => {
+                put(mut out, e.values.view())?
+                put(mut out, e.vectors.view())?
+            },
+            .Err(e) => put_error(mut out, e),
+        }
+    }
+    match try a.view().svd() {
+        .Ok(f) => {
+            put(mut out, f.u.view())?
+            put(mut out, f.values.view())?
+            put(mut out, f.vt.view())?
+        },
+        .Err(e) => put_error(mut out, e),
+    }
+}
+
+fn next(bytes: [u8], mut at: u64) -> hematite.Tensor<f64> fails { hematite.Error } {
+    let size = std.bytes.load_u64_le(bytes, at)
+    let x = hematite.Tensor.from_npy<f64>(bytes[at + 8..at + 8 + size])?
+    at += 8 + size
+    x
+}
+
+pub fn main() fails { std.sys.IoError, hematite.Error } {
+    provide { std.sys.Host } {
+        let input = std.sys.Stdio.read_all_bytes(1024 * 1024 * 1024)?
+        let bytes: [u8] = input.view_of()
+        let at: u64 = 0
+        while at < bytes.len() {
+            let kind = bytes[at]
+            at += 1
+            let a = next(bytes, mut at)?
+            let b = next(bytes, mut at)?
+            let s = next(bytes, mut at)?
+            let out: Vec<u8> = []
+            if kind == 4 { answer<f32>(a.view(), b.view(), s.view(), mut out)? } else { answer<f64>(a.view(), b.view(), s.view(), mut out)? }
+            std.sys.Stdio.write_out(out)?
+        }
+    }
+}

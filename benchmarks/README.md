@@ -98,6 +98,72 @@ Sums and means over a whole array are faster since then. See [the log](../docs/E
 python benchmarks/survey.py --output build/survey.json
 ```
 
+## Equations and factorizations against NumPy
+
+Median time in µs for square f64 matrices on an Apple M4 with one thread: Hematite v0.5.1, Hematite now and NumPy 2.6.0. Below 1.00, Hematite takes less time.
+NumPy uses Apple's Accelerate here. 15 samples for each number, and 5 for 512 rows. [The raw results](results/apple-m4-factor.json) have f32 too, with nearly the same ratios
+on larger matrices, because the work is done in f64. Another program was running on the machine.
+
+| Call | Rows | v0.5.1 | Now | NumPy | Now / NumPy |
+|---|---:|---:|---:|---:|---:|
+| solve | 4 | 0.7 | 0.7 | 1.9 | 0.38 |
+| solve | 8 | 0.8 | 0.8 | 2.3 | 0.35 |
+| solve | 16 | 1.9 | 1.4 | 3.6 | 0.39 |
+| solve | 32 | 7.7 | 4.0 | 8.4 | 0.48 |
+| solve | 64 | 35.6 | 15.9 | 22.1 | 0.72 |
+| solve | 128 | 163.1 | 72.6 | 68.8 | 1.06 |
+| solve | 256 | 744.6 | 391.2 | 251.7 | 1.55 |
+| solve | 512 | 3,691 | 2,384 | 1,621 | 1.47 |
+| inverse | 4 | 0.6 | 0.7 | 1.7 | 0.41 |
+| inverse | 8 | 0.9 | 0.9 | 2.2 | 0.39 |
+| inverse | 16 | 2.2 | 1.7 | 3.9 | 0.44 |
+| inverse | 32 | 10.5 | 6.3 | 11.3 | 0.55 |
+| inverse | 64 | 62.0 | 30.4 | 28.8 | 1.05 |
+| inverse | 128 | 309.1 | 159.3 | 105.8 | 1.51 |
+| inverse | 256 | 1,532 | 981.3 | 550.9 | 1.78 |
+| inverse | 512 | 8,624 | 6,561 | 3,792 | 1.73 |
+| cholesky | 4 | 0.3 | 0.3 | 1.4 | 0.20 |
+| cholesky | 8 | 0.4 | 0.4 | 1.6 | 0.24 |
+| cholesky | 16 | 0.9 | 0.9 | 1.9 | 0.49 |
+| cholesky | 32 | 4.0 | 3.0 | 3.0 | 1.00 |
+| cholesky | 64 | 18.3 | 12.9 | 9.1 | 1.42 |
+| cholesky | 128 | 93.7 | 57.2 | 32.9 | 1.74 |
+| cholesky | 256 | 455.8 | 264.1 | 231.8 | 1.14 |
+| cholesky | 512 | 2,410 | 1,463 | 1,182 | 1.24 |
+| eigen_symmetric | 4 | 2.2 | 2.4 | 3.1 | 0.80 |
+| eigen_symmetric | 8 | 5.0 | 5.0 | 5.1 | 0.98 |
+| eigen_symmetric | 16 | 14.2 | 14.4 | 11.9 | 1.21 |
+| eigen_symmetric | 32 | 58.1 | 53.8 | 45.7 | 1.18 |
+| eigen_symmetric | 64 | 271.8 | 170.7 | 237.6 | 0.72 |
+| eigen_symmetric | 128 | 1,340 | 634.0 | 694.6 | 0.91 |
+| eigen_symmetric | 256 | 7,680 | 3,091 | 2,974 | 1.04 |
+| eigen_symmetric | 512 | 53,972 | 17,972 | 13,529 | 1.33 |
+| svd | 4 | 2.4 | 2.6 | 6.0 | 0.43 |
+| svd | 8 | 6.4 | 6.6 | 9.9 | 0.66 |
+| svd | 16 | 21.3 | 20.9 | 22.4 | 0.93 |
+| svd | 32 | 94.4 | 94.3 | 74.3 | 1.27 |
+| svd | 64 | 435.8 | 296.0 | 313.1 | 0.95 |
+| svd | 128 | 2,238 | 1,196 | 1,246 | 0.96 |
+| svd | 256 | 13,974 | 6,068 | 5,107 | 1.19 |
+| svd | 512 | 97,734 | 37,265 | 23,945 | 1.56 |
+| qr | 4 | 0.7 | 0.8 | 6.3 | 0.12 |
+| qr | 8 | 1.2 | 1.2 | 7.1 | 0.18 |
+| qr | 16 | 4.4 | 4.5 | 9.6 | 0.46 |
+| qr | 32 | 20.0 | 19.8 | 17.8 | 1.12 |
+| qr | 64 | 93.5 | 93.1 | 106.1 | 0.88 |
+| qr | 128 | 378.0 | 376.0 | 352.9 | 1.07 |
+| qr | 256 | 1,883 | 1,890 | 1,498 | 1.26 |
+| qr | 512 | 10,546 | 10,562 | 6,691 | 1.58 |
+
+`qr` has not changed. For 4 and 8 rows, the other calls run the same code as before, so differences there are noise: they take the same number of processor cycles within 1%,
+except `cholesky`, which takes up to 6% fewer. Matrices whose rows or columns differ in size by more than a thousand times also run the old code in `svd` and
+`eigen_symmetric`, and take the old time. [The API](../docs/API.md#equations-and-factorizations) says why. We have not measured this on Linux or on an Intel or AMD processor.
+
+```sh
+blood build --release --frozen benchmarks.factor.main -o build/factor
+python benchmarks/factor.py build/factor.json
+```
+
 ## exp, log, sin and cos
 
 v0.5.1 on an Apple M4 with one thread, against NumPy 2.6.0 and raw Blood. Median µs for one call on n × n values from 0.01 to 12.4,

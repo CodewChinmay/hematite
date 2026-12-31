@@ -1,0 +1,332 @@
+namespace hematite
+
+// Singular values and vectors. Mirrors from both sides bring the matrix to two diagonals. Divide and conquer solves those
+// like the symmetric problem, but with the squares of the values, which are never formed as such (LAPACK's dbdsdc).
+
+priv const SVD_FROM: u64 = 33
+
+// The mirrors that a matrix was reduced with. Row k holds the vector of mirror k, with zeros before it.
+priv struct Mirrors {
+    vectors: Vec<f64>
+    taus: Vec<f64>
+    // Length of a row.
+    size: u64
+}
+
+priv fn mirrors(count: u64, size: u64) -> Mirrors { Mirrors { vectors: Vec.filled(count * size, 0.0), taus: Vec.filled(count, 0.0), size } }
+
+// Multiply the columns of a matrix, stored as the rows of z, by H₀ H₁ ... with mirrors from `skip` columns on.
+@overflow(wrap)
+priv fn apply_mirrors(mut z: [f64], rows: u64, f: Mirrors, count: u64, skip: u64, mut w: Panels) {
+    let n = f.size
+    let to = count
+    while to > 0 {
+        let from = if to > PANEL { to - PANEL } else { 0 }
+        mirror_rows(mut z, rows, n, from + skip, f.vectors, from * n + from + skip, n, f.taus[from..to], to - from, mut w)
+        to = from
+    }
+}
+
+// Two diagonals of the m by n matrix a, with m >= n: d, and e above it. `left` gets mirrors for rows, `right` for columns.
+// The matrix that is still to be reduced is a - vᵀ y - xᵀ p, for rows v and p of the mirrors in the panel.
+@overflow(wrap)
+priv fn bidiagonal(mut a: [f64], m: u64, n: u64, mut d: [f64], mut e: [f64], mut left: Mirrors, mut right: Mirrors, mut w: Panels) {
+    // v and then x, of length m. y and then p, of length n.
+    let tall = Vec.filled(2 * PANEL * m, 0.0f64)
+    let wide = Vec.filled(2 * PANEL * n, 0.0f64)
+    let column = Vec.filled(m, 0.0f64)
+    let row = Vec.filled(n, 0.0f64)
+    // Factors for the rows of the two parts of `tall` or `wide`.
+    let some = Vec.filled(PANEL, 0.0f64)
+    let other = Vec.filled(PANEL, 0.0f64)
+    let from: u64 = 0
+    while from < n {
+        let count = std.num.min(PANEL, n - from)
+        let xs = count * m
+        let ps = count * n
+        std.slice.fill(mut tall, 0.0)
+        std.slice.fill(mut wide, 0.0)
+        for c in 0..count {
+            let k = from + c
+            for i in k..m { column[i] = a[i * n + k] }
+            for q in 0..c {
+                some[q] = -wide[q * n + k]
+                other[q] = -wide[ps + q * n + k]
+            }
+            add_down(tall, k, m, c, m - k, some, mut column[k..m])
+            add_down(tall, xs + k, m, c, m - k, other, mut column[k..m])
+            let (value, tau) = mirror(mut column[k..m])
+            d[k] = value
+            left.taus[k] = tau
+            let _ = std.slice.copy_from(mut tall[c * m + k..(c + 1) * m], column[k..m])
+            let _ = std.slice.copy_from(mut left.vectors[k * m + k..(k + 1) * m], column[k..m])
+            if k + 1 == n { break }
+            let at = k + 1
+            let size = n - at
+            if tau != 0.0 {
+                std.slice.fill(mut row[0..size], 0.0)
+                add_down(a, k * n + at, n, m - k, size, column[k..m], mut row)
+                product_across(tall, k, m, c, m - k, column[k..m], mut some)
+                product_across(tall, xs + k, m, c, m - k, column[k..m], mut other)
+                for q in 0..c {
+                    some[q] = -some[q]
+                    other[q] = -other[q]
+                }
+                add_down(wide, at, n, c, size, some, mut row)
+                add_down(wide, ps + at, n, c, size, other, mut row)
+                linalg.scale_run(mut row, tau, 0, size)
+                let _ = std.slice.copy_from(mut wide[c * n + at..(c + 1) * n], row[0..size])
+            }
+            let _ = std.slice.copy_from(mut row[0..size], a[k * n + at..(k + 1) * n])
+            for q in 0..c + 1 {
+                some[q] = -tall[q * m + k]
+                other[q] = -tall[xs + q * m + k]
+            }
+            add_down(wide, at, n, c + 1, size, some, mut row)
+            add_down(wide, ps + at, n, c, size, other, mut row)
+            let (beside, factor) = mirror(mut row[0..size])
+            e[k] = beside
+            right.taus[k] = factor
+            let _ = std.slice.copy_from(mut wide[ps + c * n + at..ps + (c + 1) * n], row[0..size])
+            let _ = std.slice.copy_from(mut right.vectors[k * n + at..(k + 1) * n], row[0..size])
+            if factor == 0.0 { continue }
+            product_across(a, at * n + at, n, m - at, size, row, mut column)
+            product_across(wide, at, n, c + 1, size, row, mut some)
+            product_across(wide, ps + at, n, c, size, row, mut other)
+            for q in 0..c + 1 {
+                some[q] = -some[q]
+                other[q] = -other[q]
+            }
+            add_down(tall, at, m, c + 1, m - at, some, mut column)
+            add_down(tall, xs + at, m, c, m - at, other, mut column)
+            linalg.scale_run(mut column, factor, 0, m - at)
+            let _ = std.slice.copy_from(mut tall[xs + c * m + at..xs + (c + 1) * m], column[0..m - at])
+        }
+        let next = from + count
+        if next < n {
+            hold_left(mut w, tall, Place { at: next, down: 1, along: m }, m - next, 2 * count)
+            hold_right(mut w, wide, Place { at: next, down: n, along: 1 }, 2 * count, n - next)
+            add_panels(mut w, -1.0, mut a, next * n + next, n, m - next, 2 * count, n - next)
+        }
+        from = next
+    }
+}
+
+// Singular values of rows from..to of an upper bidiagonal matrix, smallest first, into d. Rows of u and v get the vectors.
+// With `extra`, the rows reach one column further: e[to - 1] counts, and row `to` of v gets the vector that the block sends to zero.
+priv fn divide_two(mut d: [f64], mut e: [f64], mut u: [f64], mut v: [f64], n: u64, from: u64, to: u64, extra: bool, mut room: Joining) fails { linalg.Error } {
+    let size = to - from
+    if size <= PIECE { return solve_piece(mut d, mut e, mut u, mut v, n, from, to, extra, mut room)? }
+    let mid = from + size / 2
+    divide_two(mut d, mut e, mut u, mut v, n, from, mid, true, mut room)?
+    divide_two(mut d, mut e, mut u, mut v, n, mid + 1, to, extra, mut room)?
+    join_around(mut d, e, mut u, mut v, n, from, mid, to, extra, mut room)?
+}
+
+@overflow(wrap)
+priv fn solve_piece(mut d: [f64], mut e: [f64], mut u: [f64], mut v: [f64], n: u64, from: u64, to: u64, extra: bool, mut room: Joining) fails { linalg.Error } {
+    let size = to - from
+    let wide = if extra { size + 1 } else { size }
+    // Rows of `turn` are the columns that the rest of the work uses.
+    let turn = linalg.identity(wide)
+    if extra {
+        // Turn the last column into every other one until nothing is left of it.
+        let rest = e[to - 1]
+        for back in 0..size {
+            let k = size - 1 - back
+            if rest == 0.0 { break }
+            let long = std.f64.hypot(d[from + k], rest)
+            let c = d[from + k] / long
+            let s = rest / long
+            d[from + k] = long
+            linalg.turn_runs(mut turn, k * wide, size * wide, wide, c, s)
+            if k > 0 {
+                rest = -s * e[from + k - 1]
+                e[from + k - 1] *= c
+            }
+        }
+    }
+    let a = Vec.filled(size * size, 0.0f64)
+    for i in 0..size {
+        a[i * size + i] = d[from + i]
+        if i + 1 < size { a[i * size + i + 1] = e[from + i] }
+    }
+    let f = linalg.svd(a, size, size)?
+    // Smallest first, like the joined halves.
+    let right = Vec.filled(wide * wide, 0.0f64)
+    for i in 0..size {
+        let place = size - 1 - i
+        d[from + i] = f.values[place]
+        let _ = std.slice.copy_from(mut u[(from + i) * n + from..(from + i) * n + to], f.u[place * size..(place + 1) * size])
+        let _ = std.slice.copy_from(mut right[i * wide..i * wide + size], f.v[place * size..(place + 1) * size])
+    }
+    if extra { right[size * wide + size] = 1.0 }
+    for i in 0..wide { std.slice.fill(mut v[(from + i) * n + from..(from + i) * n + from + wide], 0.0) }
+    let flat = Place { at: 0, down: wide, along: 1 }
+    hold_left(mut room.panels, right, flat, wide, wide)
+    hold_right(mut room.panels, turn, flat, wide, wide)
+    add_panels(mut room.panels, 1.0, mut v, from * n + from, n, wide, wide, wide)
+}
+
+// Join two solved halves and row `mid` between them, which holds d[mid] and e[mid].
+@overflow(wrap)
+priv fn join_around(mut d: [f64], e: [f64], mut u: [f64], mut v: [f64], n: u64, from: u64, mid: u64, to: u64, extra: bool, mut room: Joining) fails { linalg.Error } {
+    let size = to - from
+    let wide = if extra { size + 1 } else { size }
+    let first = mid - from
+    // Work near 1. Squares of a block of very small numbers would vanish.
+    let top = std.f64.max(d[mid].abs(), e[mid].abs())
+    for i in from..to { top = std.f64.max(top, d[i].abs()) }
+    let unit = power_near(top)
+    for i in from..to { d[i] /= unit }
+    top /= unit
+    let alpha = d[mid]
+    let beta = e[mid] / unit
+    // Row `first` stands for the row between the halves, with the value 0. Its right vector is the one that both halves send to zero.
+    let z = Vec.filled(size, 0.0f64)
+    for i in 0..first { z[i] = alpha * v[(from + i) * n + mid] }
+    for i in first + 1..size { z[i] = beta * v[(from + i) * n + mid + 1] }
+    let own = alpha * v[mid * n + mid]
+    let reach: Vec<Reach> = []
+    for i in 0..size { reach.push(if i < first { .First } else if i == first { if extra { .Both } else { .First } } else { .Second }) }
+    if extra {
+        let other = beta * v[to * n + mid + 1]
+        let long = std.f64.hypot(own, other)
+        if long != 0.0 { linalg.turn_runs(mut v, mid * n + from, to * n + from, wide, own / long, other / long) }
+        own = long
+    }
+    std.slice.fill(mut u[mid * n + from..mid * n + to], 0.0)
+    u[mid * n + mid] = 1.0
+    d[mid] = 0.0
+    let small = 8.0 * EPS * top
+    if own.abs() <= small { own = small }
+    z[first] = own
+    let kept: Vec<u64> = [first]
+    let gone: Vec<u64> = []
+    if top == 0.0 {
+        kept.clear()
+        gone.push(first)
+    }
+    let held: Option<u64> = .None
+    for j in merged(d[from..mid], d[mid + 1..to]) {
+        let j = if j < first { j } else { j + 1 }
+        if z[j].abs() <= small {
+            gone.push(j)
+            continue
+        }
+        if held is .Some(p) {
+            if d[from + j] - d[from + p] <= small {
+                let long = std.f64.hypot(z[j], z[p])
+                let c = z[j] / long
+                let s = -z[p] / long
+                z[j] = long
+                z[p] = 0.0
+                linalg.turn_runs(mut u, (from + p) * n + from, (from + j) * n + from, size, c, s)
+                linalg.turn_runs(mut v, (from + p) * n + from, (from + j) * n + from, wide, c, s)
+                if (reach[p] is .First) != (reach[j] is .First) || (reach[p] is .Both) != (reach[j] is .Both) {
+                    reach[p] = .Both
+                    reach[j] = .Both
+                }
+                gone.push(p)
+            } else {
+                kept.push(p)
+            }
+        }
+        held = .Some(j)
+    }
+    if held is .Some(p) { kept.push(p) }
+    let k = kept.len()
+    let values = Vec.with_capacity<f64>(size)
+    let poles = Vec.with_capacity<f64>(k)
+    let weights = Vec.with_capacity<f64>(k)
+    for j in kept {
+        poles.push(d[from + j])
+        weights.push(z[j])
+    }
+    // The second pole must differ from the first, which is 0.
+    if k > 1 && poles[1] <= 0.5 * small { poles[1] = 0.5 * small }
+    let groups = groups_of(kept, reach)
+    let exact: Vec<f64> = []
+    if k > 0 {
+        for (pole, x) in secular_roots(poles, weights, 1.0, true, mut room.gaps)? {
+            // The root of pole² + x, by its distance from the pole.
+            let p = poles[pole]
+            values.push(if p == 0.0 { x.sqrt() } else { p + x / (p + (p * p + x).sqrt()) })
+        }
+        exact = exact_weights(poles, weights, true, room.gaps)
+    }
+    for j in gone { values.push(d[from + j]) }
+    let last = ascending(values)
+    grow(mut room.out, wide * wide)
+    if k > 0 {
+        unit_rows(exact, room.gaps, false, groups.places, mut room.turned)
+        carry(v, n, from, first + 1, wide, kept, groups, mut room)
+    }
+    put_back(mut v, n, from, wide, k, gone, last, mut room.out)
+    if k > 0 {
+        for i in 1..k { exact[i] *= poles[i] }
+        unit_rows(exact, room.gaps, true, groups.places, mut room.turned)
+        carry(u, n, from, first + 1, size, kept, groups, mut room)
+    }
+    put_back(mut u, n, from, size, k, gone, last, mut room.out)
+    for i in 0..size { d[from + i] = values[last[i]] * unit }
+}
+
+priv fn factor_svd(move a: Vec<f64>, m: u64, n: u64) -> linalg.Svd fails { linalg.Error } {
+    if std.num.min(m, n) < SVD_FROM || uneven(a, m, n, false) { return linalg.svd(a, m, n)? }
+    if m < n {
+        let f = tall_svd(linalg.transposed(a, m, n), n, m)?
+        let linalg.Svd { u, values, v, few } = f
+        return linalg.Svd { u: v, values, v: u, few }
+    }
+    tall_svd(move a, m, n)?
+}
+
+@overflow(wrap)
+priv fn tall_svd(move a: Vec<f64>, m: u64, n: u64) -> linalg.Svd fails { linalg.Error } {
+    let scale = into_range(mut a)
+    let d = Vec.filled(n, 0.0f64)
+    let e = Vec.filled(n, 0.0f64)
+    let left = mirrors(n, m)
+    let right = mirrors(n, n)
+    let room = Joining { gaps: [], turned: [], gathered: [], out: [], panels: new_panels() }
+    bidiagonal(mut a, m, n, mut d, mut e, mut left, mut right, mut room.panels)
+    let u = Vec.filled(n * n, 0.0f64)
+    let v = Vec.filled(n * n, 0.0f64)
+    divide_two(mut d, mut e, mut u, mut v, n, 0, n, false, mut room)?
+    // Largest first.
+    let across = Vec.filled(n * m, 0.0f64)
+    let down = Vec.filled(n * n, 0.0f64)
+    let values = Vec.with_capacity<f64>(n)
+    for i in 0..n {
+        let from = n - 1 - i
+        values.push(d[from])
+        let _ = std.slice.copy_from(mut across[i * m..i * m + n], u[from * n..(from + 1) * n])
+        let _ = std.slice.copy_from(mut down[i * n..(i + 1) * n], v[from * n..(from + 1) * n])
+    }
+    apply_mirrors(mut across, n, left, n, 0, mut room.panels)
+    apply_mirrors(mut down, n, right, n - 1, 1, mut room.panels)
+    stretch(mut values, scale)
+    linalg.Svd { u: across, values, v: down, few: n }
+}
+
+// The shortest x that minimizes |a x - b|, the rank and the singular values. Values up to `cut` times the largest count as zero.
+@overflow(wrap)
+priv fn factor_least_squares(move a: Vec<f64>, b: [f64], m: u64, n: u64, cols: u64, cut: f64) -> (Vec<f64>, u64, Vec<f64>) fails { linalg.Error } {
+    if std.num.min(m, n) < SVD_FROM {
+        let linalg.Lstsq { x, rank, values, .. } = linalg.lstsq(a, b, m, n, cols, cut)?
+        return (x, rank, values)
+    }
+    let f = factor_svd(move a, m, n)?
+    let parts = linalg.matmul(f.u, b, f.few, m, cols)
+    let rank: u64 = 0
+    for i in 0..f.few {
+        let kept = f.values[i] > cut * f.values[0]
+        if kept { rank += 1 }
+        for c in 0..cols { parts[i * cols + c] = if kept { parts[i * cols + c] / f.values[i] } else { 0.0 } }
+    }
+    let x = Vec.filled(n * cols, 0.0f64)
+    linalg.add_product(mut x, 0, cols, 1.0, linalg.turned(f.v, n), linalg.grid(parts, cols), n, f.few, cols)
+    let linalg.Svd { values, .. } = f
+    (x, rank, values)
+}
