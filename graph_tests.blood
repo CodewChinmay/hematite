@@ -615,3 +615,301 @@ test "clip preserves active invalid square roots and excludes unselected ones" {
         assert g.value(d)?.get([3])? == 0.0
     }
 }
+
+priv fn slice_case(i: u64) -> Slice {
+    match i {
+        0 => Slice {},
+        1 => Slice { start: .Some(1) },
+        2 => Slice { step: -1 },
+        3 => Slice { stop: .Some(-1), step: 2 },
+        4 => Slice { start: .Some(-1), stop: .Some(0), step: -2 },
+        5 => Slice { start: .Some(2), stop: .Some(2) },
+        _ => Slice { start: .Some(-1), step: std.i64.MIN },
+    }
+}
+
+// Both derivatives of a shape operation. The cube makes the second one depend on every element.
+priv fn check_shape(xs: [Tensor<f64>], f: |mut Graph<f64>, [Node]| -> Node fails E) fails { Error, blas.Error, E } {
+    provide { Portable } {
+        assert mismatch(xs, |v| first(v, |mut g, n| f(mut g, n)?)?)? < 1.0e-6
+        assert mismatch(xs, |v| first(v, |mut g, n| g.pow(f(mut g, n)?, 3.0)?)?)? < 1.0e-6
+        assert mismatch(xs, |v| second(v, |mut g, n| g.pow(f(mut g, n)?, 3.0)?)?)? < 1.0e-5
+    }
+}
+
+test "reshape, permute, transpose and broadcast_to gradients match central differences" {
+    let rng = std.rand.seeded(48)
+    let reshapes: Vec<(Vec<u64>, Vec<u64>)> = [([], [1, 1]), ([6], [2, 3]), ([2, 3, 2], [4, 3]), ([2, 3], [2, 3]), ([1], []), ([0, 2], [3, 0])]
+    for (from, to) in reshapes {
+        check_shape([near_one(from, mut rng)?], |mut g, n| g.reshape(n[0], to)?)?
+    }
+    let orders: Vec<(Vec<u64>, Vec<u64>)> = [([], []), ([3], [0]), ([2, 3], [1, 0]), ([2, 3, 4], [2, 0, 1]), ([2, 1, 3], [1, 2, 0]), ([2, 0, 3], [2, 0, 1])]
+    for (shape, order) in orders {
+        check_shape([near_one(shape, mut rng)?], |mut g, n| g.permute(n[0], order)?)?
+        if shape.len() >= 2 { check_shape([near_one(shape, mut rng)?], |mut g, n| g.transpose(n[0])?)? }
+    }
+    let spreads: Vec<(Vec<u64>, Vec<u64>)> = [([], [2, 3]), ([3], [2, 3]), ([2, 1], [2, 3]), ([1, 3, 1], [2, 2, 3, 2]), ([2, 3], [2, 3]), ([1], [0]), ([0, 1], [0, 2])]
+    for (from, to) in spreads {
+        check_shape([near_one(from, mut rng)?], |mut g, n| g.broadcast_to(n[0], to)?)?
+    }
+}
+
+test "slice and take gradients match central differences on every axis" {
+    let rng = std.rand.seeded(49)
+    let shapes: Vec<Vec<u64>> = [[5], [1], [3, 4], [4, 1, 3], [0, 3]]
+    for shape in shapes {
+        let rank = shape.len().to_i64()
+        for axis in -rank..rank {
+            for i in 0..7 {
+                check_shape([near_one(shape, mut rng)?], |mut g, n| g.slice(n[0], axis, slice_case(i))?)?
+            }
+            let size = shape[(if axis < 0 { axis + rank } else { axis }).to_u64()]
+            let lists: Vec<Vec<i64>> = if size == 0 { [[]] } else { [[], [0], [-1, 0, -1], [0, 0, 0, -1]] }
+            for list in lists {
+                check_shape([near_one(shape, mut rng)?], |mut g, n| g.take(n[0], axis, list)?)?
+            }
+        }
+    }
+}
+
+test "concatenate and stack gradients match central differences, also for a node used twice" {
+    let rng = std.rand.seeded(50)
+    let shapes: Vec<(Vec<u64>, Vec<u64>, i64)> = [
+        ([2], [3], 0), ([2, 3], [1, 3], 0), ([2, 3], [2, 1], -1), ([2, 1, 2], [2, 3, 2], 1), ([0, 2], [3, 2], -2), ([2, 0], [2, 0], 0),
+    ]
+    for (left, right, axis) in shapes {
+        let xs = [near_one(left, mut rng)?, near_one(right, mut rng)?]
+        check_shape(xs, |mut g, n| g.concatenate([n[0], n[1], n[0]], axis)?)?
+        check_shape(xs, |mut g, n| g.concatenate([n[1]], axis)?)?
+    }
+    let same: Vec<Vec<u64>> = [[], [3], [2, 3], [1, 2], [2, 0]]
+    for shape in same {
+        let xs = [near_one(shape, mut rng)?, near_one(shape, mut rng)?]
+        let rank = shape.len().to_i64() + 1
+        for axis in -rank..rank {
+            check_shape(xs, |mut g, n| g.stack([n[0], n[1], n[0]], axis)?)?
+        }
+    }
+}
+
+priv fn vector(mut g: Graph<f64>, xs: [f64]) -> Node fails { Error } { g.input(View.from_slice<f64>([xs.len()], xs)?) }
+
+test "a repeated position receives every gradient" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let x = vector(mut g, [1.0, 2.0, 3.0])?
+        let y = g.mul(g.take(x, 0, [2, 0, -1])?, vector(mut g, [10.0, 20.0, 30.0])?)?
+        assert g.value(g.gradient(g.sum(y)?, [x])?[0])?.as_slice() == .Some([20.0, 0.0, 40.0])
+        // The slopes of one position are added with compensation.
+        let z = g.mul(g.take(x, 0, [1, 1, 1])?, vector(mut g, [1.0e16, 1.0, -1.0e16])?)?
+        assert g.value(g.gradient(g.sum(z)?, [x])?[0])?.as_slice() == .Some([0.0, 1.0, 0.0])
+        let twice = g.sum(g.mul(g.concatenate([x, x])?, vector(mut g, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0])?)?)?
+        assert g.value(g.gradient(twice, [x])?[0])?.as_slice() == .Some([5.0, 7.0, 9.0])
+    }
+}
+
+test "a shape operation that changes nothing is still a node of its own" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let x = vector(mut g, [2.0, 3.0])?
+        for i in 0..6 {
+            let y = match i {
+                0 => g.reshape(x, [2])?,
+                1 => g.permute(x, [0])?,
+                2 => g.broadcast_to(x, [2])?,
+                3 => g.slice(x, 0, Slice {})?,
+                4 => g.take(x, 0, [0, 1])?,
+                _ => g.concatenate([x])?,
+            }
+            // Only the path through y counts for y.
+            let d = g.gradient(g.sum(g.mul(x, y)?)?, [x, y])?
+            assert g.value(d[0])?.as_slice() == .Some([4.0, 6.0])
+            assert g.value(d[1])?.as_slice() == .Some([2.0, 3.0])
+        }
+    }
+}
+
+// Expected first and second derivatives of sum(f(root)) for root = sqrt(x) or log(x).
+priv fn check_selected(x: [f64], op: u64, one: [f64], two: [f64], f: |mut Graph<f64>, Node| -> Node fails E) fails { Error, blas.Error, E } {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let n = vector(mut g, x)?
+        let d = g.gradient(g.sum(f(mut g, math_case(mut g, n, op)?)?)?, [n])?[0]
+        assert g.value(d)?.as_slice() == .Some(one)
+        let dd = g.gradient(g.sum(d)?, [n])?[0]
+        assert g.value(dd)?.as_slice() == .Some(two)
+    }
+}
+
+test "positions left out by a slice or take exclude singular slopes in both derivatives" {
+    // Slopes 0.25 and -1/32 for sqrt at 4, and 0.5 and -0.25 for log at 2. Zero and -1 are singular or invalid.
+    let x: Vec<f64> = [0.0, 4.0, -1.0, 4.0]
+    let one: Vec<f64> = [0.0, 0.25, 0.0, 0.25]
+    let two: Vec<f64> = [0.0, -0.03125, 0.0, -0.03125]
+    check_selected(x, 4, one, two, |mut g, r| g.slice(r, 0, Slice { start: .Some(1), step: 2 })?)?
+    check_selected(x, 4, one, two, |mut g, r| g.slice(r, 0, Slice { step: -2 })?)?
+    check_selected(x, 4, one, two, |mut g, r| g.take(r, 0, [3, 1])?)?
+    check_selected(x, 4, [0.0, 0.5, 0.0, 0.0], [0.0, -0.0625, 0.0, 0.0], |mut g, r| g.take(r, 0, [1, 1])?)?
+    check_selected([0.0, 2.0], 2, [0.0, 0.5], [0.0, -0.25], |mut g, r| g.slice(r, 0, Slice { start: .Some(1) })?)?
+    check_selected([0.0, 2.0], 2, [0.0, 0.5], [0.0, -0.25], |mut g, r| g.take(r, 0, [-1])?)?
+    // Through every other shape operation on the way back.
+    check_selected(x, 4, one, two, |mut g, r| g.slice(g.reshape(r, [2, 2])?, 1, Slice { start: .Some(1) })?)?
+    check_selected(x, 4, one, two, |mut g, r| g.slice(g.transpose(g.reshape(r, [2, 2])?)?, 0, Slice { start: .Some(1) })?)?
+    check_selected(x, 4, one, two, |mut g, r| g.take(g.permute(g.reshape(r, [2, 1, 2])?, [2, 0, 1])?, 0, [1])?)?
+    check_selected(x, 4, [0.0, 0.5, 0.0, 0.5], [0.0, -0.0625, 0.0, -0.0625], |mut g, r| g.slice(g.broadcast_to(r, [2, 4])?, 1, Slice { start: .Some(1), step: 2 })?)?
+    check_selected(x, 4, one, two, |mut g, r| g.slice(g.slice(r, 0, Slice { step: -1 })?, 0, Slice { step: 2 })?)?
+    check_selected(x, 4, [0.0, 0.5, 0.0, 0.5], [0.0, -0.0625, 0.0, -0.0625], |mut g, r| g.take(g.concatenate([r, r])?, 0, [1, 3, 5, 7])?)?
+    check_selected(x, 4, one, two, |mut g, r| g.take(g.concatenate([r, r])?, 0, [1, 7])?)?
+    check_selected(x, 4, [0.0, 0.5, 0.0, 0.5], [0.0, -0.0625, 0.0, -0.0625], |mut g, r| g.slice(g.stack([r, r], 1)?, 0, Slice { start: .Some(1), step: 2 })?)?
+}
+
+test "where and clip after a shape operation exclude singular slopes" {
+    let x: Vec<f64> = [0.0, 4.0, -1.0, 4.0]
+    let one: Vec<f64> = [0.0, 0.25, 0.0, 0.25]
+    let two: Vec<f64> = [0.0, -0.03125, 0.0, -0.03125]
+    let double: Vec<f64> = [0.0, 0.5, 0.0, 0.5]
+    let bent: Vec<f64> = [0.0, -0.0625, 0.0, -0.0625]
+    let keep = Mask.from_vec([4], [false, true, false, true])?
+    let column = Mask.from_vec([2], [false, true])?
+    check_selected(x, 4, one, two, |mut g, r| g.where(column, g.reshape(r, [2, 2])?, number(mut g, 0.0))?)?
+    check_selected(x, 4, one, two, |mut g, r| g.where(Mask.from_vec([2, 1], [false, true])?, g.permute(g.reshape(r, [2, 2])?, [1, 0])?, number(mut g, 0.0))?)?
+    check_selected(x, 4, one, two, |mut g, r| g.where(keep, g.take(r, 0, [2, 3, 0, 1])?, number(mut g, 0.0))?)?
+    check_selected(x, 4, double, bent, |mut g, r| g.where(keep, g.stack([r, r])?, number(mut g, 0.0))?)?
+    check_selected(x, 4, double, bent, |mut g, r| g.where(keep, g.broadcast_to(r, [2, 4])?, number(mut g, 0.0))?)?
+    check_selected(x, 4, double, bent, |mut g, r| g.reduce_axis(g.where(column, g.reshape(g.concatenate([r, r])?, [4, 2])?, number(mut g, 0.0))?, 0, .Sum)?)?
+    // log(0) is clipped, log(1) = 0 is not, and the second derivative of log at 1 is -1.
+    let y: Vec<f64> = [0.0, 1.0]
+    check_selected(y, 2, [0.0, 1.0], [0.0, -1.0], |mut g, r| g.clip(g.reshape(r, [2, 1])?, -1.0, 1.0)?)?
+    check_selected(y, 2, [0.0, 2.0], [0.0, -2.0], |mut g, r| g.clip(g.take(r, 0, [1, 0, 1])?, -1.0, 1.0)?)?
+    check_selected(y, 2, [0.0, 2.0], [0.0, -2.0], |mut g, r| g.clip(g.concatenate([r, r])?, -1.0, 1.0)?)?
+    check_selected(y, 2, [0.0, 1.0], [0.0, -1.0], |mut g, r| g.clip(g.slice(r, 0, Slice { step: -1 })?, -1.0, 1.0)?)?
+}
+
+test "a selection made before a shape operation stays in force after it" {
+    provide { Portable } {
+        // The masked root feeds both a slice and a join, so partial supports have to add up.
+        let g = Graph.new<f64>()
+        let x = vector(mut g, [0.0, 4.0, 0.0, 16.0])?
+        let r = g.sqrt(x)?
+        let safe = g.where(Mask.from_vec([4], [false, true, true, true])?, r, number(mut g, 1.0))?
+        let y = g.add(g.sum(g.slice(safe, 0, Slice { stop: .Some(2) })?)?, g.sum(g.take(safe, 0, [3, 0])?)?)?
+        assert g.value(g.gradient(y, [x])?[0])?.as_slice() == .Some([0.0, 0.25, 0.0, 0.125])
+        // One part of a join that is dropped does not hide the other.
+        let both = g.concatenate([r, safe])?
+        let z = g.sum(g.take(both, 0, [1, 5, 7])?)?
+        assert g.value(g.gradient(z, [x])?[0])?.as_slice() == .Some([0.0, 0.5, 0.0, 0.125])
+        // Every position is used once by one of the two slices, so the singular ones count.
+        let all = g.add(g.sum(g.slice(r, 0, Slice { stop: .Some(1) })?)?, g.sum(g.slice(r, 0, Slice { start: .Some(1) })?)?)?
+        assert g.value(g.gradient(all, [x])?[0])?.as_slice() == .Some([std.f64.INFINITY, 0.25, std.f64.INFINITY, 0.125])
+    }
+}
+
+test "f32 shape operations keep used infinite and NaN slopes" {
+    provide { Portable } {
+        let g = Graph.new<f32>()
+        let x = g.input(View.from_slice<f32>([4], [0.0, 4.0, -1.0, 0.0])?)
+        let r = g.sqrt(x)?
+        for i in 0..5 {
+            let y = match i {
+                0 => g.slice(r, 0, Slice { stop: .Some(3) })?,
+                1 => g.take(r, 0, [2, 1, 0])?,
+                2 => g.slice(g.reshape(r, [4, 1])?, 0, Slice { start: .Some(-2), step: -1 })?,
+                3 => g.take(g.concatenate([r, r])?, 0, [0, 5, 6])?,
+                _ => g.take(g.transpose(g.stack([r, r])?)?, 0, [0, 1, 2])?,
+            }
+            let d = g.gradient(g.sum(y)?, [x])?[0]
+            assert g.value(d)?.get([0])? == std.f32.INFINITY
+            assert g.value(d)?.get([1])? == (if i == 4 { 0.5 } else { 0.25 })
+            assert g.value(d)?.get([2])?.is_nan()
+            assert g.value(d)?.get([3])? == 0.0
+        }
+    }
+}
+
+test "an empty result gives zero gradients even behind a singular slope" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let x = vector(mut g, [0.0])?
+        let r = g.sqrt(x)?
+        let none = g.input(Tensor.zeros<f64>([0])?.view())
+        for i in 0..6 {
+            let y = match i {
+                0 => g.slice(r, 0, Slice { stop: .Some(0) })?,
+                1 => g.take(r, 0, [])?,
+                2 => g.broadcast_to(r, [0])?,
+                3 => g.add(r, none)?,
+                4 => g.concatenate([g.take(r, 0, [])?, none])?,
+                _ => g.matmul(g.reshape(r, [1, 1])?, g.reshape(none, [1, 0])?)?,
+            }
+            let d = g.gradient(g.sum(y)?, [x])?[0]
+            assert g.value(d)?.as_slice() == .Some([0.0])
+        }
+    }
+}
+
+test "shape operations return the errors of the array functions and leave the graph as it was" {
+    provide { Portable } {
+        let big = Graph.new<f64>()
+        for _ in 0..9 { big.input(Tensor.ones<f64>([2])?.view()) }
+        let stranger = big.input(Tensor.scalar<f64>(1.0).view())
+        let g = Graph.new<f64>()
+        let a = g.input(Tensor.ones<f64>([2, 3])?.view())
+        let b = g.input(Tensor.ones<f64>([3])?.view())
+        let c = g.input(Tensor.ones<f64>([3, 2])?.view())
+        let size = g.entries.len()
+        assert (try g.reshape(a, [5])) is .Err(.Length { expected: 5, actual: 6 })
+        assert (try g.reshape(a, [std.u64.MAX, 2])) is .Err(.ShapeOverflow)
+        assert (try g.permute(a, [0])) is .Err(.Permutation)
+        assert (try g.permute(a, [1, 1])) is .Err(.Permutation)
+        assert (try g.permute(a, [0, 2])) is .Err(.Permutation)
+        assert (try g.transpose(b)) is .Err(.Rank { expected: 2, actual: 1 })
+        assert (try g.broadcast_to(a, [3])) is .Err(.Rank { expected: 2, actual: 1 })
+        assert (try g.broadcast_to(a, [4, 3])) is .Err(.Broadcast { axis: 0, left: 2, right: 4 })
+        assert (try g.slice(a, 2, Slice {})) is .Err(.Axis { axis: 2, rank: 2 })
+        assert (try g.slice(a, -3, Slice {})) is .Err(.Axis { axis: -3, rank: 2 })
+        assert (try g.slice(a, 0, Slice { step: 0 })) is .Err(.ZeroStep)
+        assert (try g.take(a, 2, [0])) is .Err(.Axis { axis: 2, rank: 2 })
+        assert (try g.take(a, 1, [0, 3])) is .Err(.Index { axis: 1, index: 3, size: 3 })
+        assert (try g.take(a, 0, [-3])) is .Err(.Index { axis: 0, index: -3, size: 2 })
+        assert (try g.concatenate([])) is .Err(.EmptyInput)
+        assert (try g.concatenate([a, b])) is .Err(.Rank { expected: 2, actual: 1 })
+        assert (try g.concatenate([a, c])) is .Err(.JoinShape { input: 1, axis: 1 })
+        assert (try g.concatenate([a, a], 2)) is .Err(.Axis { axis: 2, rank: 2 })
+        assert (try g.stack([])) is .Err(.EmptyInput)
+        assert (try g.stack([a, c])) is .Err(.JoinShape { input: 1, axis: 0 })
+        assert (try g.stack([a, a], 3)) is .Err(.Axis { axis: 3, rank: 3 })
+        assert (try g.reshape(stranger, [1])) is .Err(.UnknownNode)
+        assert (try g.permute(stranger, [])) is .Err(.UnknownNode)
+        assert (try g.transpose(stranger)) is .Err(.UnknownNode)
+        assert (try g.broadcast_to(stranger, [2])) is .Err(.UnknownNode)
+        assert (try g.slice(stranger, 0, Slice {})) is .Err(.UnknownNode)
+        assert (try g.take(stranger, 0, [0])) is .Err(.UnknownNode)
+        assert (try g.concatenate([a, stranger])) is .Err(.UnknownNode)
+        assert (try g.stack([a, stranger])) is .Err(.UnknownNode)
+        assert g.entries.len() == size
+        assert g.lists.len() == 0
+        // A gradient that fails halfway also forgets the lists it saved.
+        let bad = record(mut g, Tensor.ones<f64>([2])?, .Pair { op: .Mul, a: b, b: a })
+        let loss = g.sum(g.concatenate([bad, bad])?)?
+        let saved = g.lists.len()
+        assert gradient_error(mut g, loss, [a])? == 3
+        assert g.lists.len() == saved
+    }
+}
+
+test "a choice inside a partial slice or take, or on a gradient, keeps its singular positions out" {
+    let x: Vec<f64> = [0.0, 4.0, -1.0, 4.0]
+    let one: Vec<f64> = [0.0, 0.25, 0.0, 0.0]
+    let two: Vec<f64> = [0.0, -0.03125, 0.0, 0.0]
+    let middle = Mask.from_vec([3], [false, true, false])?
+    check_selected(x, 4, one, two, |mut g, r| g.where(middle, g.slice(r, 0, Slice { stop: .Some(3) })?, number(mut g, 0.0))?)?
+    check_selected(x, 4, one, two, |mut g, r| g.where(middle, g.take(r, 0, [0, 1, 2])?, number(mut g, 0.0))?)?
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let n = vector(mut g, [0.0, 4.0, 9.0])?
+        let d = g.gradient(g.sum(g.sqrt(g.slice(n, 0, Slice { stop: .Some(2) })?)?)?, [n])?[0]
+        assert g.value(d)?.as_slice() == .Some([std.f64.INFINITY, 0.25, 0.0])
+        let kept = g.where(Mask.from_vec([3], [false, true, true])?, d, number(mut g, 0.0))?
+        assert g.value(g.gradient(g.sum(kept)?, [n])?[0])?.as_slice() == .Some([0.0, -0.03125, 0.0])
+    }
+}

@@ -19,6 +19,12 @@ priv enum Step {
     Fold { a: Node, op: Reduction, axis: u64 }
     Shape { a: Node }
     Flip { a: Node }
+    // `order`, `positions` and `parts` are places in `Graph.lists`, since a step cannot own a list.
+    Permute { a: Node, order: u64 }
+    // Copy positions along an axis, for `slice` and `take`. `Put` is the reverse: it adds them into zeros.
+    Pick { a: Node, axis: u64, positions: u64 }
+    Put { a: Node, axis: u64, positions: u64 }
+    Join { parts: u64, axis: u64, insert: bool }
     Product { a: Slope, b: Slope }
 }
 
@@ -32,10 +38,11 @@ priv struct Entry<T> {
 pub struct Graph<T> {
     priv entries: Vec<Entry<T>>
     priv masks: Vec<Mask>
+    priv lists: Vec<Vec<u64>>
 }
 
 /// An empty graph for f32 or f64 values. Make a new one for each training step.
-pub fn Graph.new<T: Element + Copy + std.Storable>() -> Graph<T> { Graph { entries: [], masks: [] } }
+pub fn Graph.new<T: Element + Copy + std.Storable>() -> Graph<T> { Graph { entries: [], masks: [], lists: [] } }
 
 /// Copy an array into the graph.
 pub fn Graph.input<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: View<T>) -> Node { record(mut g, x.to_tensor(), .Input) }
@@ -155,6 +162,58 @@ pub fn Graph.matmul<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, 
     record(mut g, y, .Product { a: Slope { value: a, support: .None }, b: Slope { value: b, support: .None } })
 }
 
+/// The same elements in the same order, with a new shape.
+pub fn Graph.reshape<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, shape: [u64]) -> Node fails { Error } {
+    let y = g.value(a)?.reshape(shape)?.to_tensor()
+    record(mut g, y, .Shape { a })
+}
+
+/// Reorder the axes. Output axis i is input axis order[i], and every input axis must occur exactly once.
+pub fn Graph.permute<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, order: [u64]) -> Node fails { Error } {
+    let y = g.value(a)?.permute(order)?.to_tensor()
+    let at = keep_list(mut g, order.to_vec())
+    record(mut g, y, .Permute { a, order: at })
+}
+
+/// Swap the last two axes.
+pub fn Graph.transpose<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } {
+    let y = g.value(a)?.transpose()?.to_tensor()
+    record(mut g, y, .Flip { a })
+}
+
+/// Repeat axes of length one, and add leading axes, to reach a shape. The gradient adds up the repeats.
+pub fn Graph.broadcast_to<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, shape: [u64]) -> Node fails { Error } {
+    let y = g.value(a)?.broadcast_to(shape)?.to_tensor()
+    record(mut g, y, .Spread { a })
+}
+
+/// Part of one axis, with the same bounds and steps as `View.slice`. Elements left out get a zero gradient.
+pub fn Graph.slice<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, axis: i64, s: Slice) -> Node fails { Error } {
+    let x = g.value(a)?
+    let y = x.slice(axis, s)?.to_tensor()
+    let at = axis_index(axis, x.rank())?
+    let positions = slice_positions(x.shape()[at], s)?
+    let list = keep_list(mut g, positions)
+    record(mut g, y, .Pick { a, axis: at, positions: list })
+}
+
+/// Copy the given positions along an axis, which may repeat and may be negative. A position picked more than
+/// once adds up the gradients of its copies, and one that is not picked gets zero.
+pub fn Graph.take<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, axis: i64, positions: [i64]) -> Node fails { Error } {
+    let x = g.value(a)?
+    let y = x.take(axis, positions)?
+    let at = axis_index(axis, x.rank())?
+    let chosen = Vec.with_capacity<u64>(positions.len())
+    for p in positions { chosen.push(coordinate(p, at, x.shape()[at])?.to_u64()) }
+    let list = keep_list(mut g, chosen)
+    record(mut g, y, .Pick { a, axis: at, positions: list })
+}
+
+/// Join a nonempty list of nodes along an existing axis. All other axes must match. A node may occur more than once.
+pub fn Graph.concatenate<T: Element + Copy + std.Storable>(mut g: Graph<T>, parts: [Node], axis: i64 = 0) -> Node fails { Error } { join(mut g, parts, axis, false)? }
+/// Join a nonempty list of nodes of the same shape along a new axis. A node may occur more than once.
+pub fn Graph.stack<T: Element + Copy + std.Storable>(mut g: Graph<T>, parts: [Node], axis: i64 = 0) -> Node fails { Error } { join(mut g, parts, axis, true)? }
+
 /// The gradient of `loss`, which must hold one value, for each of the `wanted` nodes. Each result has the shape
 /// of its node, and is zero where the loss does not depend on it. The results are nodes, so they can be differentiated too.
 pub fn Graph.gradient<T: Element + Copy + std.Storable>(mut g: Graph<T>, loss: Node, wanted: [Node]) -> Vec<Node> needs { blas.Blas } fails { Error, blas.Error } {
@@ -163,10 +222,12 @@ pub fn Graph.gradient<T: Element + Copy + std.Storable>(mut g: Graph<T>, loss: N
     for n in wanted { g.value(n)? }
     let before = g.entries.len()
     let masks = g.masks.len()
+    let lists = g.lists.len()
     try { backward(mut g, loss, wanted)? } catch {
         e => {
             g.entries.truncate(before)
             g.masks.truncate(masks)
+            g.lists.truncate(lists)
             fail e
         }
     }
@@ -202,7 +263,98 @@ priv fn widen<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, shape:
     record(mut g, y, .Spread { a })
 }
 
-priv fn needs_any(step: Step, needed: [bool]) -> bool {
+priv fn keep_list<T: Element + Copy + std.Storable>(mut g: Graph<T>, move list: Vec<u64>) -> u64 {
+    g.lists.push(list)
+    g.lists.len() - 1
+}
+
+// The views borrow the graph, so they end here, before the result is recorded.
+priv fn joined<T: Element + Copy + std.Storable>(g: Graph<T>, parts: [Node], axis: i64, insert: bool) -> Tensor<T> fails { Error } {
+    let views: Vec<View<T>> = []
+    for n in parts { views.push(g.value(n)?) }
+    join_views(views, axis, insert)?
+}
+
+priv fn join<T: Element + Copy + std.Storable>(mut g: Graph<T>, parts: [Node], axis: i64, insert: bool) -> Node fails { Error } {
+    let y = joined(g, parts, axis, insert)?
+    let nodes = Vec.with_capacity<u64>(parts.len())
+    for n in parts { nodes.push(n.at) }
+    let at = axis_index(axis, y.rank())?
+    let list = keep_list(mut g, nodes)
+    record(mut g, y, .Join { parts: list, axis: at, insert })
+}
+
+// Slice a line of `size` numbered elements. Only its layout is read, so the length of the axis costs nothing.
+priv fn slice_positions(size: u64, s: Slice) -> Vec<u64> fails { Error } {
+    let unread: [f64] = []
+    let line = View { data: unread, layout: dense([size], size) }.slice(0, s)?
+    let out = Vec.with_capacity<u64>(line.len())
+    for i in 0..line.len() { out.push((line.layout.base + line.layout.steps[0] * i.to_i64()).to_u64()) }
+    out
+}
+
+// Copy the positions of a saved list along an axis.
+priv fn pick<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, axis: u64, positions: u64) -> Node fails { Error } {
+    let chosen = Vec.with_capacity<i64>(g.lists[positions].len())
+    for p in g.lists[positions] { chosen.push(p.to_i64()) }
+    let y = gather(g.value(a)?, axis, chosen)?
+    record(mut g, y, .Pick { a, axis, positions })
+}
+
+// The reverse of `pick`: add each slice of `a` into zeros at its position, on an axis of length `size`.
+priv fn put<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, axis: u64, positions: u64, size: u64) -> Node fails { Error } {
+    let y = scatter(g.value(a)?, axis, g.lists[positions], size)?
+    record(mut g, y, .Put { a, axis, positions })
+}
+
+// `x` is dense, as every value of a graph.
+priv fn scatter<T: Element + Copy + std.Storable>(x: View<T>, axis: u64, positions: [u64], size: u64) -> Tensor<T> fails { Error } {
+    let dims = x.shape().to_vec()
+    dims[axis] = size
+    let out = Tensor.zeros<T>(dims)?
+    if x.is_empty() { return out }
+    let outer = volume(dims[0..axis])?
+    let inner = volume(dims[axis + 1..])?
+    let seen = Vec.filled(size, false)
+    let repeats = false
+    for p in positions {
+        if seen[p] { repeats = true }
+        seen[p] = true
+    }
+    let from: u64 = 0
+    for i in 0..outer {
+        let base = i * size * inner
+        if !repeats {
+            for p in positions {
+                for j in 0..inner { out.data[base + p * inner + j] = x.data[from + j] }
+                from += inner
+            }
+            continue
+        }
+        // Slopes that meet are added with compensation, like every other sum.
+        let sums = Vec.filled(size * inner, initial(.Sum))
+        for p in positions {
+            for j in 0..inner { accumulate(mut sums[p * inner + j], .Sum, Element.wide<T>(x.data[from + j])) }
+            from += inner
+        }
+        for j in 0..sums.len() { out.data[base + j] = Element.narrow<T>(finish(sums[j], .Sum, 1)) }
+    }
+    out
+}
+
+priv fn covers(positions: [u64], size: u64) -> bool {
+    let seen = Vec.filled(size, false)
+    for p in positions { seen[p] = true }
+    for hit in seen { if !hit { return false } }
+    true
+}
+
+priv fn permuted<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, order: u64) -> Node fails { Error } {
+    let y = g.value(a)?.permute(g.lists[order])?.to_tensor()
+    record(mut g, y, .Permute { a, order })
+}
+
+priv fn needs_any(step: Step, lists: [Vec<u64>], needed: [bool]) -> bool {
     match step {
         .Input => false,
         .Pair { a, b } => needed[a.at] || needed[b.at],
@@ -214,6 +366,13 @@ priv fn needs_any(step: Step, needed: [bool]) -> bool {
         .Fold { a } => needed[a.at],
         .Shape { a } => needed[a.at],
         .Flip { a } => needed[a.at],
+        .Permute { a } => needed[a.at],
+        .Pick { a } => needed[a.at],
+        .Put { a } => needed[a.at],
+        .Join { parts } => {
+            for n in lists[parts] { if needed[n] { return true } }
+            false
+        },
         .Product { a, b } => needed[a.value.at] || needed[b.value.at],
     }
 }
@@ -231,13 +390,14 @@ priv fn backward<T: Element + Copy + std.Storable>(mut g: Graph<T>, loss: Node, 
     let count = loss.at + 1
     let needed = Vec.filled(count, false)
     for n in wanted { if n.at < count { needed[n.at] = true } }
-    for i in 0..count { if needs_any(g.entries[i].step, needed) { needed[i] = true } }
+    for i in 0..count { if needs_any(g.entries[i].step, g.lists, needed) { needed[i] = true } }
     let slopes: Vec<Option<Slope>> = Vec.filled(count, .None)
     let one = g.value(loss)?.ones_like()
     slopes[loss.at] = .Some(Slope { value: record(mut g, one, .Input), support: .None })
     for k in 0..count {
         let at = loss.at - k
-        if needed[at] && slopes[at] is .Some(s) { pull(mut g, Node { at }, s, needed, mut slopes)? }
+        // An empty value passes nothing on. Its inputs may hold elements, which are then all unselected.
+        if needed[at] && !g.entries[at].value.is_empty() && slopes[at] is .Some(s) { pull(mut g, Node { at }, s, needed, mut slopes)? }
     }
     let out: Vec<Node> = []
     for n in wanted {
@@ -326,6 +486,48 @@ priv fn pull<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, slope: 
         .Flip { a } => {
             let next: Option<Node> = if support is .Some(n) { .Some(flip(mut g, n)?) } else { .None }
             give(mut g, a, flip(mut g, s)?, next, mut slopes)?
+        },
+        .Permute { a, order } => {
+            let back = Vec.filled<u64>(g.lists[order].len(), 0)
+            for i in 0..back.len() { back[g.lists[order][i]] = i }
+            let inverse = keep_list(mut g, back)
+            let next: Option<Node> = if support is .Some(n) { .Some(permuted(mut g, n, inverse)?) } else { .None }
+            pass_selected(mut g, a, permuted(mut g, s, inverse)?, next, mut slopes)?
+        },
+        .Pick { a, axis, positions } => {
+            let size = g.value(a)?.shape()[axis]
+            // Positions that were not picked are zero because nothing selects them, so they need a support
+            // of their own. Without it an infinite slope further back would turn that zero into NaN.
+            let next: Option<Node> = .None
+            if support is .Some(n) {
+                next = .Some(put(mut g, n, axis, positions, size)?)
+            } else if !covers(g.lists[positions], size) {
+                let ones = g.value(s)?.ones_like()
+                let live = record(mut g, ones, .Input)
+                next = .Some(put(mut g, live, axis, positions, size)?)
+            }
+            pass_selected(mut g, a, put(mut g, s, axis, positions, size)?, next, mut slopes)?
+        },
+        .Put { a, axis, positions } => {
+            let next: Option<Node> = if support is .Some(n) { .Some(pick(mut g, n, axis, positions)?) } else { .None }
+            pass_selected(mut g, a, pick(mut g, s, axis, positions)?, next, mut slopes)?
+        },
+        .Join { parts, axis, insert } => {
+            let first: u64 = 0
+            for k in 0..g.lists[parts].len() {
+                let a = Node { at: g.lists[parts][k] }
+                let shape = g.value(a)?.shape().to_vec()
+                let width = if insert { 1 } else { shape[axis] }
+                if needed[a.at] {
+                    let range = Vec.with_capacity<u64>(width)
+                    for i in first..first + width { range.push(i) }
+                    let own = keep_list(mut g, range)
+                    let next: Option<Node> = .None
+                    if support is .Some(n) { next = .Some(reshaped(mut g, pick(mut g, n, axis, own)?, shape)?) }
+                    pass_selected(mut g, a, reshaped(mut g, pick(mut g, s, axis, own)?, shape)?, next, mut slopes)?
+                }
+                first += width
+            }
         },
         .Product { a, b } => pull_product(mut g, slope, a, b, needed, mut slopes)?,
     }
