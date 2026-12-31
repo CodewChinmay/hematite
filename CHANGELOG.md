@@ -6,6 +6,9 @@
   nothing gives zeros. [The guide](docs/TRAINING.md#use-attention) shows several heads, and [an example](examples/recall.blood) shows what attention changes.
 - New: `Graph.batch_norm` for training, which also gives the mean and variance of the batch, and `Graph.batch_norm_saved` for use after training. See
   [the guide](docs/TRAINING.md#use-batch-normalization). Values, slopes and second derivatives of both layers are compared with saved results of PyTorch.
+- `Graph.batch_norm` and `Graph.layer_norm` share one faster step. On an Apple M4, a training step with `layer_norm` on 1,024 rows of 256 values takes a third of the
+  time in f64 and a quarter in f32. `batch_norm` takes less time than the same formula written with other graph operations. The last bits of `layer_norm` can differ
+  from v0.5.1.
 - New: `Graph.einsum`, `Graph.variance`, `Graph.stddev`, `Graph.variance_axis`, `Graph.stddev_axis`, `Graph.cumsum`, `Graph.maximum` and `Graph.minimum`,
   with gradients of any order and the same values as the array functions. The slope of a deviation is 0 where all elements are equal. Two equal elements of
   `maximum` or `minimum` share the slope. On an Apple M4, a training step of an attention layer takes about a fifth to a quarter less time with `einsum` than
