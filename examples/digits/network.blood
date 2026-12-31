@@ -89,8 +89,10 @@ fn manual_gradient<T: hematite.Element + Copy + std.Storable>(n: Network<T>, x: 
     }
 }
 
-fn moved<T: hematite.Element + Copy + std.Storable>(p: hematite.Tensor<T>, g: hematite.Tensor<T>, rate: hematite.Tensor<T>) -> hematite.Tensor<T> fails { hematite.Error } {
-    p.view().sub(g.view().mul(rate.view())?.view())?
+// p -= rate * g, in place. The gradient is scaled in place too, because it isn't used again.
+fn descend<T: hematite.Element + Copy + std.Storable>(mut p: hematite.Tensor<T>, move g: hematite.Tensor<T>, rate: hematite.View<T>) fails { hematite.Error } {
+    g.apply(.Mul, rate)?
+    p.apply(.Sub, g.view())?
 }
 
 fn sample_batch<T: hematite.Element + Copy + std.Storable>(x: hematite.View<T>, labels: [i64], batch: u64, mut rng: std.rand.Rng)
@@ -134,7 +136,11 @@ pub fn train<T: hematite.Element + Copy + std.Storable>(x: hematite.View<T>, lab
         let (images, answers) = sample_batch(x, labels, batch, mut rng)?
         let g = if manual { manual_gradient(n, images.view(), one_hot.view().take(0, answers)?.view())? }
             else { gradient(n, images.view(), answers)? }
-        n = Network { w1: moved(n.w1, g.w1, speed)?, b1: moved(n.b1, g.b1, speed)?, w2: moved(n.w2, g.w2, speed)?, b2: moved(n.b2, g.b2, speed)? }
+        let Network { w1, b1, w2, b2 } = move g
+        descend(mut n.w1, move w1, speed.view())?
+        descend(mut n.b1, move b1, speed.view())?
+        descend(mut n.w2, move w2, speed.view())?
+        descend(mut n.b2, move b2, speed.view())?
     }
     n
 }
@@ -170,9 +176,11 @@ pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError, std.Malformed
         }
         let manual = args.len() == 3
         let rng = std.rand.seeded(20261230)
+        let made = std.perf.heap_allocs()
         let start = std.perf.now_ns()
         let n = train(seen, labels[0..cut], 32, 10, 4000, 32, 0.2, mut rng, manual)?
         let ns = std.perf.now_ns() - start
+        let allocations = std.perf.heap_allocs() - made
         let ms = ns / 1000000
         for (name, p) in [("w1", n.w1.view()), ("b1", n.b1.view()), ("w2", n.w2.view()), ("b2", n.b2.view())] {
             std.sys.Fs.write("${args[1]}/$name.npy", p.to_npy()?)?
@@ -180,6 +188,6 @@ pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError, std.Malformed
         let error = loss(n, seen, labels[0..cut])?
         let a = accuracy(n, seen, labels[0..cut])?
         let b = accuracy(n, unseen, labels[cut..])?
-        std.sys.Stdio.write_out("{\"train_loss\":$error,\"train_accuracy\":$a,\"held_out_accuracy\":$b,\"milliseconds\":$ms,\"nanoseconds\":$ns}\n")?
+        std.sys.Stdio.write_out("{\"train_loss\":$error,\"train_accuracy\":$a,\"held_out_accuracy\":$b,\"milliseconds\":$ms,\"nanoseconds\":$ns,\"allocations\":$allocations}\n")?
     }
 }

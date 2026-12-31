@@ -103,6 +103,12 @@ with `hematite.broadcast_shape(left, right)?`.
   The available operations are `.Add`, `.Sub`, `.Mul` and `.Div`.
   The output shape must match the broadcast result exactly. Validation
   happens before writes.
+- `t.apply(.Add, y)?` updates the tensor `t` itself, like `t += y`, with the same four
+  operations. `y` broadcasts to the shape of `t`, and the result has the same bits as
+  `add`, `sub`, `mul` or `div`. If `t` would have to change its shape, the call returns
+  `.OutputShape`. Shapes that don't fit at all return `.Broadcast`. A refused call changes
+  nothing. It allocates nothing for any layout of `y`. The compiler refuses `t.apply(.Add, t.view())?`.
+  When both values are NaN, which of the two NaNs you get is not specified, as for `add`.
 - Equal-shape contiguous arithmetic with prepared views and a reused
   destination has a zero-allocation test. Broadcasting can allocate stride
   metadata. Unit, reversed and repeated values use four-lane SIMD where

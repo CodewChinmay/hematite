@@ -38,6 +38,52 @@ pub fn View.apply_into<T: Element + Copy + std.Storable>(a: View<T>, op: Binary,
     binary(a, op, b, mut out)?
 }
 
+// Whether a shape broadcasts to the target without changing it.
+priv fn fits(shape: [u64], target: [u64]) -> bool {
+    if shape.len() > target.len() { return false }
+    let skip = target.len() - shape.len()
+    for i in 0..shape.len() { if shape[i] != target[skip + i] && shape[i] != 1 { return false } }
+    true
+}
+
+// Where row r of a nonempty target starts in a view that fits it. This needs no expanded strides, so it allocates nothing.
+priv fn row_base(l: Layout, target: [u64], r: u64) -> i64 {
+    let at = l.base
+    let q = r
+    let skip = target.len() - l.dims.len()
+    let i = target.len() - 1
+    while i > skip && q != 0 {
+        i -= 1
+        if l.dims[i - skip] != 1 { at += (q % target[i]).to_i64() * l.steps[i - skip] }
+        q /= target[i]
+    }
+    at
+}
+
+/// Update a tensor in place: `t.apply(.Add, y)?` is `t += y`. The other array broadcasts to the shape of `t`, and the
+/// result has the same bits as `add`, `sub`, `mul` or `div`. Allocates nothing. If `t` would have to change its shape, this
+/// gives `OutputShape` and `t` stays as it was. The compiler refuses a view of `t` itself.
+pub fn Tensor.apply<T: Element + Copy + std.Storable>(mut t: Tensor<T>, op: Binary, other: View<T>) fails { Error } {
+    if !fits(other.shape(), t.dims) {
+        let _ = broadcast_shape(t.dims, other.shape())?
+        fail .OutputShape
+    }
+    if t.is_empty() { return }
+    // One value, or the same dense layout, is a single row.
+    if other.len() == 1 || (other.len() == t.len() && other.is_contiguous()) {
+        let step: i64 = if other.len() == 1 { 0 } else { 1 }
+        Element.update<T>(mut t.data.view_of_mut(), op, Row { data: other.data, base: other.layout.base, step })
+        return
+    }
+    let width = t.dims[t.rank() - 1]
+    let last = other.rank() - 1
+    let step = if other.layout.dims[last] == 1 { 0 } else { other.layout.steps[last] }
+    for r in 0..t.len() / width {
+        let base = row_base(other.layout, t.dims, r)
+        Element.update<T>(mut t.data.slice_mut(r * width, r * width + width), op, Row { data: other.data, base, step })
+    }
+}
+
 priv fn combine<T: Element + Copy + std.Storable>(a: View<T>, op: Binary, b: View<T>) -> Tensor<T> fails { Error } {
     let shape = broadcast_shape(a.shape(), b.shape())?
     let out = Tensor { data: Vec.filled(volume(shape)?, Element.narrow<T>(0.0)), dims: shape }
