@@ -142,13 +142,14 @@ The [view example](examples/views.blood) reads two interleaved channels,
 reverses time, subtracts a baseline and handles an incompatible shape.
 All examples build and run in [CI](.github/workflows/ci.yml).
 
-Four complete programs show the library at work:
+Five complete programs show the library at work:
 
 | Program | What it does |
 |---|---|
 | [Sensors](examples/sensors.blood) | Reads a CSV, skips bad rows, standardizes channels and correlates them |
 | [Regression](examples/regression.blood) | Fits several predictors from a CSV, with standard errors and R² |
 | [Decay](examples/decay.blood) | Fits an exponential decay to noisy measurements and reports the error |
+| [Gaussian process](examples/gaussian.blood) | Fits a smooth curve with its uncertainty, using automatic gradients through `cholesky` and `solve` |
 | [Heat](examples/heat.blood) | Simulates heat spreading over a two-dimensional plate |
 
 ```sh

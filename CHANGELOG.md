@@ -12,6 +12,7 @@
 - `maximum` and `minimum` compare two arrays value by value.
 - `hematite.Error` has two new variants: `UnknownNode` and `NotOneValue`.
 - The [f32 digit reader](examples/digits/README.md) trains with automatic gradients and checks them against the manual version.
+- A [Gaussian process example](examples/gaussian.blood) fits its settings with gradients through `cholesky` and `solve`.
 
 **Fixed**
 

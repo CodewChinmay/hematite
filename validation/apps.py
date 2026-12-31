@@ -1,4 +1,4 @@
-"""Independent checks for the three standalone scientific applications."""
+"""Independent checks for the standalone scientific applications."""
 
 import csv
 import io
@@ -107,6 +107,62 @@ def decay():
     print(f"decay: rate={rate:.9g}, amplitude={amplitude:.9g}, RMSE={rmse:.9g}")
 
 
+def gaussian_loss(p, x, y):
+    """Loss and gradient by the textbook formulas, with an explicit inverse and no Cholesky factor."""
+    length, signal, noise = np.exp(p)
+    squares = (x[:, None] - x) ** 2
+    smooth = signal**2 * np.exp(-squares / (2 * length**2))
+    covariance = smooth + noise**2 * np.eye(len(x))
+    inverse = np.linalg.inv(covariance)
+    weights = inverse @ y
+    size = np.log(np.linalg.eigvalsh(covariance)).sum()
+    loss = 0.5 * (y @ weights + size + len(x) * np.log(2 * np.pi))
+    changes = (smooth * squares / length**2, 2 * smooth, 2 * noise**2 * np.eye(len(x)))
+    slopes = [0.5 * (np.trace(inverse @ d) - weights @ d @ weights) for d in changes]
+    return loss, np.array(slopes), inverse, weights
+
+
+def gaussian():
+    payload = (DATA / "gaussian.csv").read_bytes()
+    x, y = np.loadtxt(io.BytesIO(payload), skiprows=1, delimiter=",").T
+    got = run("gaussian", payload)
+    if got["rows"] != 40 or got["skipped"] != 0 or got["x"] != [2.5, 5, 7, 12]:
+        raise AssertionError("incorrect Gaussian process input")
+    center = y.mean()
+    y = y - center
+    # Newton steps from the values that made the data. The Blood program uses gradient descent from another start.
+    p = np.log([1.5, 1.5, 0.2])
+    for _ in range(30):
+        slopes = gaussian_loss(p, x, y)[1]
+        curvature = np.column_stack([(gaussian_loss(p + h, x, y)[1] - gaussian_loss(p - h, x, y)[1]) / 2e-5
+                                     for h in 1e-5 * np.eye(3)])
+        step = np.linalg.solve(curvature, slopes)
+        p -= step
+        if np.abs(step).max() < 1e-11:
+            break
+    else:
+        raise AssertionError("independent fit did not converge")
+    if np.linalg.eigvalsh((curvature + curvature.T) / 2).min() <= 0:
+        raise AssertionError("the independent fit is not a minimum")
+    fitted = np.array([got[k] for k in ("length_scale", "signal", "noise")])
+    np.testing.assert_allclose(fitted, np.exp(p), rtol=1e-8)
+    # The program stops when every slope is below 1e-8. Check that at its own answer, with room for rounding.
+    after, slopes, inverse, weights = gaussian_loss(np.log(fitted), x, y)
+    np.testing.assert_allclose(slopes, 0, atol=2e-8)
+    close([got["loss_before"], got["loss_after"]], [gaussian_loss(np.array([0, 0, -1.0]), x, y)[0], after])
+    cross = fitted[1]**2 * np.exp(-(np.array(got["x"])[:, None] - x) ** 2 / (2 * fitted[0]**2))
+    mean = center + cross @ weights
+    sd = np.sqrt(fitted[1]**2 - np.einsum("ij,jk,ik->i", cross, inverse, cross))
+    np.testing.assert_allclose(got["mean"], mean, rtol=1e-11)
+    np.testing.assert_allclose(got["sd"], sd, rtol=1e-11)
+    # A constant outcome has no best fit: the signal and the noise shrink toward zero.
+    for bad in (b"x\n1\n2\n", b"x,y\n1,2\n", b"x,y\n0,1\n1,1\n2,1\n"):
+        refuse("gaussian", bad)
+    errors = (np.abs(fitted / np.exp(p) - 1).max(), np.abs(slopes).max(),
+              abs(got["loss_after"] - after), np.abs(got["mean"] - mean).max(), np.abs(got["sd"] - sd).max())
+    print("gaussian: errors of the fit {:.2g}, slope {:.2g}, loss {:.2g}, mean {:.2g}, sd {:.2g}".format(*errors))
+
+
 def heat():
     got = run("heat")
     m, n, steps, r = (got[k] for k in ("rows", "cols", "steps", "r"))
@@ -165,5 +221,6 @@ if __name__ == "__main__":
     sensors()
     regression()
     decay()
+    gaussian()
     heat()
     network()
