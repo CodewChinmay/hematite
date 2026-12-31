@@ -618,3 +618,30 @@ A pull request waited 135 to 190 seconds for its checks. `make -j4 verify` on on
 128 s on macOS, against 79 to 121 s and 107 to 131 s for the serial run. Blood already uses every processor, so the parts
 slowed each other down. Two machines per system, one for `make check` and one for `make programs`, finished in 97 s.
 That is one run, and hosted machines vary. Every check still runs on both systems. Benchmarks have their own job.
+
+## 2026-12-31 · A public gradient checker
+
+`check_gradient(x, f)` compares a gradient with finite differences for the user's own function.
+
+- **One input.** A function of several inputs is checked one input at a time, by capturing the others. A list of inputs would need a
+  second index in the result and makes the common call longer.
+- **The point comes first.** With the function first, Blood 0.0.28 could not tell the element type of `g` and refused the call.
+- **Two sides.** A central difference gives 0 for `abs` at 0, which agrees with the documented slope and hides the kink. Each side is
+  measured on its own instead, from one and two steps, so that curvature cancels. No gradient can agree with both sides of a kink.
+- **Step.** The cube root of the machine epsilon times max(1, |x|). The slope is divided by the step that was taken after rounding.
+- **Error.** It is relative to the larger slope. The usual floor of 1 would accept a wrong sign in any gradient below the limit, such as a mean
+  over many elements. The floor here is c · max(1, |loss|) / max(1, |x|), with c the cube root of epsilon. Rounding and the
+  remaining curvature are a few times c times this floor for ordinary functions.
+- **Refusals.** A bad slope or moved loss gives an infinite error, so that the report can say where. An empty input is an error, because a check
+  that compared nothing should not look like a pass.
+- **Measured.** 41 functions in seven families, first and second derivatives, inputs from 0.5 to 1.5. At 500 random points in f64 the
+  largest error was 4.2e-6, for `solve` and `cholesky`, and 1.5e-8 for the other families. At one point in f32 it was 5.2e-3. The documented limits
+  are 1e-4 and 5e-2.
+- **False alarms.** A first f32 test used random points. Points close to a pole, a clip bound or a tie gave errors of up to 1.8, because the
+  f32 steps reach 0.01 to each side. The f32 tests now use one point away from them, and the API page says so.
+- **Deliberate faults.** 12 in the checker and 7 in graph rules. The new tests caught all 7 in the rules and 8 in the checker at once.
+  Three more needed new tests: which of equal errors is reported, a loss that changes its size after a step, and the rounding of the step.
+  The last one changed nothing, since graph values are always dense.
+- **Independent review.** 14,400 altered gradients gave no miss that the formula does not explain. In f32, `abs` and relu failed about one
+  random point in nine, because of the kink. The review also led to a test of the floor and to an `index` that `get` accepts.
+- **Compiler gap.** A closure parameter captured by two closures in one function was refused with `UseUninit`. The tests use one closure.

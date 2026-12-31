@@ -336,6 +336,43 @@ zero where the loss does not depend on the node. Because gradients are nodes, yo
   silently means a different value.
 - Every value stays in memory until the graph is dropped, so make a new graph for each training step.
 
+### Checking a gradient
+
+`check_gradient(x, f)` compares the gradient of your own function with finite differences. `f` gets an empty graph and the node of `x`,
+and returns one value. It may use any graph operation, including `matmul`, `solve` and `cholesky`, and it may capture other arrays.
+
+```blood
+let report = hematite.check_gradient(weights.view(), |mut g, w| {
+    let error = g.sub(g.matmul(g.input(inputs.view()), w)?, g.input(targets.view()))?
+    g.reduce(g.mul(error, error)?, .Mean)?
+})?
+assert report.error < 1.0e-4
+```
+
+The result is a `GradientCheck`. It describes the element that disagrees most: its `index`, the slope from the graph in `gradient`,
+the slope from finite differences in `measured`, and the `error` between them:
+
+    error = |gradient - measured| / max(|gradient|, |measured|, c · max(1, |loss|) / max(1, |x|))
+
+Here x is the element, and c is the cube root of the machine epsilon: 6.1e-6 in f64 and 4.9e-3 in f32. The last term keeps rounding
+from failing a slope that is zero. A wrong sign gives an error of 2, and a missing factor of two gives 0.5.
+
+- **Limit.** Use 1e-4 for f64 and 5e-2 for f32. An f32 check misses a factor that is wrong by less than about 5%, so check in f64 first.
+- **Several inputs.** Check one at a time. Capture the others and add them with `g.input` inside the function.
+- **Steps.** Each element moves by c · max(1, |x|) and by twice that, to both sides. The other elements stay as they are. The
+  function works on copies, so your data does not change. A check runs the function 4n + 2 times for n elements, so use a small input.
+- **Kinks.** Each side is compared alone. At a kink, such as `abs` at 0 or a tie in `max`, the sides differ and the error is large, even
+  where Hematite documents a slope. A kink within two steps of an element can fail a correct gradient. Move the point away from it.
+- **Infinity and NaN.** If a slope or a moved loss is infinite or NaN, `error` is infinite. If `x` or its loss already is, the check fails with `NotFinite`.
+- **Other errors.** An empty `x` gives `EmptyInput`, since there is nothing to compare. A loss that is not one value gives `NotOneValue`.
+  Errors of your function are returned as they are, also when they happen only at a moved point.
+- **Second derivatives.** Call `gradient` inside the function and return a weighted sum of the slopes.
+
+What it cannot see: slopes far below the last term of the formula count as zero. That happens with a tiny loss, so scale it up, and
+with a large one, so leave out constant terms or check in f64. Rounding inside the function can fail a correct gradient when large
+terms cancel or when the function changes quickly within a step. A kink that appears only when several elements move together is not
+found. One passing point does not prove the rule for every input.
+
 ## Equations and factorizations
 
 These need no BLAS provider and fail only with `hematite.Error`.
@@ -378,10 +415,10 @@ A project that also uses its `linalg` package directly must pick the same versio
 | `.Contraction` | Unequal inner matrix dimensions |
 | `.MaskShape` | A mask whose shape differs from the view it selects from |
 | `.NotSquare`, `.RightSide` | A matrix that must be square, or a right-hand side with the wrong number of rows |
-| `.NotFinite` | NaN or infinity given to a solver |
+| `.NotFinite` | NaN or infinity given to a solver, or in the input or loss of `check_gradient` |
 | `.Singular`, `.NotPositiveDefinite`, `.NotConverged` | No unique solution, an unsuitable Cholesky input, or an iteration that did not settle |
 | `.UnknownNode`, `.NotOneValue` | A node that the graph does not have, or a loss that holds more or less than one value |
-| `.EmptyInput`, `.JoinShape` | Joining no arrays, or arrays whose other axes differ |
+| `.EmptyInput`, `.JoinShape` | Joining no arrays or checking a gradient at an empty input, or joining arrays whose other axes differ |
 | `.NotSingleton` | Squeezing an axis whose size is not one |
 | `.InvalidBounds` | NaN or reversed bounds in `clip`, a nonfinite end in `linspace`, or a negative or NaN tolerance |
 | `.DegreesOfFreedom` | Too few samples for the requested `ddof` |
