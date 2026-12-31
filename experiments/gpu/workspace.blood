@@ -1,0 +1,5 @@
+// A separate workspace, so that no check or user of Hematite needs a GPU, FFI or macOS.
+Workspace {
+    members: [".", "mps"]
+    toolchain: "0.0.28"
+}

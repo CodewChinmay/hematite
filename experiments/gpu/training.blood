@@ -1,0 +1,53 @@
+// Train one network with four providers. Only the `provide` line changes. Print one JSON object for each.
+// Arguments: measured steps in each of two passes.
+namespace gpu_product.training
+
+priv const ROWS: u64 = 1024
+priv const INPUTS: u64 = 784
+priv const HIDDEN: u64 = 1024
+
+priv fn train(pass: u64, name: str, steps: u64) needs { blas.Blas, std.sys.Stdio } fails { hematite.Error, blas.Error, std.sys.IoError } {
+    let rng = std.rand.seeded(1)
+    let x = hematite.Tensor.normal<f32>([ROWS, INPUTS], mut rng)?
+    let classes = Vec.with_capacity<i64>(ROWS)
+    for i in 0..ROWS { classes.push((i % 10).to_i64()) }
+    let weights: Vec<hematite.NamedTensor<f32>> = [
+        hematite.NamedTensor { name: "hidden", value: hematite.Tensor.normal<f32>([INPUTS, HIDDEN], mut rng)?.view().scale(0.03)? }
+        hematite.NamedTensor { name: "output", value: hematite.Tensor.normal<f32>([HIDDEN, 10], mut rng)?.view().scale(0.03)? }
+    ]
+    let adam = hematite.Adam.new(weights, 0.001)?
+    let times: Vec<u64> = []
+    let last = 0.0f32
+    for step in 0..steps + 2 {
+        let start = std.perf.now_ns()
+        let g = hematite.Graph.new<f32>()
+        let w = g.inputs(weights)
+        let hidden = g.relu(g.matmul(g.input(x.view()), w[0])?)?
+        let loss = g.cross_entropy(g.matmul(hidden, w[1])?, classes)?
+        let slopes = g.gradient(loss, w)?
+        adam.step(mut weights, g.values(slopes)?)?
+        let spent = std.perf.now_ns() - start
+        last = g.value(loss)?.get([])?
+        if step >= 2 { times.push(spent) }
+    }
+    std.sys.Stdio.write_out("{\"pass\": $pass, \"provider\": \"$name\", \"ns\": $times, \"loss\": $last}\n")?
+}
+
+priv fn provider(pass: u64, which: u64, steps: u64) needs { std.tasks.Tasks, std.sys.Stdio, blas.cblas.Sys, metal.Driver }
+    fails { hematite.Error, blas.Error, metal.Error, std.sys.IoError } {
+    match which {
+        0 => provide { hematite.Portable } { train(pass, "portable", steps)? },
+        1 => provide { gpu_product.threads.Threads(4) } { train(pass, "threads 4", steps)? },
+        2 => provide { blas.cblas.Live } { train(pass, "accelerate", steps)? },
+        _ => provide { gpu_product.provider.Gpu(16777216, 1048576) } { train(pass, "gpu", steps)? },
+    }
+}
+
+pub fn main() fails { hematite.Error, blas.Error, metal.Error, std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host, std.tasks.PoolTasks, blas.cblas.Sys, metal.Driver } {
+        let args = std.os.args()
+        let steps = if args.len() > 0 { std.num.parse_u64(args[0])? } else { 5 }
+        for which in 0u64..4 { provider(1, which, steps)? }
+        for which in 0u64..4 { provider(2, 3 - which, steps)? }
+    }
+}

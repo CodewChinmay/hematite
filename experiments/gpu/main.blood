@@ -1,0 +1,183 @@
+// Multiply two n by n f32 matrices on the GPU and the CPU. Print one JSON object for each route and size.
+// Arguments: samples in each of two passes, then the sizes.
+namespace gpu_product
+
+// One size. `reference` is the f64 product, and `scale` the f64 product of the absolute values.
+priv struct Case {
+    n: u64
+    a: Vec<f32>
+    b: Vec<f32>
+    reference: Vec<f64>
+    scale: Vec<f64>
+    warm: u64
+    samples: u64
+    // Products in one sample, so that small sizes are not lost in the clock.
+    calls: u64
+}
+
+@derive(Copy)
+priv struct Errors { absolute: f64, relative: f64, scaled: f64 }
+
+priv fn wide(x: [f32]) -> Vec<f64> {
+    let out = Vec.with_capacity<f64>(x.len())
+    for v in x { out.push(v.to_f64()) }
+    out
+}
+
+priv fn prepare(n: u64, samples: u64) -> Case needs { std.tasks.Tasks } fails { hematite.Error, blas.Error } {
+    let rng = std.rand.seeded(53)
+    let a = hematite.Tensor.normal<f32>([n, n], mut rng)?.into_vec()
+    let b = hematite.Tensor.normal<f32>([n, n], mut rng)?.into_vec()
+    let x = wide(a)
+    let y = wide(b)
+    let reference: Vec<f64> = Vec.filled(n * n, 0.0)
+    let scale: Vec<f64> = Vec.filled(n * n, 0.0)
+    // This has the bits of hematite.Portable.
+    provide { gpu_product.threads.Threads(4) } {
+        blas.Blas.dgemm(.NoTrans, .NoTrans, n, n, n, 1.0, x, n, y, n, 0.0, mut reference, n)?
+        for i in 0..n * n {
+            x[i] = x[i].abs()
+            y[i] = y[i].abs()
+        }
+        blas.Blas.dgemm(.NoTrans, .NoTrans, n, n, n, 1.0, x, n, y, n, 0.0, mut scale, n)?
+    }
+    let calls = std.num.max(1u64, 16777216 / (n * n * n))
+    Case { n, a, b, reference, scale, warm: if n < 2048 { 3 } else { 1 }, samples, calls }
+}
+
+// The largest differences from the f64 product.
+priv fn errors(t: Case, c: [f32]) -> Errors {
+    let e = Errors { absolute: 0.0, relative: 0.0, scaled: 0.0 }
+    for i in 0..c.len() {
+        let gap = (c[i].to_f64() - t.reference[i]).abs()
+        // A NaN fails this test and is reported as infinite.
+        if !(gap < std.f64.INFINITY) { return Errors { absolute: std.f64.INFINITY, relative: std.f64.INFINITY, scaled: std.f64.INFINITY } }
+        e.absolute = std.num.max(e.absolute, gap)
+        e.relative = std.num.max(e.relative, gap / t.reference[i].abs())
+        e.scaled = std.num.max(e.scaled, gap / t.scale[i])
+    }
+    e
+}
+
+priv fn report(t: Case, pass: u64, route: str, data: str, times: [u64], c: [f32]) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let e = errors(t, c)
+    std.sys.Stdio.write_out("{\"n\": ${t.n}, \"pass\": $pass, \"route\": \"$route\", \"data\": \"$data\", \"calls\": ${t.calls}, \"ns\": ${times.to_vec()}, \"absolute\": ${e.absolute}, \"relative\": ${e.relative}, \"scaled\": ${e.scaled}}\n")?
+}
+
+priv fn cpu(t: Case, pass: u64, route: str) needs { blas.Blas, std.sys.Stdio } fails { blas.Error, std.sys.IoError } {
+    let c: Vec<f32> = Vec.filled(t.n * t.n, 0.0f32)
+    let times: Vec<u64> = []
+    for i in 0..t.warm + t.samples {
+        let start = std.perf.now_ns()
+        for _ in 0..t.calls {
+            blas.Blas.sgemm(.NoTrans, .NoTrans, t.n, t.n, t.n, 1.0f32, t.a, t.n, t.b, t.n, 0.0f32, mut c, t.n)?
+        }
+        let spent = std.perf.now_ns() - start
+        if i >= t.warm { times.push(spent) }
+    }
+    report(t, pass, route, "cpu", times, c)?
+}
+
+// Hematite's own `matmul_into`. It only knows `blas.Blas`, so this is the "change one line" idea.
+priv fn through_hematite(t: Case, pass: u64, route: str) needs { blas.Blas, std.sys.Stdio } fails { hematite.Error, blas.Error, std.sys.IoError } {
+    let a = hematite.Tensor.from_vec<f32>([t.n, t.n], t.a.clone())?
+    let b = hematite.Tensor.from_vec<f32>([t.n, t.n], t.b.clone())?
+    let c = hematite.Tensor.zeros<f32>([t.n, t.n])?
+    let times: Vec<u64> = []
+    for i in 0..t.warm + t.samples {
+        let start = std.perf.now_ns()
+        for _ in 0..t.calls { a.view().matmul_into(b.view(), mut c)? }
+        let spent = std.perf.now_ns() - start
+        if i >= t.warm { times.push(spent) }
+    }
+    report(t, pass, route, "copied", times, c.as_slice())?
+}
+
+priv fn metal_route(t: Case, pass: u64, name: str, entry: std.ffi.CStr, kind: gpu_product.provider.Kind, copied: bool)
+    needs { metal.Driver, std.sys.Stdio } fails { metal.Error, std.sys.IoError } {
+    let ctx = metal.open()?
+    defer { let _ = metal.close(move ctx) }
+    let module = metal.load(ctx, gpu_product.kernels.SOURCE)?
+    let program = metal.kernel(ctx, module, entry)?
+    let bytes = t.n * t.n * 4
+    let a = metal.allocate(mut ctx, bytes)?
+    let b = metal.allocate(mut ctx, bytes)?
+    let c = metal.allocate(mut ctx, bytes)?
+    let out: Vec<f32> = Vec.filled(t.n * t.n, 0.0f32)
+    let p = gpu_product.provider.Product { m: t.n, n: t.n, k: t.n, lda: t.n, ldb: t.n }
+    metal.upload_f32(ctx, a, 0, t.a)?
+    metal.upload_f32(ctx, b, 0, t.b)?
+    let times: Vec<u64> = []
+    for i in 0..t.warm + t.samples {
+        let start = std.perf.now_ns()
+        for _ in 0..t.calls {
+            if copied {
+                metal.upload_f32(ctx, a, 0, t.a)?
+                metal.upload_f32(ctx, b, 0, t.b)?
+            }
+            gpu_product.provider.encode(ctx, program, kind, p, a, b, c)?
+            metal.sync(ctx)?
+            if copied { metal.download_f32(ctx, c, 0, mut out)? }
+        }
+        let spent = std.perf.now_ns() - start
+        if i >= t.warm { times.push(spent) }
+    }
+    metal.download_f32(ctx, c, 0, mut out)?
+    report(t, pass, name, if copied { "copied" } else { "on the GPU" }, times, out)?
+}
+
+priv fn mps_route(t: Case, pass: u64, copied: bool) needs { gpu_product.mps.Sys, std.sys.Stdio } fails { gpu_product.mps.Error, std.sys.IoError } {
+    let square = gpu_product.mps.open(t.n)?
+    defer gpu_product.mps.close(move square)
+    let out: Vec<f32> = Vec.filled(t.n * t.n, 0.0f32)
+    gpu_product.mps.upload(square, t.a, t.b)?
+    let times: Vec<u64> = []
+    for i in 0..t.warm + t.samples {
+        let start = std.perf.now_ns()
+        for _ in 0..t.calls {
+            if copied { gpu_product.mps.upload(square, t.a, t.b)? }
+            gpu_product.mps.multiply(square)?
+            if copied { gpu_product.mps.download(square, mut out)? }
+        }
+        let spent = std.perf.now_ns() - start
+        if i >= t.warm { times.push(spent) }
+    }
+    gpu_product.mps.download(square, mut out)?
+    report(t, pass, "mps", if copied { "copied" } else { "on the GPU" }, times, out)?
+}
+
+priv const ROUTES: u64 = 10
+
+priv fn route(t: Case, pass: u64, which: u64)
+    needs { std.tasks.Tasks, std.sys.Stdio, blas.cblas.Sys, metal.Driver, gpu_product.mps.Sys }
+    fails { hematite.Error, blas.Error, metal.Error, gpu_product.mps.Error, std.sys.IoError } {
+    match which {
+        0 => provide { hematite.Portable } { cpu(t, pass, "portable")? },
+        1 => provide { gpu_product.threads.Threads(4) } { cpu(t, pass, "threads 4")? },
+        2 => provide { gpu_product.threads.Threads(10) } { cpu(t, pass, "threads 10")? },
+        3 => provide { blas.cblas.Live } { cpu(t, pass, "accelerate")? },
+        4 => metal_route(t, pass, "plain", c"plain", .Plain, false)?,
+        5 => metal_route(t, pass, "tiled", c"tiled", .Tiled, false)?,
+        6 => metal_route(t, pass, "tiled", c"tiled", .Tiled, true)?,
+        7 => mps_route(t, pass, false)?,
+        8 => mps_route(t, pass, true)?,
+        _ => provide { gpu_product.provider.Gpu(0, t.n * t.n) } { through_hematite(t, pass, "matmul_into, Gpu")? },
+    }
+}
+
+pub fn main() fails { hematite.Error, blas.Error, metal.Error, gpu_product.mps.Error, std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host, std.tasks.PoolTasks, blas.cblas.Sys, metal.Driver, gpu_product.mps.Sys } {
+        let args = std.os.args()
+        if args.len() < 2 {
+            std.sys.Stdio.eprintln("usage: product SAMPLES SIZE...")
+            return
+        }
+        let samples = std.num.parse_u64(args[0])?
+        for i in 1..args.len() {
+            let t = prepare(std.num.parse_u64(args[i])?, samples)?
+            // The second pass runs backwards, so that heat and load do not favour one route.
+            for which in 0..ROUTES { route(t, 1, which)? }
+            for which in 0..ROUTES { route(t, 2, ROUTES - 1 - which)? }
+        }
+    }
+}

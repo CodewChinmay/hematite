@@ -1,0 +1,105 @@
+namespace gpu_product
+
+// c = a b by the definition: one fused multiply-add after another, in the order of k.
+priv fn in_order(a: [f32], b: [f32], n: u64) -> Vec<u32> {
+    let out = Vec.with_capacity<u32>(n * n)
+    for i in 0..n { for j in 0..n {
+        let sum = 0.0f32
+        for p in 0..n { sum = std.f32.fma(a[i * n + p], b[p * n + j], sum) }
+        out.push(sum.to_bits())
+    } }
+    out
+}
+
+priv fn bits(x: [f32]) -> Vec<u32> {
+    let out = Vec.with_capacity<u32>(x.len())
+    for v in x { out.push(v.to_bits()) }
+    out
+}
+
+priv fn different(x: [u32], y: [u32]) -> u64 {
+    let count: u64 = 0
+    for i in 0..x.len() { if x[i] != y[i] { count += 1 } }
+    count
+}
+
+// How many values of each route differ from `in_order`.
+priv fn unlike(n: u64) -> Vec<u64> needs { blas.cblas.Sys, metal.Driver, gpu_product.mps.Sys }
+    fails { hematite.Error, blas.Error, metal.Error, gpu_product.mps.Error } {
+    let rng = std.rand.seeded(53)
+    let a = hematite.Tensor.normal<f32>([n, n], mut rng)?
+    let b = hematite.Tensor.normal<f32>([n, n], mut rng)?
+    let expected = in_order(a.as_slice(), b.as_slice(), n)
+    let portable = provide { hematite.Portable } { a.view().matmul(b.view())? }
+    let native = provide { blas.cblas.Live } { a.view().matmul(b.view())? }
+    let gpu = provide { gpu_product.provider.Gpu(0, n * n) } { a.view().matmul(b.view())? }
+    let square = gpu_product.mps.open(n)?
+    defer gpu_product.mps.close(move square)
+    let mps: Vec<f32> = Vec.filled(n * n, std.f32.NAN)
+    gpu_product.mps.upload(square, a.as_slice(), b.as_slice())?
+    gpu_product.mps.multiply(square)?
+    gpu_product.mps.download(square, mut mps)?
+    [different(bits(portable.as_slice()), expected), different(bits(native.as_slice()), expected),
+        different(bits(gpu.as_slice()), expected), different(bits(mps), expected)]
+}
+
+// The routes can share their largest error to the last digit, because they do the same roundings.
+test "256: every route adds the products in order" {
+    provide { blas.cblas.Sys, metal.Driver, gpu_product.mps.Sys } { assert unlike(256)? == [0u64, 0, 0, 0] }
+}
+
+test "512: Portable adds blocks of 256, the others add in order" {
+    provide { blas.cblas.Sys, metal.Driver, gpu_product.mps.Sys } {
+        let counts = unlike(512)?
+        assert counts[0] > 0
+        assert counts[1..].to_vec() == [0u64, 0, 0]
+    }
+}
+
+// Compare the GPU with `hematite.Portable` for every transpose, padded rows, scales and partial tiles.
+priv fn agree(ta: blas.Transpose, tb: blas.Transpose) needs { metal.Driver } fails { blas.Error, metal.Error, hematite.Error } {
+    let sizes = [1u64, 7, 8, 31, 32, 33, 72]
+    let rng = std.rand.seeded(9)
+    provide { gpu_product.provider.Gpu(0, 100000) } {
+        for m in sizes { for n in sizes { for k in [1u64, 8, 37, 64] {
+            let lda = (if ta == .NoTrans { k } else { m }) + 3
+            let ldb = (if tb == .NoTrans { n } else { k }) + 5
+            let a = hematite.Tensor.normal<f32>([(if ta == .NoTrans { m } else { k }) * lda], mut rng)?.into_vec()
+            let b = hematite.Tensor.normal<f32>([(if tb == .NoTrans { k } else { n }) * ldb], mut rng)?.into_vec()
+            for (alpha, beta) in [(1.0f32, 0.0f32), (1.0f32, 1.0f32), (-0.5f32, 2.0f32)] {
+                // A NaN in c must vanish when beta is zero.
+                let c: Vec<f32> = Vec.filled(m * n, if beta == 0.0f32 { std.f32.NAN } else { 0.25f32 })
+                let d = c.clone()
+                blas.Blas.sgemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, mut c, n)?
+                provide { hematite.Portable } { blas.Blas.sgemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, mut d, n)? }
+                for i in 0..m * n { assert (c[i] - d[i]).abs() <= 0.0001f32 }
+            }
+        } } }
+    }
+}
+
+test "GPU agrees with Portable, a b" { provide { metal.Driver } { agree(.NoTrans, .NoTrans)? } }
+test "GPU agrees with Portable, aT b" { provide { metal.Driver } { agree(.Trans, .NoTrans)? } }
+test "GPU agrees with Portable, a bT" { provide { metal.Driver } { agree(.NoTrans, .Trans)? } }
+test "GPU agrees with Portable, aT bT" { provide { metal.Driver } { agree(.Trans, .Trans)? } }
+
+test "NaN and infinity reach the result" {
+    provide { metal.Driver } {
+        for n in [16u64, 64] {
+            let a: Vec<f32> = Vec.filled(n * n, 1.0f32)
+            let b: Vec<f32> = Vec.filled(n * n, 1.0f32)
+            a[0] = std.f32.NAN
+            a[n] = std.f32.INFINITY
+            a[2 * n] = std.f32.INFINITY
+            a[2 * n + 1] = -std.f32.INFINITY
+            let c: Vec<f32> = Vec.filled(n * n, 0.0f32)
+            provide { gpu_product.provider.Gpu(0, n * n) } {
+                blas.Blas.sgemm(.NoTrans, .NoTrans, n, n, n, 1.0f32, a, n, b, n, 0.0f32, mut c, n)?
+            }
+            for j in 0..n {
+                assert c[j].is_nan() && c[n + j] == std.f32.INFINITY && c[2 * n + j].is_nan()
+                assert c[3 * n + j] == n.to_f32()
+            }
+        }
+    }
+}

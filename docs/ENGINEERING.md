@@ -1525,3 +1525,24 @@ In 300,000 random rows of nine scores neither changed a bit of the result, becau
 `benchmarks/functions.py` times `exp`, `log`, `sin` and `cos` of two commits and of NumPy in alternating order and keeps every sample.
 `benchmarks/banner.py` draws the picture from that file, so no number is typed by hand. The picture shows f64 at 1024 × 1024,
 where all four are faster than NumPy. In f32 three of them are slower, and the text below the picture says so.
+
+## 2026-12-31 · A first product on a GPU (#53)
+
+Issue #53. [GPU.md](GPU.md) has the routes, the tables and the advice. This section keeps the decisions.
+
+- No GPU backend now. The library, its dependencies and its manifest are unchanged.
+- `experiments/gpu` is its own workspace, because it needs FFI and macOS. The root checks and `make verify` do not build it.
+  Nothing checks it automatically, so it may stop working with a later Blood.
+- `blas.Blas` can hold a GPU provider as it is. The f32 loss of a small network after seven steps printed the same with four providers.
+- A provider for products copies its data on every call. A full training step took 18.7 ms with our tiled Metal kernel, 9.7 ms with
+  Accelerate and 39.2 ms with `Portable`. A useful backend has to keep the values of a graph on the device.
+
+**Equal errors.** Accelerate, MPS and both of our kernels reported the same largest error to the last digit, which looked like a fault in the
+program. A test now compares bits with a plain loop of fused multiply-adds. Accelerate, MPS and the tiled kernel match it at 256 and 512.
+`Portable` matches at 256 and differs at 512, because it adds blocks of 256.
+
+**A naive kernel is not enough.** One GPU thread per element lost to one CPU thread at every size from 64 to 4096. With 32 by 32
+tiles the same GPU was 11 times as fast at 4096. Apple's MPS was another 3.5 times as fast.
+
+Apple M4, macOS 27.3.1, Blood 0.0.28, on battery, load averages 4.13, 2.67 and 2.81.
+[Raw samples](../benchmarks/results/apple-m4-gpu.json).
