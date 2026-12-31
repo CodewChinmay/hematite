@@ -180,3 +180,14 @@ test "extremes, classes and conversions agree with one value at a time at every 
     check_values(Tensor.zeros<f32>([3, 0])?.view())
     check_values(Tensor.scalar<f64>(-0.0).view())
 }
+
+test "a conversion to the other type quiets a signaling NaN, and one to the same type keeps it" {
+    for n in [1u64, 16, 19] {
+        let single = Tensor.full<f32>([n], std.f32.from_bits(0x7f80_0001))?
+        let double = Tensor.full<f64>([n], std.f64.from_bits(0x7ff0_0000_2000_0000))?
+        for x in single.view().convert<f32, f32>().as_slice() { assert x.to_bits() == 0x7f80_0001 }
+        for x in single.view().convert<f32, f64>().as_slice() { assert x.to_bits() == 0x7ff8_0000_2000_0000 }
+        for x in double.view().convert<f64, f32>().as_slice() { assert x.to_bits() == 0x7fc0_0001 }
+        for x in double.view().convert<f64, f64>().as_slice() { assert x.to_bits() == 0x7ff0_0000_2000_0000 }
+    }
+}

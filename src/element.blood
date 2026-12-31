@@ -35,20 +35,39 @@ priv struct Buffer {
     single: Vec<f32>
 }
 
+// Sixteen finished values are copied at a time. This writes the result once, without filling it first.
+priv fn converted<T: Element + Copy + std.Storable, U: Element + Copy + std.Storable>(xs: [T]) -> Vec<U> {
+    let out = Vec.with_capacity<U>(xs.len())
+    let z: [U; 16] = [Element.narrow<U>(0.0); 16]
+    let i: u64 = 0
+    while xs.len() - i >= 16 {
+        let a = xs[i..i + 16]
+        for j in 0..16u64 { z[j] = Element.narrow<U>(Element.wide<T>(a[j])) }
+        out.items.copy_from_slice(i, z, 0, 16)
+        i += 16
+    }
+    while i < xs.len() {
+        out.push(Element.narrow<U>(Element.wide<T>(xs[i])))
+        i += 1
+    }
+    out
+}
+
 /// Copy to another element type. f64 to f32 rounds to nearest, and values beyond
 /// the f32 range become infinite.
 pub fn View.convert<T: Element + Copy + std.Storable, U: Element + Copy + std.Storable>(v: View<T>) -> Tensor<U> {
-    let data = Vec.filled(v.len(), Element.narrow<U>(0.0))
     if v.as_slice() is .Some(xs) {
-        for i in 0..xs.len() { data[i] = Element.narrow<U>(Element.wide<T>(xs[i])) }
-    } else {
-        let width = v.layout.dims[v.rank() - 1]
-        for r in 0..v.len() / width {
-            let row = logical_row(v, r)
-            for i in 0..width { data[r * width + i] = Element.narrow<U>(Element.wide<T>(scalar(row, i))) }
-        }
+        // The same type needs only a copy.
+        let data = if Element.size<T>() == Element.size<U>() { Element.release<U>(Element.hold<T>(xs.to_vec())) } else { converted<T, U>(xs) }
+        return Tensor { data, dims: v.shape().to_vec() }
     }
-    Tensor { data, dims: v.layout.dims.clone() }
+    let data = Vec.filled(v.len(), Element.narrow<U>(0.0))
+    let width = v.shape()[v.rank() - 1]
+    for r in 0..v.len() / width {
+        let row = logical_row(v, r)
+        for i in 0..width { data[r * width + i] = Element.narrow<U>(Element.wide<T>(scalar(row, i))) }
+    }
+    Tensor { data, dims: v.shape().to_vec() }
 }
 
 pub impl Element for f64 {
@@ -150,6 +169,35 @@ priv fn update_f64(mut dst: [f64], op: Binary, y: Row<f64>) {
         dst[i] = element_f64(dst[i], op, scalar(y, i))
         i += 1
     }
+}
+
+// The same steps as row_f64 in a new buffer. ys holds one number, or as many values as xs.
+priv fn new_f64(xs: [f64], op: Binary, ys: [f64]) -> Vec<f64> {
+    let out = Vec.with_capacity<f64>(xs.len())
+    let z: [f64; 16] = [0.0; 16]
+    let i: u64 = 0
+    if ys.len() == 1 {
+        let b = ys[0]
+        while xs.len() - i >= 16 {
+            let a = xs[i..i + 16]
+            for j in 0..16u64 { z[j] = element_f64(a[j], op, b) }
+            out.items.copy_from_slice(i, z, 0, 16)
+            i += 16
+        }
+    } else {
+        while xs.len() - i >= 16 {
+            let a = xs[i..i + 16]
+            let b = ys[i..i + 16]
+            for j in 0..16u64 { z[j] = element_f64(a[j], op, b[j]) }
+            out.items.copy_from_slice(i, z, 0, 16)
+            i += 16
+        }
+    }
+    while i < xs.len() {
+        out.push(element_f64(xs[i], op, if ys.len() == 1 { ys[0] } else { ys[i] }))
+        i += 1
+    }
+    out
 }
 
 pub impl Element for f32 {
@@ -258,4 +306,33 @@ priv fn update_f32(mut dst: [f32], op: Binary, y: Row<f32>) {
         dst[i] = element_f32(dst[i], op, scalar(y, i))
         i += 1
     }
+}
+
+// The same steps as row_f32 in a new buffer. ys holds one number, or as many values as xs.
+priv fn new_f32(xs: [f32], op: Binary, ys: [f32]) -> Vec<f32> {
+    let out = Vec.with_capacity<f32>(xs.len())
+    let z: [f32; 16] = [0.0; 16]
+    let i: u64 = 0
+    if ys.len() == 1 {
+        let b = ys[0]
+        while xs.len() - i >= 16 {
+            let a = xs[i..i + 16]
+            for j in 0..16u64 { z[j] = element_f32(a[j], op, b) }
+            out.items.copy_from_slice(i, z, 0, 16)
+            i += 16
+        }
+    } else {
+        while xs.len() - i >= 16 {
+            let a = xs[i..i + 16]
+            let b = ys[i..i + 16]
+            for j in 0..16u64 { z[j] = element_f32(a[j], op, b[j]) }
+            out.items.copy_from_slice(i, z, 0, 16)
+            i += 16
+        }
+    }
+    while i < xs.len() {
+        out.push(element_f32(xs[i], op, if ys.len() == 1 { ys[0] } else { ys[i] }))
+        i += 1
+    }
+    out
 }
