@@ -26,6 +26,8 @@ priv enum Step {
     Put { a: Node, axis: u64, positions: u64 }
     Join { parts: u64, axis: u64, insert: bool }
     Product { a: Slope, b: Slope }
+    Solve { a: Node, b: Node }
+    Cholesky { a: Node }
 }
 
 priv struct Entry<T> {
@@ -160,6 +162,19 @@ pub fn Graph.reduce_axis<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: N
 pub fn Graph.matmul<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, b: Node) -> Node needs { blas.Blas } fails { Error, blas.Error } {
     let y = g.value(a)?.matmul(g.value(b)?)?
     record(mut g, y, .Product { a: Slope { value: a, support: .None }, b: Slope { value: b, support: .None } })
+}
+
+/// Solve a x = b for a square matrix, as `View.solve`. `b` is one vector or a matrix of columns.
+pub fn Graph.solve<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, b: Node) -> Node fails { Error } {
+    let y = g.value(a)?.solve(g.value(b)?)?
+    record(mut g, y, .Solve { a, b })
+}
+
+/// Lower triangular L with a = L Lᵀ, as `View.cholesky`. Only the lower triangle of `a` is read, so the gradient
+/// is zero above the diagonal, and an element below it counts for both of its mirrored places.
+pub fn Graph.cholesky<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } {
+    let y = g.value(a)?.cholesky()?
+    record(mut g, y, .Cholesky { a })
 }
 
 /// The same elements in the same order, with a new shape.
@@ -374,6 +389,8 @@ priv fn needs_any(step: Step, lists: [Vec<u64>], needed: [bool]) -> bool {
             false
         },
         .Product { a, b } => needed[a.value.at] || needed[b.value.at],
+        .Solve { a, b } => needed[a.at] || needed[b.at],
+        .Cholesky { a } => needed[a.at],
     }
 }
 
@@ -551,6 +568,8 @@ priv fn pull<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, slope: 
             }
         },
         .Product { a, b } => pull_product(mut g, slope, a, b, needed, mut slopes)?,
+        .Solve { a, b } => pull_solve(mut g, y, slope, a, b, needed, mut slopes)?,
+        .Cholesky { a } => pull_cholesky(mut g, y, slope, a, mut slopes)?,
     }
 }
 
@@ -745,6 +764,154 @@ priv fn selected_dots<T: Element + Copy + std.Storable>(g: Graph<T>, a: Slope, b
         }
     }
     out
+}
+
+// For a x = b the slope of b is t with aᵀ t = s, and the slope of a is -t xᵀ.
+priv fn pull_solve<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, slope: Slope, a: Node, b: Node, needed: [bool], mut slopes: Vec<Option<Slope>>) needs { blas.Blas } fails { Error, blas.Error } {
+    let own = g.value(b)?.shape().to_vec()
+    let rows = own[0]
+    let columns: u64 = if own.len() == 1 { 1 } else { own[1] }
+    let t = back_solve(mut g, flip(mut g, a)?, reshaped(mut g, slope.value, [rows, columns])?)?
+    // The columns are separate problems. One without a selected element says nothing about its part of b,
+    // while a selected element depends on all of a and on all of its own column.
+    let support: Option<Node> = .None
+    if slope.support is .Some(n) {
+        let live = live_columns(g.value(n)?.data, rows, columns)?
+        if !live.any() { return }
+        if !live.all() {
+            let zero = number(mut g, 0.0)
+            let one = number(mut g, 1.0)
+            let flags = live.where(g.value(one)?, g.value(zero)?)?
+            support = .Some(record(mut g, flags, .Input))
+            t = g.where(live, t, zero)?
+        }
+    }
+    if needed[b.at] {
+        let next: Option<Node> = if support is .Some(n) { .Some(reshaped(mut g, n, own)?) } else { .None }
+        pass_selected(mut g, b, reshaped(mut g, t, own)?, next, mut slopes)?
+    }
+    if needed[a.at] {
+        let x = flip(mut g, reshaped(mut g, y, [rows, columns])?)?
+        contract(mut g, a, Slope { value: g.neg(t)?, support }, Slope { value: x, support: .None }, false, mut slopes)?
+    }
+}
+
+// Marks every element of the columns that hold a positive entry.
+priv fn live_columns<T: Element + Copy + std.Storable>(support: [T], rows: u64, columns: u64) -> Mask fails { Error } {
+    let hit = Vec.filled(columns, false)
+    for i in 0..support.len() { if Element.wide<T>(support[i]) > 0.0 { hit[i % columns] = true } }
+    let out = Vec.with_capacity<bool>(support.len())
+    for i in 0..support.len() { out.push(hit[i % columns]) }
+    Mask.from_vec([rows, columns], out)?
+}
+
+// Solve a t = s for a matrix of slopes. A slope may be infinite or NaN, which the solver refuses.
+// Such a column becomes NaN and the others are solved as usual.
+priv fn back_solve<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, s: Node) -> Node fails { Error } {
+    let x = g.value(s)?
+    if dense_finite(x) { return g.solve(a, s)? }
+    let columns = x.shape()[1]
+    let clean = x.to_tensor()
+    let bad = Vec.filled(columns, false)
+    for i in 0..clean.data.len() {
+        if !Element.wide<T>(clean.data[i]).is_finite() {
+            bad[i % columns] = true
+            clean.data[i] = Element.narrow<T>(0.0)
+        }
+    }
+    let y = g.value(a)?.solve(clean.view())?
+    for i in 0..y.data.len() { if bad[i % columns] { y.data[i] = Element.narrow<T>(std.f64.NAN) } }
+    record(mut g, y, .Solve { a, b: s })
+}
+
+// Element (i, j) of l depends on the leading j + 1 rows of a and on the start of row i. So only the leading block
+// up to the last selected column takes part, and single rows below it. The rule works on those parts alone, because
+// a solve with all of l would connect the slopes to every element of it when differentiating again.
+priv fn pull_cholesky<T: Element + Copy + std.Storable>(mut g: Graph<T>, l: Node, slope: Slope, a: Node, mut slopes: Vec<Option<Slope>>) needs { blas.Blas } fails { Error, blas.Error } {
+    let n = g.value(l)?.shape()[0]
+    let ends: Vec<u64> = []
+    for i in 0..n { ends.push(i + 1) }
+    if slope.support is .Some(m) { ends = cholesky_reach(g.value(m)?.data, n) }
+    if ends[0] == 0 { return }
+    let size: u64 = 0
+    while size < n && ends[size] == size + 1 { size += 1 }
+    let reach = keep_rows(mut g, ends, n)?
+    let zero = number(mut g, 0.0)
+    let one = number(mut g, 1.0)
+    let live = choose(mut g, reach, one, zero)?
+    if size == n {
+        let t = pull_factor(mut g, l, slope.value)?
+        return pass_selected(mut g, a, t, .Some(live), mut slopes)?
+    }
+    let leading: Vec<u64> = []
+    for i in 0..size { leading.push(i) }
+    let head = keep_list(mut g, leading)
+    let left = pick(mut g, l, 1, head)?
+    let right = pick(mut g, slope.value, 1, head)?
+    let top = pick(mut g, left, 0, head)?
+    let s = pick(mut g, right, 0, head)?
+    let rows: Vec<u64> = []
+    let widths: Vec<u64> = []
+    for i in size..n { if ends[i] > 0 { rows.push(i); widths.push(ends[i]) } }
+    // A row r of l below the block solves r topᵀ = (the same row of a), so its slope is t with t top = s.
+    // It also moves the slope of the block by -tᵀ r.
+    let below: Option<Node> = .None
+    if rows.len() > 0 {
+        let used = keep_rows(mut g, widths, size)?
+        let list = keep_list(mut g, rows)
+        let r = choose(mut g, used, pick(mut g, left, 0, list)?, zero)?
+        let given = choose(mut g, used, pick(mut g, right, 0, list)?, zero)?
+        let t = flip(mut g, back_solve(mut g, flip(mut g, top)?, flip(mut g, given)?)?)?
+        t = choose(mut g, used, t, zero)?
+        s = g.sub(s, g.matmul(flip(mut g, t)?, r)?)?
+        below = .Some(put(mut g, t, 0, list, n)?)
+    }
+    let t = put(mut g, pull_factor(mut g, top, s)?, 0, head, n)?
+    if below is .Some(more) { t = g.add(t, more)? }
+    let whole = put(mut g, t, 1, head, n)?
+    pass_selected(mut g, a, choose(mut g, reach, whole, zero)?, .Some(live), mut slopes)?
+}
+
+// The slope of a for a used factor l with slope s. With p the lower triangle of lᵀ s and its diagonal halved,
+// c = l⁻ᵀ p l⁻¹ is the slope for a matrix whose elements all move freely. Mirrored elements move together,
+// so their slopes add up.
+priv fn pull_factor<T: Element + Copy + std.Storable>(mut g: Graph<T>, l: Node, s: Node) -> Node needs { blas.Blas } fails { Error, blas.Error } {
+    let n = g.value(l)?.shape()[0]
+    let ends: Vec<u64> = []
+    for i in 0..n { ends.push(i + 1) }
+    let lower = keep_rows(mut g, ends, n)?
+    let zero = number(mut g, 0.0)
+    let weights = Tensor.ones<T>([n, n])?
+    for i in 0..n { weights.data[i * n + i] = Element.narrow<T>(0.5) }
+    let half = record(mut g, weights, .Input)
+    // Zeros above the diagonal of l are constant, so a slope there, even an infinite one, reaches nothing.
+    let given = choose(mut g, lower, s, zero)?
+    let up = flip(mut g, l)?
+    let p = choose(mut g, lower, g.mul(g.matmul(up, given)?, half)?, zero)?
+    let c = back_solve(mut g, up, flip(mut g, back_solve(mut g, up, p)?)?)?
+    let both = g.mul(g.add(c, flip(mut g, c)?)?, half)?
+    choose(mut g, lower, both, zero)?
+}
+
+// Save a mask that selects the first `ends[i]` elements of row i.
+priv fn keep_rows<T: Element + Copy + std.Storable>(mut g: Graph<T>, ends: [u64], width: u64) -> u64 fails { Error } {
+    let data = Vec.with_capacity<bool>(ends.len() * width)
+    for end in ends { for j in 0..width { data.push(j < end) } }
+    g.masks.push(Mask.from_vec([ends.len(), width], data)?)
+    g.masks.len() - 1
+}
+
+// How many leading elements of each row of a the selected elements of l depend on. Element (i, j) of l is made
+// from the first j + 1 elements of row i and the lower triangle of the first j + 1 rows.
+priv fn cholesky_reach<T: Element + Copy + std.Storable>(support: [T], n: u64) -> Vec<u64> {
+    let ends = Vec.filled<u64>(n, 0)
+    let most: u64 = 0
+    for i in 0..n {
+        for j in 0..i + 1 { if Element.wide<T>(support[i * n + j]) > 0.0 { ends[i] = j + 1 } }
+        most = std.num.max(most, ends[i])
+    }
+    for i in 0..most { ends[i] = i + 1 }
+    ends
 }
 
 // Add a slope to what a node already received, after undoing any broadcasting.

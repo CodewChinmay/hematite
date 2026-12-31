@@ -301,6 +301,24 @@ let both = g.concatenate([head, g.take(x, 0, [-1, -1])?])?
 A position that `take` picks more than once, or a node that is joined more than once, adds up all its gradients. Elements
 left out by `slice` or `take` have gradient zero, even where the slope of an earlier operation is infinite or NaN.
 
+`solve(a, b)` and `cholesky(a)` accept the same shapes as the array methods and return the same errors, including
+`NotFinite`, `Singular` and `NotPositiveDefinite`. Neither gradient forms an inverse.
+
+```blood
+let l = g.cholesky(covariance)?
+let white = g.solve(l, g.sub(y, mean)?)?
+```
+
+- `cholesky` reads the lower triangle only, so its gradient is zero above the diagonal. An element below the diagonal stands for
+  both of its mirrored places and gets the slope of the two together. To spread the gradient evenly over a full symmetric
+  matrix `k`, factor `(k + kᵀ) / 2`.
+- An element of `solve` uses all of `a` and its whole column of `b`, but not the other columns. An element (i, j) of the
+  factor uses the lower triangle of the first j + 1 rows and the first j + 1 elements of row i. Everything else has gradient
+  zero, even behind an infinite or NaN slope.
+- An infinite or NaN slope that reaches `solve` becomes NaN for its whole column of `b` and for all of `a`. In `cholesky` it can
+  make the slope of any element that the selected ones use NaN.
+- The gradient solves with aᵀ. For a matrix that is singular up to rounding, that can fail with `Singular` after `solve` itself succeeded.
+
 `gradient` needs a `blas` provider, such as `hematite.Portable`, even when the graph has no product. [Issues in the v0.4 milestone](https://github.com/desboisGIT/hematite/milestone/1) add the rest.
 
 `gradient(loss, wanted)` needs a loss that holds one value. It returns one node per wanted node, with the same shape. The gradient is

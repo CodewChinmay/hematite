@@ -990,3 +990,422 @@ test "min and max combine their selection with where, clip and slice" {
         assert (f.as_slice()[2] - 1.0 / 6.0).abs() < 1e-15
     }
 }
+
+// Far from singular, with different elements on both sides of the diagonal.
+priv fn solvable(n: u64, mut rng: std.rand.Rng) -> Tensor<f64> fails { Error } {
+    let a = Tensor.normal<f64>([n, n], mut rng)?
+    for i in 0..n { a.data[i * n + i] += 2.0 * n.to_f64() }
+    a
+}
+
+test "solve gradients match central differences for vectors and matrices" {
+    provide { Portable } {
+        let rng = std.rand.seeded(61)
+        let sides: Vec<Vec<u64>> = [[1], [1, 2], [2], [3], [3, 1], [3, 2], [4, 5]]
+        for side in sides {
+            let xs = [solvable(side[0], mut rng)?, Tensor.normal<f64>(side, mut rng)?]
+            assert mismatch(xs, |v| first(v, |mut g, n| g.solve(n[0], n[1])?)?)? < 1.0e-6
+            assert mismatch(xs, |v| second(v, |mut g, n| g.solve(n[0], n[1])?)?)? < 1.0e-6
+        }
+        // The same node on both sides, and as the matrix of a nested equation.
+        let one = [solvable(3, mut rng)?]
+        assert mismatch(one, |v| first(v, |mut g, n| g.solve(n[0], g.transpose(n[0])?)?)?)? < 1.0e-6
+        assert mismatch(one, |v| second(v, |mut g, n| g.solve(n[0], g.solve(n[0], g.mul(n[0], n[0])?)?)?)?)? < 1.0e-6
+    }
+}
+
+test "cholesky gradients match central differences and are zero above the diagonal" {
+    provide { Portable } {
+        let rng = std.rand.seeded(62)
+        for n in 1..6 {
+            // Only the lower triangle counts, so the matrix does not need to be symmetric.
+            let xs = [solvable(n, mut rng)?]
+            assert mismatch(xs, |v| first(v, |mut g, x| g.cholesky(x[0])?)?)? < 1.0e-6
+            assert mismatch(xs, |v| second(v, |mut g, x| g.cholesky(x[0])?)?)? < 1.0e-6
+            let (_, slopes) = first(xs, |mut g, x| g.cholesky(x[0])?)?
+            let (_, bends) = second(xs, |mut g, x| g.cholesky(x[0])?)?
+            for i in 0..n {
+                for j in i + 1..n { assert slopes[0].data[i * n + j] == 0.0 && bends[0].data[i * n + j] == 0.0 }
+            }
+        }
+    }
+}
+
+test "cholesky gradients of selected elements match central differences" {
+    provide { Portable } {
+        let rng = std.rand.seeded(65)
+        let xs = [solvable(4, mut rng)?]
+        // Places in the 4 by 4 factor, with whole rows, short rows and unused rows below the leading block.
+        let picks: Vec<Vec<u64>> = [[0, 4, 12], [5, 9, 12], [13], [8, 12], [10, 15]]
+        for places in picks {
+            let on = Vec.filled(16, false)
+            for p in places { on[p] = true }
+            let m = Mask.from_vec([4, 4], on)?
+            assert mismatch(xs, |v| first(v, |mut g, x| g.where(m, g.cholesky(x[0])?, number(mut g, 0.0))?)?)? < 1.0e-6
+            assert mismatch(xs, |v| second(v, |mut g, x| g.where(m, g.cholesky(x[0])?, number(mut g, 0.0))?)?)? < 1.0e-6
+        }
+    }
+}
+
+test "solve and cholesky gradients of empty matrices keep their shapes" {
+    provide { Portable } {
+        let cases: Vec<(Vec<u64>, Vec<u64>)> = [([0, 0], [0]), ([0, 0], [0, 2]), ([2, 2], [2, 0])]
+        for (left, right) in cases {
+            let g = Graph.new<f64>()
+            let square = Tensor.ones<f64>(left)?
+            if left[0] == 2 { square.data[0] = 3.0 }
+            // sqrt(0) has an infinite slope, which an empty result must not reach.
+            let a = g.input(square.view())
+            let b = g.input(Tensor.zeros<f64>(right)?.view())
+            let y = g.solve(a, g.sqrt(b)?)?
+            assert std.slice.eq(g.value(y)?.shape(), right)
+            let slopes = g.gradient(g.sum(y)?, [a, b])?
+            assert std.slice.eq(g.value(slopes[0])?.shape(), left)
+            assert std.slice.eq(g.value(slopes[1])?.shape(), right)
+            for v in g.value(slopes[0])?.data { assert v == 0.0 }
+        }
+        let g = Graph.new<f64>()
+        let a = g.input(Tensor.zeros<f64>([0, 0])?.view())
+        let d = g.gradient(g.sum(g.cholesky(a)?)?, [a])?[0]
+        assert g.value(d)?.shape().to_vec() == [0, 0]
+    }
+}
+
+priv fn grid(mut g: Graph<f64>, shape: [u64], xs: [f64]) -> Node fails { Error } { g.input(View.from_slice<f64>(shape, xs)?) }
+
+priv fn near(actual: View<f64>, expected: [f64]) -> bool {
+    let x = actual.to_tensor()
+    for i in 0..expected.len() {
+        // An excluded element must be exactly zero.
+        if expected[i] == 0.0 && x.data[i] != 0.0 { return false }
+        if !((x.data[i] - expected[i]).abs() <= 1.0e-12) { return false }
+    }
+    x.data.len() == expected.len()
+}
+
+// Keep the elements of the first column in five ways. The last two depend on the values.
+priv fn first_column(mut g: Graph<f64>, x: Node, way: u64) -> Node fails { Error } {
+    let zero = number(mut g, 0.0)
+    match way {
+        0 => g.slice(x, 1, Slice { stop: .Some(1) })?,
+        1 => g.take(x, 1, [0])?,
+        2 => g.where(Mask.from_vec([1, 2], [true, false])?, x, zero)?,
+        3 => g.clip(x, 0.5, 100.0)?,
+        _ => g.reduce_axis(x, 1, .Max)?,
+    }
+}
+
+test "a column of solve that nothing selects keeps singular slopes out" {
+    provide { Portable } {
+        for way in 0..5 {
+            let g = Graph.new<f64>()
+            let a = grid(mut g, [2, 2], [2.0, 1.0, 0.0, 4.0])?
+            // The square roots are [4, 0] and [8, 0], so x is [1, 0] and [2, 0].
+            let z = grid(mut g, [2, 2], [16.0, 0.0, 64.0, 0.0])?
+            let x = g.solve(a, g.sqrt(z)?)?
+            assert near(g.value(x)?, [1.0, 0.0, 2.0, 0.0])
+            let part = first_column(mut g, x, way)?
+            let slopes = g.gradient(g.sum(part)?, [z, a])?
+            // t = [0.5, 0.125] solves aᵀ t = [1, 1], and the slopes of sqrt are 1/8 and 1/16.
+            assert near(g.value(slopes[0])?, [0.0625, 0.0, 0.0078125, 0.0])
+            assert near(g.value(slopes[1])?, [-0.5, -1.0, -0.125, -0.25])
+            let twice = g.gradient(g.sum(slopes[0])?, [z])?[0]
+            assert near(g.value(twice)?, [0.5 * -0.25 / 64.0, 0.0, 0.125 * -0.25 / 512.0, 0.0])
+            let mixed = g.gradient(g.sum(slopes[1])?, [z])?[0]
+            // The sum of the slopes of a is -(t0 + t1)(x0 + x1), and x0 + x1 has the slopes above.
+            assert near(g.value(mixed)?, [-0.625 * 0.0625, 0.0, -0.625 * 0.0078125, 0.0])
+        }
+    }
+}
+
+test "a gradient of solve can pass through another root at its excluded column" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let a = grid(mut g, [1, 1], [4.0])?
+        let b = grid(mut g, [1, 2], [8.0, 0.0])?
+        let y = g.solve(a, b)?
+        let d = g.gradient(g.sum(g.slice(y, 1, Slice { stop: .Some(1) })?)?, [b])?[0]
+        // d is [1/a, 0], and the zero is constant although the root is steep there.
+        let steep = g.gradient(g.sum(g.sqrt(d)?)?, [a])?[0]
+        assert near(g.value(steep)?, [-0.0625])
+    }
+}
+
+test "an overflowing column of solve that nothing selects stays out of the slope of the matrix" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let a = grid(mut g, [1, 1], [0.125])?
+        let b = grid(mut g, [1, 2], [1.0, 1.7e308])?
+        let x = g.solve(a, b)?
+        assert g.value(x)?.get([0, 1])? == std.f64.INFINITY
+        let one = g.gradient(g.sum(g.slice(x, 1, Slice { stop: .Some(1) })?)?, [a, b])?
+        assert near(g.value(one[0])?, [-64.0])
+        assert near(g.value(one[1])?, [8.0, 0.0])
+        let two = g.gradient(g.sum(one[0])?, [a, b])?
+        assert near(g.value(two[0])?, [1024.0])
+        assert near(g.value(two[1])?, [-64.0, 0.0])
+        assert !g.value(g.gradient(g.sum(x)?, [a])?[0])?.get([0, 0])?.is_finite()
+    }
+}
+
+test "a used singular slope before or after solve stays visible" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let a = grid(mut g, [2, 2], [2.0, 1.0, 1.0, 2.0])?
+        let z = grid(mut g, [2, 2], [0.0, 9.0, 4.0, 9.0])?
+        let x = g.solve(a, g.sqrt(z)?)?
+        // Selecting one row still uses the whole column of the right-hand side.
+        let row = g.slice(x, 0, Slice { start: .Some(1) })?
+        let d = g.gradient(g.sum(row)?, [z])?[0]
+        assert g.value(d)?.get([0, 0])? == -std.f64.INFINITY
+        assert g.value(d)?.get([1, 0])?.is_finite()
+        // The matrix is used as a whole as well.
+        let m = grid(mut g, [2, 2], [4.0, 0.0, 1.0, 4.0])?
+        let e = g.gradient(g.sum(g.slice(g.solve(g.sqrt(m)?, x)?, 0, Slice { stop: .Some(1) })?)?, [m])?[0]
+        assert !g.value(e)?.get([0, 1])?.is_finite()
+        // An infinite slope makes its column NaN. The other column is a problem of its own.
+        let b = grid(mut g, [2, 2], [0.0, 3.0, 0.0, 3.0])?
+        let slopes = g.gradient(g.sum(g.sqrt(g.solve(a, b)?)?)?, [a, b])?
+        for v in g.value(slopes[0])?.data { assert v.is_nan() }
+        for i in 0..2i64 {
+            assert g.value(slopes[1])?.get([i, 0])?.is_nan()
+            assert (g.value(slopes[1])?.get([i, 1])? - 1.0 / 6.0).abs() < 1.0e-15
+        }
+    }
+}
+
+test "cholesky passes singular slopes on only for elements it used" {
+    provide { Portable } {
+        // The roots are [[2, NaN, -], [1, 2, -], [0, 0, 3]], where the last row has infinite slopes.
+        let z: Vec<f64> = [4.0, -1.0, -1.0, 1.0, 4.0, 0.0, 0.0, 0.0, 9.0]
+        let clean: Vec<f64> = [4.0, 1.0, 1.0, 1.0, 4.0, 1.0, 1.0, 1.0, 9.0]
+        let corner = Mask.from_vec([3, 3], [true, false, false, true, true, false, false, false, false])?
+        for way in 0..4 {
+            let found: Vec<Vec<f64>> = []
+            for data in [z.clone(), clean.clone()] {
+                let g = Graph.new<f64>()
+                let x = grid(mut g, [3, 3], data)?
+                let l = g.cholesky(g.sqrt(x)?)?
+                let part = match way {
+                    0 => g.where(corner, l, number(mut g, 0.0))?,
+                    1 => g.slice(l, 0, Slice { stop: .Some(2) })?,
+                    2 => g.take(l, 0, [0, 1])?,
+                    // The largest of the first two rows is at (0, 0).
+                    _ => g.reduce(g.slice(l, 0, Slice { stop: .Some(2) })?, .Max)?,
+                }
+                let d = g.gradient(g.sum(g.mul(part, part)?)?, [x])?[0]
+                let dd = g.gradient(g.sum(d)?, [x])?[0]
+                let all = g.value(d)?.to_tensor().into_vec()
+                for v in g.value(dd)?.data { all.push(v) }
+                found.push(all)
+            }
+            for i in 0..18 {
+                assert (found[0][i] - found[1][i]).abs() < 1.0e-14
+                let used = i % 9 == 0 || (way < 3 && (i % 9 == 3 || i % 9 == 4))
+                if !used { assert found[0][i] == 0.0 }
+            }
+        }
+        // The last row of the result does use the last row of the matrix.
+        let g = Graph.new<f64>()
+        let x = grid(mut g, [3, 3], z)?
+        let l = g.cholesky(g.sqrt(x)?)?
+        let d = g.gradient(g.sum(l)?, [x])?[0]
+        for j in 0..2i64 { assert !g.value(d)?.get([2, j])?.is_finite() }
+        assert g.value(d)?.get([0, 1])? == 0.0 && g.value(d)?.get([1, 1])?.is_finite()
+        // Clipping keeps the two large diagonal elements only, and the smaller of those does not use the last row.
+        let kept = g.clip(g.slice(l, 0, Slice { stop: .Some(2) })?, 1.0, 9.0)?
+        assert g.value(g.gradient(g.sum(kept)?, [x])?[0])?.get([2, 0])? == 0.0
+    }
+}
+
+priv fn reach(i: u64, j: u64) -> Vec<u64> {
+    let picked: Vec<f64> = Vec.filled(16, 0.0)
+    picked[i * 4 + j] = 1.0
+    cholesky_reach(picked, 4)
+}
+
+test "a column of cholesky keeps singular slopes of later columns out" {
+    provide { Portable } {
+        // The roots are [[2, -, -], [1, 2, -], [1, 0, 3]], with an infinite slope at (2, 1).
+        // The first choice is column 0. The second is a leading block and the start of the row below it.
+        let block = Mask.from_vec([3, 3], [true, false, false, false, true, false, true, false, false])?
+        for way in 0..2 {
+            let found: Vec<Vec<f64>> = []
+            for hole in [0.0f64, 1.0] {
+                let g = Graph.new<f64>()
+                let x = grid(mut g, [3, 3], [4.0, -1.0, -1.0, 1.0, 4.0, -1.0, 1.0, hole, 9.0])?
+                let l = g.cholesky(g.sqrt(x)?)?
+                let part = if way == 0 { g.slice(l, 1, Slice { stop: .Some(1) })? } else { g.where(block, l, number(mut g, 0.0))? }
+                let d = g.gradient(g.sum(g.mul(part, part)?)?, [x])?[0]
+                let all = g.value(d)?.to_tensor().into_vec()
+                for v in g.value(g.gradient(g.sum(d)?, [x])?[0])?.data { all.push(v) }
+                found.push(all)
+            }
+            for i in 0..18 {
+                let used = i % 9 % 3 == 0 || (way == 1 && i % 9 == 4)
+                assert (found[0][i] - found[1][i]).abs() < 1.0e-14
+                assert (found[0][i] != 0.0) == used
+            }
+        }
+    }
+}
+
+test "one element of cholesky uses the start of its own row and the rows above its column" {
+    assert reach(0, 0) == [1, 0, 0, 0]
+    assert reach(3, 0) == [1, 0, 0, 1]
+    assert reach(3, 1) == [1, 2, 0, 2]
+    assert reach(2, 2) == [1, 2, 3, 0]
+    // The part above the diagonal is constant.
+    assert reach(0, 3) == [0, 0, 0, 0]
+}
+
+test "infinite slopes at the constant zeros of cholesky reach nothing" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let x = grid(mut g, [2, 2], [4.0, std.f64.NAN, 2.0, 5.0])?
+        // L is [[2, 0], [1, 2]], and the root has an infinite slope at the zero.
+        let d = g.gradient(g.sum(g.sqrt(g.cholesky(x)?)?)?, [x])?[0]
+        for v in g.value(d)?.data { assert v.is_finite() }
+        assert g.value(d)?.get([0, 1])? == 0.0
+        // A used infinite slope is not hidden.
+        let y = grid(mut g, [2, 2], [4.0, 0.0, 0.0, 4.0])?
+        let e = g.gradient(g.sum(g.sqrt(g.cholesky(y)?)?)?, [y])?[0]
+        assert !g.value(e)?.get([1, 0])?.is_finite()
+        assert g.value(e)?.get([0, 1])? == 0.0
+    }
+}
+
+test "f32 solve and cholesky exclude unselected singular slopes and keep used ones" {
+    provide { Portable } {
+        let g = Graph.new<f32>()
+        let a = g.input(View.from_slice<f32>([2, 2], [2.0, 1.0, 0.0, 4.0])?)
+        let z = g.input(View.from_slice<f32>([2, 2], [16.0, 0.0, 64.0, 0.0])?)
+        let x = g.solve(a, g.sqrt(z)?)?
+        let one = g.gradient(g.sum(g.slice(x, 1, Slice { stop: .Some(1) })?)?, [z])?[0]
+        assert g.value(one)?.as_slice() == .Some([0.0625, 0.0, 0.0078125, 0.0])
+        assert g.value(g.gradient(g.sum(x)?, [z])?[0])?.get([0, 1])? == std.f32.INFINITY
+        let m = g.input(View.from_slice<f32>([2, 2], [16.0, -1.0, 0.0, 16.0])?)
+        let l = g.cholesky(g.sqrt(m)?)?
+        // L starts with 2 = m^(1/4), whose slope at 16 is 1/32.
+        let corner = g.slice(g.slice(l, 0, Slice { stop: .Some(1) })?, 1, Slice { stop: .Some(1) })?
+        assert g.value(g.gradient(g.sum(corner)?, [m])?[0])?.as_slice() == .Some([0.03125, 0.0, 0.0, 0.0])
+        assert g.value(g.gradient(g.sum(l)?, [m])?[0])?.get([1, 0])? == std.f32.INFINITY
+    }
+}
+
+priv fn singular_gradient(mut g: Graph<f64>, loss: Node, wanted: [Node]) -> bool needs { blas.Blas } fails { Error, blas.Error } {
+    try {
+        let _ = g.gradient(loss, wanted)?
+        false
+    } catch {
+        Error.Singular => true,
+        _ => ?,
+    }
+}
+
+test "solve and cholesky return the errors of the array functions and leave the graph as it was" {
+    provide { Portable } {
+        let big = Graph.new<f64>()
+        for _ in 0..19 { big.input(Tensor.ones<f64>([2])?.view()) }
+        let stranger = big.input(Tensor.scalar<f64>(1.0).view())
+        let g = Graph.new<f64>()
+        let ones = g.input(Tensor.ones<f64>([2, 2])?.view())
+        let wide = g.input(Tensor.ones<f64>([2, 3])?.view())
+        let vec = g.input(Tensor.ones<f64>([2])?.view())
+        let long = g.input(Tensor.ones<f64>([3])?.view())
+        let cube = g.input(Tensor.ones<f64>([2, 2, 2])?.view())
+        let good = grid(mut g, [2, 2], [2.0, 1.0, 1.0, 2.0])?
+        let indefinite = grid(mut g, [2, 2], [1.0, 2.0, 2.0, 1.0])?
+        let hole = grid(mut g, [2, 2], [1.0, 0.0, std.f64.NAN, 1.0])?
+        let endless = grid(mut g, [2], [1.0, std.f64.INFINITY])?
+        let size = g.entries.len()
+        assert (try g.solve(ones, vec)) is .Err(.Singular)
+        assert (try g.solve(wide, vec)) is .Err(.NotSquare { rows: 2, columns: 3 })
+        assert (try g.solve(vec, vec)) is .Err(.Rank { expected: 2, actual: 1 })
+        assert (try g.solve(good, long)) is .Err(.RightSide { expected: 2, actual: 3 })
+        assert (try g.solve(good, cube)) is .Err(.Rank { expected: 2, actual: 3 })
+        assert (try g.solve(hole, vec)) is .Err(.NotFinite)
+        assert (try g.solve(good, endless)) is .Err(.NotFinite)
+        assert (try g.solve(stranger, vec)) is .Err(.UnknownNode)
+        assert (try g.solve(good, stranger)) is .Err(.UnknownNode)
+        assert (try g.cholesky(ones)) is .Err(.NotPositiveDefinite)
+        assert (try g.cholesky(indefinite)) is .Err(.NotPositiveDefinite)
+        assert (try g.cholesky(wide)) is .Err(.NotSquare { rows: 2, columns: 3 })
+        assert (try g.cholesky(vec)) is .Err(.Rank { expected: 2, actual: 1 })
+        assert (try g.cholesky(hole)) is .Err(.NotFinite)
+        assert (try g.cholesky(stranger)) is .Err(.UnknownNode)
+        assert g.entries.len() == size && g.masks.len() == 0 && g.lists.len() == 0
+        // Results that no equation gives, so that the gradient fails after it has added nodes and masks.
+        let bad = record(mut g, Tensor.ones<f64>([2])?, .Solve { a: ones, b: vec })
+        let factor = record(mut g, Tensor.ones<f64>([2, 2])?, .Cholesky { a: ones })
+        for y in [bad, factor] {
+            let loss = g.sum(y)?
+            let before = g.entries.len()
+            assert singular_gradient(mut g, loss, [ones, vec])?
+            assert g.entries.len() == before && g.masks.len() == 0 && g.lists.len() == 0
+        }
+    }
+}
+
+// The negative log-likelihood of y for a normal distribution, without its constant.
+priv fn surprise(mut g: Graph<f64>, mean: Node, covariance: Node, y: Node) -> Node fails { Error } {
+    let n = g.value(y)?.len()
+    let l = g.cholesky(covariance)?
+    let white = g.solve(l, g.sub(y, mean)?)?
+    let diagonal: Vec<i64> = []
+    for i in 0..n { diagonal.push((i * (n + 1)).to_i64()) }
+    let logs = g.log(g.take(g.reshape(l, [n * n])?, 0, diagonal)?)?
+    g.add(g.mul(g.sum(g.mul(white, white)?)?, number(mut g, 0.5))?, g.sum(logs)?)?
+}
+
+test "a Gaussian log-likelihood has the gradient of its closed form" {
+    provide { Portable } {
+        let rng = std.rand.seeded(63)
+        let n: u64 = 4
+        let root = solvable(n, mut rng)?
+        let k = root.view().matmul(root.view().transpose()?)?
+        let xs = [Tensor.normal<f64>([n], mut rng)?, k, Tensor.normal<f64>([n], mut rng)?]
+        assert mismatch(xs, |v| first(v, |mut g, x| surprise(mut g, x[0], x[1], x[2])?)?)? < 1.0e-6
+        assert mismatch(xs, |v| second(v, |mut g, x| surprise(mut g, x[0], x[1], x[2])?)?)? < 1.0e-6
+        // The slope of the mean is -w for w = k⁻¹ (y - mean), and that of k is (k⁻¹ - w wᵀ) / 2,
+        // which counts twice below the diagonal.
+        let (_, slopes) = first(xs, |mut g, x| surprise(mut g, x[0], x[1], x[2])?)?
+        let w = xs[1].view().solve(xs[2].view().sub(xs[0].view())?.view())?
+        let inverse = xs[1].view().inverse()?
+        for i in 0..n {
+            assert (slopes[0].data[i] + w.data[i]).abs() < 1.0e-13
+            for j in 0..n {
+                let free = 0.5 * (inverse.data[i * n + j] - w.data[i] * w.data[j])
+                let expected = if j > i { 0.0 } else if j == i { free } else { 2.0 * free }
+                assert (slopes[1].data[i * n + j] - expected).abs() < 1.0e-13
+            }
+        }
+    }
+}
+
+// The squared error of the best straight fit of y by the columns of x, with a small penalty.
+priv fn fit(mut g: Graph<f64>, x: Node, y: Node, penalty: Node) -> Node needs { blas.Blas } fails { Error, blas.Error } {
+    let k = g.value(x)?.shape()[1]
+    let turned = g.transpose(x)?
+    let eye = Tensor.zeros<f64>([k, k])?
+    for i in 0..k { eye.data[i * k + i] = 1.0 }
+    let ridge = g.mul(penalty, g.input(eye.view()))?
+    let w = g.solve(g.add(g.matmul(turned, x)?, ridge)?, g.matmul(turned, y)?)?
+    let error = g.sub(g.matmul(x, w)?, y)?
+    g.sum(g.mul(error, error)?)?
+}
+
+test "a least squares fit written with solve has correct gradients" {
+    provide { Portable } {
+        let rng = std.rand.seeded(64)
+        let xs = [Tensor.normal<f64>([6, 3], mut rng)?, Tensor.normal<f64>([6], mut rng)?, Tensor.scalar<f64>(0.5)]
+        assert mismatch(xs, |v| first(v, |mut g, x| fit(mut g, x[0], x[1], x[2])?)?)? < 1.0e-6
+        assert mismatch(xs, |v| second(v, |mut g, x| fit(mut g, x[0], x[1], x[2])?)?)? < 1.0e-5
+        // Without a penalty the fit is at a minimum, so moving the weights changes nothing: the slope of y is -2 error.
+        let plain = [xs[0].view().to_tensor(), xs[1].view().to_tensor(), Tensor.scalar<f64>(0.0)]
+        let (_, slopes) = first(plain, |mut g, x| fit(mut g, x[0], x[1], x[2])?)?
+        let best = xs[0].view().least_squares(xs[1].view())?
+        let error = xs[0].view().matmul(best.x.view())?.view().sub(xs[1].view())?
+        for i in 0..6 { assert (slopes[1].data[i] + 2.0 * error.data[i]).abs() < 1.0e-12 }
+    }
+}

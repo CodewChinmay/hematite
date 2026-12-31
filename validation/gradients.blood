@@ -1,6 +1,6 @@
 // Gradients for gradients.py to check. Writes NPY arrays, each preceded by its
 // length as eight little-endian bytes: a, b, weights, then da and db for each operation.
-// Products follow in the same form, then math, fixed choices, shape operations and reductions.
+// Products follow in the same form, then math, fixed choices, shape operations, equations and reductions.
 namespace validation.gradients
 
 fn put<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, x: hematite.View<T>) fails { hematite.Error } {
@@ -168,6 +168,39 @@ fn probe_shapes<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, mut
     }
 }
 
+// The inputs and weights of solve and cholesky, and the slopes. `spread` widens the range of the rows and columns, so
+// that some matrices have a large condition number.
+fn probe_equations<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, side: [u64], spread: f64, mut rng: std.rand.Rng) needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let n = side[0]
+    let scales: Vec<f64> = []
+    let shift = hematite.Tensor.zeros<f64>([n, n])?
+    for i in 0..n {
+        scales.push(std.f64.pow(spread, -(i.to_f64() / n.to_f64())))
+        let cells = shift.as_slice_mut()
+        cells[i * n + i] = 1.0
+    }
+    let scale = hematite.Tensor.from_vec<f64>([n], scales)?
+    let base = hematite.Tensor.normal<f64>([n, n], mut rng)?
+    let a = base.view().mul(scale.view())?.view().convert<f64, T>()
+    let square = base.view().matmul(base.view().transpose()?)?.view().add(shift.view())?
+    let scaled = square.view().mul(scale.view())?.view().mul(scale.view().reshape([n, 1])?)?
+    // Values above the diagonal that do not mirror the ones below it. They must not matter.
+    let junk = hematite.Tensor.normal<f64>([n, n], mut rng)?
+    let cells = scaled.as_slice_mut()
+    for i in 0..n { for j in i + 1..n { cells[i * n + j] = junk.as_slice()[i * n + j] } }
+    let c = scaled.view().convert<f64, T>()
+    let b = hematite.Tensor.normal<T>(side, mut rng)?
+    let w = hematite.Tensor.normal<T>(side, mut rng)?
+    let v = hematite.Tensor.normal<T>([n, n], mut rng)?
+    let g = hematite.Graph.new<T>()
+    let x = g.input(a.view())
+    let y = g.input(b.view())
+    let z = g.input(c.view())
+    let solved = g.gradient(g.sum(g.mul(g.solve(x, y)?, g.input(w.view()))?)?, [x, y])?
+    let factor = g.gradient(g.sum(g.mul(g.cholesky(z)?, g.input(v.view()))?)?, [z])?[0]
+    for t in [a.view(), b.view(), w.view(), g.value(solved[0])?, g.value(solved[1])?, c.view(), v.view(), g.value(factor)?] { put(mut out, t)? }
+}
+
 pub fn main() fails { std.sys.IoError, hematite.Error, blas.Error } {
     provide { std.sys.Host, hematite.Portable } {
         let rng = std.rand.seeded(20261230)
@@ -190,6 +223,14 @@ pub fn main() fails { std.sys.IoError, hematite.Error, blas.Error } {
         let shape_rng = std.rand.seeded(20261232)
         probe_shapes<f64>(mut out, mut shape_rng)?
         probe_shapes<f32>(mut out, mut shape_rng)?
+        let equation_rng = std.rand.seeded(20261233)
+        for spread in [1.0f64, 1.0e3] {
+            let sides: Vec<Vec<u64>> = [[1], [2], [3, 1], [5, 3], [8], [0], [0, 2], [3, 0]]
+            for side in sides {
+                probe_equations<f64>(mut out, side, spread, mut equation_rng)?
+                probe_equations<f32>(mut out, side, spread, mut equation_rng)?
+            }
+        }
         let grids: Vec<Vec<u64>> = [[7], [3, 5], [2, 3, 4]]
         for shape in grids {
             probe_reductions<f64>(mut out, shape, mut rng)?
