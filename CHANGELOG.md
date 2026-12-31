@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `log` and `Graph.log` compute four values at a time with an error limit of one unit in the last place.
+- `log_softmax` and `cross_entropy` compute four exponentials at a time, for arrays and graphs. The last digit of a result can change.
 
 ## v0.5.0 · Neural networks
 

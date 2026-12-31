@@ -1372,3 +1372,58 @@ Set the four thread variables in `benchmarks/run.py` to one. Run old,
 NumPy, new and then reverse the order. After four warm-ups take the first
 four samples on the first pass and five on the second. Each sample has
 128 calls at side 128 or eight at side 1024.
+
+## 2026-12-31 · Four exponentials at a time in scores (#115)
+
+`log_softmax` and `cross_entropy` read up to four scores of a group, subtract the largest and call the kernel of `exp`.
+The results are added one by one with the same compensated sum, in the same order, without the first largest score.
+A short tail fills the unused lanes with the largest score and uses the same kernel. So a group gives the same bits
+as a row, a column, reversed or at any offset. Nothing is allocated for a row. Graph values and gradients call the array methods.
+
+### Timings
+
+Apple M4, Blood 0.0.28, other work on the machine, load averages 5.80, 3.74, 3.12. The old library is an archive of 691c846.
+`benchmarks/expbench.blood` ran four times for each library, in alternating order. Median µs per call, f64:
+
+| Call | Side | Before | After | Ratio |
+|---|---:|---:|---:|---:|
+| `log_softmax` | 128 | 91.75 | 69.36 | 0.76 |
+| `log_softmax` | 1024 | 6179.03 | 4602.60 | 0.74 |
+| `cross_entropy` | 128 | 67.34 | 58.70 | 0.87 |
+| `cross_entropy` | 1024 | 4424.28 | 3458.43 | 0.78 |
+
+A temporary program timed 1,200 rows of normal random scores. Each run gives the median of 15 samples of 40 calls
+(10 calls for 100 scores). The table has the median of three alternating runs, in ns per row:
+
+| Scores in a row | `log_softmax` f64 | f32 | `cross_entropy` f64 | f32 |
+|---:|---:|---:|---:|---:|
+| 1 | 7.7 → 5.4 | 7.6 → 4.9 | 9.1 → 4.3 | 9.3 → 3.4 |
+| 2 | 28.1 → 22.2 | 27.1 → 19.3 | 22.2 → 18.9 | 23.4 → 19.1 |
+| 3 | 31.5 → 24.0 | 32.6 → 25.9 | 27.4 → 23.7 | 27.8 → 21.4 |
+| 10 | 65.7 → 51.0 | 66.5 → 52.7 | 49.9 → 39.4 | 50.4 → 43.3 |
+| 100 | 475.9 → 388.6 | 464.1 → 404.2 | 366.0 → 293.3 | 383.5 → 309.7 |
+
+Columns of 1 to 100 scores took 0.57 to 0.90 times as long.
+
+`python3 benchmarks/pull_request.py --base origin/main --head HEAD` measured 104.7 ms instead of 109.6 for `train_digits` (0.96)
+and 8.66 ms instead of 8.59 for `train_images` (1.01). The array and science binaries were identical.
+
+### What did not work
+
+- **Only replacing the exponential.** Rows of two scores took 1.2 to 1.5 times as long. Every read of a score was a function call.
+  Reading inline, and inlining the whole step for a row, made them faster than before.
+- **A call for each row.** With an inline read but a separate function for a row, `cross_entropy` of one f64 score took 11.6 ns instead of 8.9. We did not find
+  the exact cause in the machine code.
+- **Scalar `exp` for fewer than four scores.** It took about 30% less time still for two scores, but it is a second path with other bits. Removed,
+  because one kernel already beats the old code at every length.
+- **An addition without a comparison.** Knuth's form gives the same bits. It did not clearly help, so the shared `accumulate` stays.
+
+### Tests
+
+A generated test compares every layout with one exponential at a time and another form of the compensated sum. Special scores go
+in every position of rows of one to nine. No fixed value in a test changed.
+
+These faults made tests fail: keeping the largest score in the sum, a scalar tail, swapping two scores of a block,
+missing the last special lane, and loading every block at the start of the row. At first the scalar tail passed. A test with fixed inputs now catches it.
+Two faults pass: adding the terms of a block backwards, and leaving out the last of equal largest scores instead of the first.
+In 300,000 random rows of nine scores neither changed a bit of the result, because the compensated sum hides the order.

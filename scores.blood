@@ -8,16 +8,42 @@ priv struct Peak {
     rest: f64
 }
 
+// Element i of a group along an axis. Inlined, because a call for each score costs more than reading it.
+@inline(always)
+priv fn score<T: Element + Copy + std.Storable>(v: View<T>, s: Series, i: u64) -> f64 {
+    Element.wide<T>(v.data[(s.base + s.stride * i.to_i64()).to_u64()])
+}
+
+// The next `count` scores in order, at most four. The lanes after a short tail hold `fill`.
+@inline(always)
+priv fn block<T: Element + Copy + std.Storable>(v: View<T>, s: Series, i: u64, count: u64, fill: f64) -> simd<f64, 4> {
+    if count == 4 && s.stride == 1 { return Element.four<T>(v.data, s.base.to_u64() + i) }
+    let a = score(v, s, i)
+    let b = if count > 1 { score(v, s, i + 1) } else { fill }
+    let c = if count > 2 { score(v, s, i + 2) } else { fill }
+    let d = if count > 3 { score(v, s, i + 3) } else { fill }
+    std.simd.f64x4.from_array([a, b, c, d])
+}
+
+// Inlined, because the call alone made rows of one score slower.
+@inline(always)
 priv fn peak<T: Element + Copy + std.Storable>(v: View<T>, s: Series) -> Peak {
     // NaN is never larger, but it makes the sum NaN.
     let top = std.f64.NEG_INFINITY
     let at: u64 = 0
     for i in 0..s.size {
-        let x = sample(v, s, i)
+        let x = score(v, s, i)
         if x > top { top = x; at = i }
     }
     let sum = initial(.Sum)
-    for i in 0..s.size { if i != at { accumulate(mut sum, .Sum, (sample(v, s, i) - top).exp()) } }
+    let i: u64 = 0
+    // A single score has nothing to add.
+    while s.size > 1 && i < s.size {
+        let count = std.num.min(s.size - i, 4)
+        let y = exp_four(block(v, s, i, count, top) - wide_constant(top)).to_array()
+        for j in 0..count { if i + j != at { accumulate(mut sum, .Sum, y[j]) } }
+        i += count
+    }
     // The difference is zero, or NaN when the largest score is infinite or NaN.
     Peak { top, rest: (top - top) + finish(sum, .Sum, s.size).log1p() }
 }
@@ -33,7 +59,7 @@ pub fn View.log_softmax<T: Element + Copy + std.Storable>(v: View<T>, axis: i64 
         let p = peak(v, s)
         let base = offset_at(0, into.shape, into.steps, j)
         for i in 0..s.size {
-            out.data[(base + into.stride * i.to_i64()).to_u64()] = Element.narrow<T>((sample(v, s, i) - p.top) - p.rest)
+            out.data[(base + into.stride * i.to_i64()).to_u64()] = Element.narrow<T>((score(v, s, i) - p.top) - p.rest)
         }
     }
     out
@@ -49,7 +75,7 @@ pub fn View.cross_entropy<T: Element + Copy + std.Storable>(scores: View<T>, cla
         let s = group_at(rows, scores, i)
         let p = peak(scores, s)
         // Half of each loss, so that a row beyond the largest f64 can still have a finite mean with the others.
-        let half = (0.5 * p.top - 0.5 * sample(scores, s, chosen[i])) + 0.5 * p.rest
+        let half = (0.5 * p.top - 0.5 * score(scores, s, chosen[i])) + 0.5 * p.rest
         if half > largest { largest = half }
         accumulate(mut total, .Sum, half / rows.count.to_f64())
     }
