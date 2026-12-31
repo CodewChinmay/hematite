@@ -17,8 +17,9 @@ Arrays now hold f32 or f64, so the element type is part of the type name. Method
    `MaskShape`, `NotSquare`, `RightSide`, `NotFinite`, `Singular`, `NotPositiveDefinite` and `NotConverged`.
 4. If your project uses the `linalg` package of blood-numerics directly, pin it to v0.3.2, the version Hematite uses.
 
-With `f64`, results keep their bits. Our tests run this script on the example programs of v0.2.0 and
-check that they print the same bytes.
+With `f64`, v0.3 kept the bits of the v0.2.0 examples. The current migration test still checks
+every output byte, with one recorded change. Four-lane `exp` moved the decay fit's root mean
+square error from 0.010248990417698377 to 0.010248990417698379.
 
 ## Worth changing afterwards
 
