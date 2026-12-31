@@ -530,19 +530,20 @@ priv fn collect_slices<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Nod
 }
 
 priv fn slice_sum<T: Element + Copy + std.Storable>(g: Graph<T>, parts: [Contribution], shape: [u64], track: bool) -> (Tensor<T>, Vec<T>) fails { Error } {
-    let out = Tensor.zeros<T>(shape)?
+    // Adding -0 first changes nothing, not even the sign of a zero.
+    let out = Tensor.full(shape, Element.narrow<T>(-0.0))?
     // A single unmasked use of the whole value makes every position active.
     let live: Vec<T> = []
     let partial = track
+    let gaps = false
     for part in parts {
-        if part.slope.support is .None {
-            if part.section is .Some(r) {
-                if g.lists[r.positions].len() == shape[r.axis] { partial = false }
-            } else { partial = false }
-        }
+        let full = if part.section is .Some(r) { g.lists[r.positions].len() == shape[r.axis] } else { true }
+        if !full { gaps = true }
+        if full && part.slope.support is .None { partial = false }
     }
     if partial { live = Vec.filled(out.len(), Element.narrow<T>(0.0)) }
-    let visits = Vec.filled<u64>(out.len(), 0)
+    // Without gaps every part reaches every position, and there is nothing to count.
+    let visits: Vec<u32> = if gaps { Vec.filled(out.len(), 0u32) } else { [] }
     for part in parts {
         let outer: u64 = 1
         let inner = out.len()
@@ -562,10 +563,8 @@ priv fn slice_sum<T: Element + Copy + std.Storable>(g: Graph<T>, parts: [Contrib
                     let at = base + j
                     // Round each addition to T, just as a separate graph add would.
                     let v = Element.wide<T>(g.entries[part.slope.value.at].value.data[from])
-                    if visits[at] == 0 { out.data[at] = Element.narrow<T>(v) } else {
-                        out.data[at] = Element.narrow<T>(Element.wide<T>(out.data[at]) + v)
-                    }
-                    visits[at] += 1
+                    out.data[at] = Element.narrow<T>(Element.wide<T>(out.data[at]) + v)
+                    if gaps { visits[at] += 1 }
                     if !live.is_empty() {
                         let flag = if part.slope.support is .Some(n) { Element.wide<T>(g.entries[n.at].value.data[from]) } else { 1.0 }
                         if flag > 0.0 { live[at] = Element.narrow<T>(1.0) }
@@ -576,8 +575,8 @@ priv fn slice_sum<T: Element + Copy + std.Storable>(g: Graph<T>, parts: [Contrib
         }
     }
     // A missing term was a positive zero in the dense sum. Only the sign of zero can change.
-    for i in 0..out.len() {
-        if visits[i] < parts.len() && Element.wide<T>(out.data[i]) == 0.0 { out.data[i] = Element.narrow<T>(0.0) }
+    for i in 0..visits.len() {
+        if visits[i].to_u64() < parts.len() && Element.wide<T>(out.data[i]) == 0.0 { out.data[i] = Element.narrow<T>(0.0) }
     }
     (out, live)
 }
