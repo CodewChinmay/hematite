@@ -64,7 +64,7 @@ priv fn stripe<T: Element + Copy + std.Storable>(data: [T], op: Reduction, base:
 @inline(always)
 priv fn row_in_order<T: Element + Copy + std.Storable>(v: View<T>, i: u64) -> Row<T> {
     if v.rank() != 2 { return logical_row(v, i) }
-    Row { data: v.data, base: v.layout.base + v.layout.steps[0] * i.to_i64(), step: v.layout.steps[1] }
+    Row { data: v.data, base: v.layout.base + v.strides()[0] * i.to_i64(), step: v.strides()[1] }
 }
 
 // Whole-array sums. Value i goes to lane i % 16, where i is the logical position,
@@ -176,7 +176,7 @@ priv fn lane_sum<T: Element + Copy + std.Storable, M: Term + Copy>(v: View<T>, t
     let waiting = [0.0f64; 4]
     let at: u64 = 0
     let dense = v.is_contiguous()
-    let width = if dense { v.len() } else { v.layout.dims[v.rank() - 1] }
+    let width = if dense { v.len() } else { v.shape()[v.rank() - 1] }
     for i in 0..v.len() / width {
         let r = if dense { Row { data: v.data, base: v.layout.base, step: 1 } } else { row_in_order(v, i) }
         let j: u64 = 0
@@ -211,7 +211,7 @@ priv fn lane_sum<T: Element + Copy + std.Storable, M: Term + Copy>(v: View<T>, t
 priv fn in_order<T: Element + Copy + std.Storable>(v: View<T>, op: Reduction) -> f64 {
     if v.is_contiguous() { return stripe(v.data, op, v.layout.base, 1, v.len()) }
     let s = initial(op)
-    let width = v.layout.dims[v.rank() - 1]
+    let width = v.shape()[v.rank() - 1]
     for i in 0..v.len() / width {
         let r = row_in_order(v, i)
         for j in 0..width { accumulate(mut s, op, Element.wide<T>(scalar(r, j))) }
@@ -261,8 +261,8 @@ priv struct Groups {
 
 priv fn groups<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, dims: Dimensions) -> Groups fails { Error } {
     let i = axis_index(axis, v.rank())?
-    let shape = v.layout.dims.clone()
-    let steps = v.layout.steps.clone()
+    let shape = v.shape().to_vec()
+    let steps = v.strides().to_vec()
     let n = shape[i]
     let stride = steps[i]
     if dims == .Keep {
@@ -320,7 +320,7 @@ priv fn accept_four(mut s: FourSums, x: simd<f64, 4>) {
 }
 
 priv fn adjacent_columns<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, axis: i64) -> bool {
-    v.rank() == 2 && (axis == 0 || axis == -2) && v.layout.steps[1] == 1
+    v.rank() == 2 && (axis == 0 || axis == -2) && v.strides()[1] == 1
         && g.size != 0 && g.count >= 4
 }
 

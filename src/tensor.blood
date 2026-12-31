@@ -49,8 +49,8 @@ pub struct View<T> {
 }
 
 priv struct Layout {
-    dims: Vec<u64>
-    steps: Vec<i64>
+    dims: Axes<u64>
+    steps: Axes<i64>
     base: i64
     count: u64
 }
@@ -78,15 +78,28 @@ priv fn check_length(shape: [u64], actual: u64) fails { Error } {
 
 // Caller has validated the shape and element count.
 priv fn dense(shape: [u64], count: u64) -> Layout {
-    let steps: Vec<i64> = Vec.filled(shape.len(), 0)
+    let dims = Axes.from_slice(shape, 1u64)
+    let few: [i64; 4] = [0, 0, 0, 0]
     let stride: i64 = 1
+    if shape.len() <= IN_PLACE {
+        // A constant number of rounds, so that the compiler keeps them in registers.
+        for k in 0..4 {
+            let i = 3 - k
+            if i < shape.len() {
+                few[i] = stride
+                stride *= dims.few[i].to_i64()
+            }
+        }
+        return Layout { dims, steps: Axes { few, rank: shape.len(), many: [] }, base: 0, count }
+    }
+    let many: Vec<i64> = Vec.filled(shape.len(), 0)
     let i = shape.len()
     while i > 0 {
         i -= 1
-        steps[i] = stride
+        many[i] = stride
         stride *= shape[i].to_i64()
     }
-    Layout { dims: shape.to_vec(), steps, base: 0, count }
+    Layout { dims, steps: Axes { few, rank: shape.len(), many }, base: 0, count }
 }
 
 /// Takes ownership without copying the elements.
@@ -163,16 +176,16 @@ pub fn Tensor.view<T: Element + Copy + std.Storable>(t: Tensor<T>) -> View<T> {
 }
 
 /// Size of each axis.
-pub fn View.shape<T: Element + Copy + std.Storable>(v: View<T>) -> [u64] { v.layout.dims.view_of() }
+pub fn View.shape<T: Element + Copy + std.Storable>(v: View<T>) -> [u64] { Axes.view_of(v.layout.dims) }
 /// Number of axes. A scalar has none.
-pub fn View.rank<T: Element + Copy + std.Storable>(v: View<T>) -> u64 { v.layout.dims.len() }
+pub fn View.rank<T: Element + Copy + std.Storable>(v: View<T>) -> u64 { v.layout.dims.rank }
 /// Number of elements the view shows, which can exceed the buffer after broadcasting.
 pub fn View.len<T: Element + Copy + std.Storable>(v: View<T>) -> u64 { v.layout.count }
 /// True if any axis has size zero.
 pub fn View.is_empty<T: Element + Copy + std.Storable>(v: View<T>) -> bool { v.len() == 0 }
 
 /// Signed strides in elements. Broadcasting can introduce zero strides.
-pub fn View.strides<T: Element + Copy + std.Storable>(v: View<T>) -> [i64] { v.layout.steps.view_of() }
+pub fn View.strides<T: Element + Copy + std.Storable>(v: View<T>) -> [i64] { Axes.view_of(v.layout.steps) }
 
 priv fn axis_index(axis: i64, rank: u64) -> u64 fails { Error } {
     let i = if axis < 0 { rank.to_i64() + axis } else { axis }
@@ -211,7 +224,7 @@ pub fn View.get<T: Element + Copy + std.Storable>(v: View<T>, indices: [i64]) ->
     if indices.len() != v.rank() { fail .Rank { expected: v.rank(), actual: indices.len() } }
     let at = v.layout.base
     for i in 0..indices.len() {
-        at += coordinate(indices[i], i, v.layout.dims[i])? * v.layout.steps[i]
+        at += coordinate(indices[i], i, v.shape()[i])? * v.strides()[i]
     }
     v.data[at.to_u64()]
 }

@@ -392,7 +392,7 @@ priv fn slice_positions(size: u64, s: Slice) -> Vec<u64> fails { Error } {
     let unread: [f64] = []
     let line = View { data: unread, layout: dense([size], size) }.slice(0, s)?
     let out = Vec.with_capacity<u64>(line.len())
-    for i in 0..line.len() { out.push((line.layout.base + line.layout.steps[0] * i.to_i64()).to_u64()) }
+    for i in 0..line.len() { out.push((line.layout.base + line.strides()[0] * i.to_i64()).to_u64()) }
     out
 }
 
@@ -1050,8 +1050,8 @@ priv fn selected_dots<T: Element + Copy + std.Storable>(g: Graph<T>, a: Slope, b
     let k = p.left.cols
     let n = p.right.cols
     for batch in 0..out.data.len() / (m * n) {
-        let ax = offset_at(0, p.batch, p.left_steps, batch).to_u64()
-        let by = offset_at(0, p.batch, p.right_steps, batch).to_u64()
+        let ax = offset_at(0, p.batch, Axes.view_of(p.left_steps), batch).to_u64()
+        let by = offset_at(0, p.batch, Axes.view_of(p.right_steps), batch).to_u64()
         for i in 0..m {
             for j in 0..n {
                 let acc = initial(.Sum)

@@ -15,15 +15,15 @@ pub fn broadcast_shape(a: [u64], b: [u64]) -> Vec<u64> fails { Error } {
     out
 }
 
-priv fn expand_steps(shape: [u64], steps: [i64], target: [u64]) -> Vec<i64> fails { Error } {
+priv fn expand_steps(shape: [u64], steps: [i64], target: [u64]) -> Axes<i64> fails { Error } {
     if target.len() < shape.len() { fail .Rank { expected: shape.len(), actual: target.len() } }
-    let out: Vec<i64> = Vec.filled(target.len(), 0)
+    let out = Axes.filled(target.len(), 0i64)
     for i in 0..shape.len() {
         let axis = target.len() - shape.len() + i
         let left = shape[i]
         let right = target[axis]
         if left == right {
-            out[axis] = steps[i]
+            Axes.set(mut out, axis, steps[i])
         } else if left != 1 {
             fail .Broadcast { axis, left, right }
         }
@@ -34,7 +34,7 @@ priv fn expand_steps(shape: [u64], steps: [i64], target: [u64]) -> Vec<i64> fail
 /// Zero strides represent repeated values. The view is always read-only.
 pub fn View.broadcast_to<T: Element + Copy + std.Storable>(v: View<T>, target: [u64]) -> View<T> fails { Error } {
     let count = volume(target)?
-    let steps = expand_steps(v.layout.dims, v.layout.steps, target)?
+    let steps = expand_steps(v.shape(), v.strides(), target)?
     let base = if count == 0 { 0 } else { v.layout.base }
-    View { data: v.data, layout: Layout { dims: target.to_vec(), steps, base, count } }
+    View { data: v.data, layout: Layout { dims: Axes.from_slice(target, 0u64), steps, base, count } }
 }

@@ -36,7 +36,7 @@ priv fn map_math<T: Element + Copy + std.Storable>(v: View<T>, op: MathOp) -> Te
     } else {
         for i in 0..v.len() { data.push(Element.narrow<T>(evaluate(Element.wide<T>(flat(v, i)), op))) }
     }
-    Tensor { data, dims: v.layout.dims.clone() }
+    Tensor { data, dims: v.shape().to_vec() }
 }
 
 /// Absolute value of each element.

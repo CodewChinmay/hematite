@@ -15,8 +15,10 @@ priv fn binary<T: Element + Copy + std.Storable>(a: View<T>, op: Binary, b: View
         Element.row<T>(x, op, y, mut out.data.view_of_mut())
         return
     }
-    let xs = expand_steps(a.shape(), a.strides(), out.dims)?
-    let ys = expand_steps(b.shape(), b.strides(), out.dims)?
+    let left = expand_steps(a.shape(), a.strides(), out.dims)?
+    let xs = Axes.view_of(left)
+    let right = expand_steps(b.shape(), b.strides(), out.dims)?
+    let ys = Axes.view_of(right)
     // Scalar outputs always took the contiguous path above.
     let last = out.rank() - 1
     let width = out.dims[last]
@@ -53,11 +55,11 @@ priv fn fits(shape: [u64], target: [u64]) -> bool {
 priv fn row_base(l: Layout, target: [u64], r: u64) -> i64 {
     let at = l.base
     let q = r
-    let skip = target.len() - l.dims.len()
+    let skip = target.len() - l.dims.rank
     let i = target.len() - 1
     while i > skip && q != 0 {
         i -= 1
-        if l.dims[i - skip] != 1 { at += (q % target[i]).to_i64() * l.steps[i - skip] }
+        if Axes.view_of(l.dims)[i - skip] != 1 { at += (q % target[i]).to_i64() * Axes.view_of(l.steps)[i - skip] }
         q /= target[i]
     }
     at
@@ -80,7 +82,7 @@ pub fn Tensor.apply<T: Element + Copy + std.Storable>(mut t: Tensor<T>, op: Bina
     }
     let width = t.dims[t.rank() - 1]
     let last = other.rank() - 1
-    let step = if other.layout.dims[last] == 1 { 0 } else { other.layout.steps[last] }
+    let step = if other.shape()[last] == 1 { 0 } else { other.strides()[last] }
     for r in 0..t.len() / width {
         let base = row_base(other.layout, t.dims, r)
         Element.update<T>(mut t.data.slice_mut(r * width, r * width + width), op, Row { data: other.data, base, step })

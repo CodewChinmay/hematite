@@ -57,5 +57,5 @@ priv fn curve<T: Element + Copy + std.Storable, K: Curve + Copy>(v: View<T>, k: 
         let dense = v.to_tensor()
         curve_dense(k, dense.as_slice(), mut data)
     }
-    Tensor { data, dims: v.layout.dims.clone() }
+    Tensor { data, dims: v.shape().to_vec() }
 }

@@ -13,6 +13,8 @@
   place stays. The results were almost always the nearest f32 value before. Now the last digit can differ.
 - `variance` and `stddev` of a whole array use the lanes of `sum`. With 1024 × 1024 values they take about a thirteenth of the time in f32 and a fifth
   in f64. The last digit of a result can change. `scale` and `shift` take about two thirds of the time.
+- Views of up to four axes allocate nothing, so slicing and transposing take about a third of the time. On an Apple M4, `add` for two 8 × 8 arrays takes
+  about two thirds of the time. Results did not change.
 
 ## v0.5.1 · Faster math
 

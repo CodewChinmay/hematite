@@ -18,8 +18,8 @@ priv struct Matrix {
 priv struct Product {
     shape: Vec<u64>
     batch: Vec<u64>
-    left_steps: Vec<i64>
-    right_steps: Vec<i64>
+    left_steps: Axes<i64>
+    right_steps: Axes<i64>
     left: Matrix
     right: Matrix
 }
@@ -29,10 +29,10 @@ priv fn matrix<T: Element + Copy + std.Storable>(v: View<T>, side: Side) -> Matr
     let vector = last == 0
     let horizontal = vector && side is .Left
     let vertical = vector && side is .Right
-    let rows: u64 = if horizontal { 1 } else if vertical { v.layout.dims[0] } else { v.layout.dims[last - 1] }
-    let cols: u64 = if vertical { 1 } else { v.layout.dims[last] }
-    let row_step = if vector { v.layout.steps[0] } else { v.layout.steps[last - 1] }
-    let col_step = v.layout.steps[last]
+    let rows: u64 = if horizontal { 1 } else if vertical { v.shape()[0] } else { v.shape()[last - 1] }
+    let cols: u64 = if vertical { 1 } else { v.shape()[last] }
+    let row_step = if vector { v.strides()[0] } else { v.strides()[last - 1] }
+    let col_step = v.strides()[last]
     // Unused singleton strides are unconstrained. BLAS still requires a valid ld.
     let m = Matrix { rows, cols, row_step, col_step, trans: .NoTrans, ld: cols, pack: false }
     if (cols <= 1 || col_step == 1) && (rows <= 1 || row_step >= cols.to_i64()) {
@@ -108,8 +108,8 @@ priv fn multiply<T: Element + Copy + std.Storable>(p: Product, a: View<T>, b: Vi
     let buffer = Element.hold<T>(held)
     let failure: Option<blas.Error> = .None
     for i in 0..count {
-        let ax = offset_at(a.layout.base, p.batch, p.left_steps, i)
-        let by = offset_at(b.layout.base, p.batch, p.right_steps, i)
+        let ax = offset_at(a.layout.base, p.batch, Axes.view_of(p.left_steps), i)
+        let by = offset_at(b.layout.base, p.batch, Axes.view_of(p.right_steps), i)
         let x = Element.values<T>(matrix_data(a, p.left, ax, mut xbuf))
         let y = Element.values<T>(matrix_data(b, p.right, by, mut ybuf))
         if (try multiply_one(p.left, x, p.right, y, 0.0, mut buffer, i * size)) is .Err(e) {

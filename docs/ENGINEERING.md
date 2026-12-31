@@ -1881,3 +1881,48 @@ equal values, overflow, underflow and a NaN or infinity at every position. Resul
 
 Of 15 faults in the lanes and the statistics that could change a result, the tests first missed three: a limit of 65 values, no check for overflow, and the limit on the spread, which
 was not needed. The other two now fail. Six more faults were in the blocks. Five made a test fail, and one showed an offset that was never used, and the offset is gone.
+
+## Views of up to four axes without an allocation
+
+A view kept its shape and its strides in two Vecs, so every `view()`, `slice`, `select`, `transpose`, `permute` and `broadcast_to` allocated twice.
+Now `Axes` in `src/axes.blood` stores up to four numbers in place. With more axes, all of them are in a Vec, as before.
+Shapes and strides that work inside a call, such as those of a broadcast, are stored in the same way. No public name, error or result changed.
+
+- **Allocations.** Making and changing a view of up to four axes allocates nothing. An 8 × 8 `x.view().add(y.view())` makes two allocations instead of
+  six: the shape and the values of the result.
+- **Four axes** cover a batch of images. A larger limit makes every view larger to copy.
+- **The shape of a tensor** is still a Vec. Storing it in place would save one more allocation for each result, but it changes every place that makes a tensor.
+
+### Times
+
+Nanoseconds per call in f64 on an Apple M4 with Blood 0.0.28 and one thread. For Hematite it is the smallest of 31 samples in each of four runs, and the
+two versions took turns. For NumPy 2.6.0 it is the smallest of 15 samples, and includes the call of a Python function. The load average was 4.9.
+Rows from `add` to `scale` and from `sum` on include making the views.
+
+| Function | n × n | Before | New | NumPy |
+|---|---:|---:|---:|---:|
+| `add` | 8 | 74.9 | 49.1 | 149.8 |
+| `add`, one row | 8 | 148.2 | 98.2 | 405.8 |
+| `scale` | 8 | 63.9 | 50.6 | 237.6 |
+| `view` | 8 | 19.8 | 4.2 | |
+| `slice` | 8 | 24.5 | 7.4 | 53.7 |
+| `transpose` | 8 | 25.0 | 8.6 | 47.3 |
+| `select` | 8 | 26.2 | 13.3 | 51.7 |
+| `sum` | 8 | 36.6 | 25.8 | 181.7 |
+| `matmul` | 8 | 157.8 | 132.5 | 417.8 |
+| `add` | 128 | 3,469 | 3,451 | 2,712 |
+| `matmul` | 128 | 12,306 | 12,327 | 11,925 |
+| `add` | 1024 | 276,318 | 274,854 | 209,432 |
+| `sum` | 1024 | 227,125 | 227,083 | 118,906 |
+
+### What did not work
+
+- **Filling the places in a loop.** The first version started with zeros and set one axis after the other. It made the same two allocations, but 8 × 8 `add`
+  gained only 15%. It ran a quarter fewer instructions in almost the same number of cycles. Reading the four places one by one, and computing
+  the strides in a constant number of rounds, took 1,240 instructions instead of 1,426, and 24% fewer cycles than before the change.
+
+### Tests
+
+A generated test makes a view of rank 0 to 6 and shows the same values with five or six more axes of size one, which always takes the Vec. It then applies the
+same eight random operations to both, and compares shapes, strides, values, sums and results of `add` after each one. Other tests move a view over the limit
+and back at every axis, check errors at ranks 2 to 6, and allow no allocation for views of up to four axes. All 17 faults we planted made a test fail.

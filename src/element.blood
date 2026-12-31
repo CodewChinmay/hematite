@@ -42,13 +42,13 @@ pub fn View.convert<T: Element + Copy + std.Storable, U: Element + Copy + std.St
     if v.as_slice() is .Some(xs) {
         for i in 0..xs.len() { data[i] = Element.narrow<U>(Element.wide<T>(xs[i])) }
     } else {
-        let width = v.layout.dims[v.rank() - 1]
+        let width = v.shape()[v.rank() - 1]
         for r in 0..v.len() / width {
             let row = logical_row(v, r)
             for i in 0..width { data[r * width + i] = Element.narrow<U>(Element.wide<T>(scalar(row, i))) }
         }
     }
-    Tensor { data, dims: v.layout.dims.clone() }
+    Tensor { data, dims: v.shape().to_vec() }
 }
 
 pub impl Element for f64 {

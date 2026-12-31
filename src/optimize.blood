@@ -60,7 +60,7 @@ pub fn Adam.new<T: Element + Copy + std.Storable>(weights: [NamedTensor<T>], rat
 
 // A contiguous view is one row, whatever its rank.
 priv fn row_width<T: Element + Copy + std.Storable>(v: View<T>) -> u64 {
-    if v.is_contiguous() { v.len() } else { v.layout.dims[v.rank() - 1] }
+    if v.is_contiguous() { v.len() } else { v.shape()[v.rank() - 1] }
 }
 
 priv fn row_at<T: Element + Copy + std.Storable>(v: View<T>, i: u64) -> Row<T> {
