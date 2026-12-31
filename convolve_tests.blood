@@ -146,7 +146,7 @@ test "a filter is not flipped and slides along rows first" {
     }
 }
 
-priv fn conv_layouts<T: Element + Copy + std.Storable>() needs { blas.Blas } fails { Error, blas.Error } {
+priv fn conv_layouts<T: Element + Copy + std.Storable>(filter: u64) needs { blas.Blas } fails { Error, blas.Error } {
     let rng = std.rand.seeded(30)
     let whole = conv_whole<T>([3, 4, 9, 11], mut rng)?
     let every = whole.view()
@@ -166,22 +166,39 @@ priv fn conv_layouts<T: Element + Copy + std.Storable>() needs { blas.Blas } fai
         block.view().slice(2, Slice { step: -2 })?.slice(3, Slice { step: -1 })?,
         block.view().permute([1, 0, 3, 2])?.slice(2, Slice { start: .Some(1) })?.slice(3, Slice { start: .Some(1), step: 2 })?,
     ]
+    let f = filters[filter]
     for x in views {
-        for f in filters {
-            for step in 1u64..3 {
-                let y = x.conv2d(f, step, 1)?
-                assert conv_equal(y.view(), x.to_tensor().view().conv2d(f.to_tensor().view(), step, 1)?.view())
-                assert conv_equal(y.view(), conv_direct(.Outputs, x, f, y.view(), step, 1)?.view())
-            }
+        for step in 1u64..3 {
+            let y = x.conv2d(f, step, 1)?
+            assert conv_equal(y.view(), x.to_tensor().view().conv2d(f.to_tensor().view(), step, 1)?.view())
+            assert conv_equal(y.view(), conv_direct(.Outputs, x, f, y.view(), step, 1)?.view())
         }
     }
 }
 
-test "views with any layout give the values of their dense copies" {
-    provide { Portable } {
-        conv_layouts<f64>()?
-        conv_layouts<f32>()?
-    }
+// One test for each filter and type. Together they come close to the time limit of a test with guarded memory.
+test "image views with any layout equal their dense copies, plain filter, f64" {
+    provide { Portable } { conv_layouts<f64>(0)? }
+}
+
+test "image views with any layout equal their dense copies, plain filter, f32" {
+    provide { Portable } { conv_layouts<f32>(0)? }
+}
+
+test "image views with any layout equal their dense copies, reversed filter, f64" {
+    provide { Portable } { conv_layouts<f64>(1)? }
+}
+
+test "image views with any layout equal their dense copies, reversed filter, f32" {
+    provide { Portable } { conv_layouts<f32>(1)? }
+}
+
+test "image views with any layout equal their dense copies, transposed filter, f64" {
+    provide { Portable } { conv_layouts<f64>(2)? }
+}
+
+test "image views with any layout equal their dense copies, transposed filter, f32" {
+    provide { Portable } { conv_layouts<f32>(2)? }
 }
 
 // The error of a refused call. `NotOneValue` stands for a call that was not refused.
