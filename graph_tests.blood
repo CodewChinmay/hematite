@@ -913,3 +913,80 @@ test "a choice inside a partial slice or take, or on a gradient, keeps its singu
         assert g.value(g.gradient(g.sum(kept)?, [n])?[0])?.as_slice() == .Some([0.0, -0.03125, 0.0])
     }
 }
+
+priv fn singular_best<T: Element + Copy + std.Storable + std.Eq>(op: Reduction, along: bool) needs { blas.Blas } fails { Error, blas.Error } {
+    // log and sqrt have infinite slopes at 0. The minimum negates, so 0 loses in both.
+    let g = Graph.new<T>()
+    let v: Vec<f64> = [0.0, 4.0, 1.0, 0.0]
+    let x = g.input(View.from_slice<f64>([2, 2], v)?.convert<f64, T>().view())
+    let r = g.sqrt(x)?
+    let sign = if op == .Max { 1.0 } else { -1.0 }
+    let k = g.input(Tensor.scalar<T>(Element.narrow<T>(sign)).view())
+    let m = g.mul(r, k)?
+    let y = if along { g.sum(g.reduce_axis(m, 1, op)?)? } else { g.reduce(m, op)? }
+    let d = g.gradient(y, [x])?[0]
+    let second = if along { sign * 0.5 } else { 0.0 }
+    assert g.value(d)?.convert<T, f64>().as_slice() == [0.0, sign * 0.25, second, 0.0]
+    // Second derivative of sqrt is -1/4 x^(-3/2).
+    let dd = g.gradient(g.sum(d)?, [x])?[0]
+    let curve = if along { sign * -0.25 } else { 0.0 }
+    assert g.value(dd)?.convert<T, f64>().as_slice() == [0.0, sign * -0.03125, curve, 0.0]
+}
+
+test "min and max exclude singular slopes of the elements that lose" {
+    provide { Portable } {
+        for op in [Reduction.Max, Reduction.Min] {
+            for along in [false, true] {
+                singular_best<f64>(op, along)?
+                singular_best<f32>(op, along)?
+            }
+        }
+    }
+}
+
+test "min and max keep the slopes of the elements that win" {
+    provide { Portable } {
+        // Both zeros win and tie, so the infinite slope of sqrt at 0 is real. The 4 loses.
+        let g = Graph.new<f64>()
+        let v: Vec<f64> = [0.0, 4.0, 0.0]
+        let x = g.input(View.from_slice<f64>([3], v)?)
+        let r = g.sqrt(x)?
+        let y = g.reduce(r, .Min)?
+        let d = g.value(g.gradient(y, [x])?[0])?.to_tensor()
+        assert d.as_slice() == [std.f64.INFINITY, 0.0, std.f64.INFINITY]
+        // A NaN among the inputs reaches the result, and stays visible in the gradient.
+        let w: Vec<f64> = [-1.0, 4.0]
+        let z = g.input(View.from_slice<f64>([2], w)?)
+        let q = g.sqrt(z)?
+        let e = g.value(g.gradient(g.reduce(q, .Max)?, [z])?[0])?.to_tensor()
+        assert e.as_slice()[0].is_nan()
+    }
+}
+
+test "min and max combine their selection with where, clip and slice" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let v: Vec<f64> = [0.0, 4.0, 9.0, 0.0]
+        let x = g.input(View.from_slice<f64>([4], v)?)
+        let r = g.sqrt(x)?
+        // The slice drops the last element, and the maximum then drops the first two.
+        let part = g.slice(r, 0, Slice { stop: .Some(3) })?
+        let d = g.value(g.gradient(g.reduce(part, .Max)?, [x])?[0])?.to_tensor()
+        assert (d.as_slice()[2] - 1.0 / 6.0).abs() < 1e-15
+        assert d.as_slice()[0] == 0.0 && d.as_slice()[1] == 0.0 && d.as_slice()[3] == 0.0
+        // Outside the clip bounds the best value is constant, so nothing contributes.
+        let top = g.clip(g.reduce(r, .Max)?, 0.0, 1.0)?
+        let e = g.value(g.gradient(top, [x])?[0])?.to_tensor()
+        assert e.as_slice() == [0.0, 0.0, 0.0, 0.0]
+        // A choice after an axis reduction selects whole groups.
+        let m = g.reshape(r, [2, 2])?
+        let best = g.reduce_axis(m, 1, .Max)?
+        let two = Tensor.scalar<f64>(2.0)
+        let mask = g.value(best)?.compare(.Gt, two.view())?
+        let zero = g.input(Tensor.scalar<f64>(0.0).view())
+        let h = g.sum(g.where(mask, best, zero)?)?
+        let f = g.value(g.gradient(h, [x])?[0])?.to_tensor()
+        assert f.as_slice()[0] == 0.0 && f.as_slice()[1] == 0.0 && f.as_slice()[3] == 0.0
+        assert (f.as_slice()[2] - 1.0 / 6.0).abs() < 1e-15
+    }
+}
