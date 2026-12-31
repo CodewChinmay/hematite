@@ -1,5 +1,6 @@
 namespace hematite
 
+@derive(Copy)
 priv enum Law {
     Exponential(f64),
     Gamma(f64, f64),
