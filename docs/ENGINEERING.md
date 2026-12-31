@@ -616,8 +616,9 @@ A new test covers the second derivatives of a good column of `solve` beside an i
 
 A pull request waited 135 to 190 seconds for its checks. `make -j4 verify` on one hosted machine did not help: 89 s on Linux and
 128 s on macOS, against 79 to 121 s and 107 to 131 s for the serial run. Blood already uses every processor, so the parts
-slowed each other down. Two machines per system, one for `make check` and one for `make programs`, finished in 97 s.
-That is one run, and hosted machines vary. Every check still runs on both systems. Benchmarks have their own job.
+slowed each other down. Two machines per system, one for `make check` and one for `make programs`, took
+97, 141 and 115 s in three runs. The last one was on main with benchmarks, where two earlier runs took 167 and 194 s.
+Hosted machines vary. Every check still runs on both systems. Benchmarks have their own job.
 
 ## 2026-12-31 · A public gradient checker
 
@@ -645,3 +646,21 @@ That is one run, and hosted machines vary. Every check still runs on both system
 - **Independent review.** 14,400 altered gradients gave no miss that the formula does not explain. In f32, `abs` and relu failed about one
   random point in nine, because of the kink. The review also led to a test of the floor and to an `index` that `get` accepts.
 - **Compiler gap.** A closure parameter captured by two closures in one function was refused with `UseUninit`. The tests use one closure.
+
+## 2026-12-31 · A Gaussian process example
+
+[examples/gaussian.blood](../examples/gaussian.blood) is the fitted model that the v0.4 contract asks for. It fits three values by
+gradient descent, with a loss that uses `cholesky` and `solve`. The data is synthetic, with a fixed seed.
+
+- **Independent check.** NumPy computes the loss from eigenvalues and an explicit inverse, the slopes from the trace formula, and the best
+  fit with Newton steps from another start. Largest differences on an Apple M4: 2.5e-9 relative for the fitted values, 1.4e-14 for the
+  loss, 1.5e-14 for the predicted means and 6.4e-14 for their standard deviations. The largest NumPy slope at the answer is 9.6e-9.
+- **Gradient.** `check_gradient` reports an error below 1e-8 at three points. The test allows 1e-6.
+- **Run time.** 383 steps on 40 rows take 0.08 s on the M4, for the whole program. A release build takes the same time as a development build.
+  The peak memory is 2.8 MB.
+- **Deliberate faults.** The NumPy check caught all five: a wrong factor in the kernel, a wrong sign and a wrong constant in the loss, a wrong
+  prior variance and a loose stopping limit.
+- **Step rule.** A fixed step of 0.5 / rows. It also converged on generated data with 10, 100 and 200 rows.
+- **Awkward in the library.** A graph has no operation for the diagonal of a matrix, so the example multiplies by the identity and sums the
+  rows. It also has no short way to use a plain number, so the example has a small `constant` function.
+- **NumPy on macOS.** `slogdet` warned about a division by zero on a finite matrix with condition number 89. The check uses eigenvalues instead.

@@ -1,0 +1,113 @@
+// Gaussian process regression: a smooth curve through noisy points, with its uncertainty.
+// The length scale, signal size and noise are fitted by gradient descent on their logarithms.
+namespace examples.gaussian
+
+@derive(std.Show, Copy)
+priv enum Refusal { NotConverged }
+
+@derive(std.Json)
+priv struct Report {
+    length_scale: f64
+    signal: f64
+    noise: f64
+    loss_before: f64
+    loss_after: f64
+    steps: u64
+    x: Vec<f64>
+    mean: Vec<f64>
+    sd: Vec<f64>
+    rows: u64
+    skipped: u64
+}
+
+fn constant(mut g: hematite.Graph<f64>, x: f64) -> hematite.Node {
+    g.input(hematite.Tensor.scalar<f64>(x).view())
+}
+
+// signal² exp(-(a - b)² / (2 length²)) for every pair of two columns of points.
+// `p` holds the logarithms of the length scale, the signal size and the noise.
+fn kernel(mut g: hematite.Graph<f64>, p: hematite.Node, a: hematite.View<f64>, b: hematite.View<f64>) -> hematite.Node
+    fails { hematite.Error } {
+    let squares = g.input(a.sub(b.transpose()?)?.view().pow(2.0).view())
+    let length = g.exp(g.take(p, 0, [0])?)?
+    let signal = g.exp(g.take(p, 0, [1])?)?
+    let ratio = g.div(squares, g.pow(length, 2.0)?)?
+    g.mul(g.pow(signal, 2.0)?, g.exp(g.mul(constant(mut g, -0.5), ratio)?)?)?
+}
+
+// Lower triangular L with L Lᵀ = the covariance of the measurements: the kernel plus noise² on the diagonal.
+fn factor(mut g: hematite.Graph<f64>, p: hematite.Node, x: hematite.View<f64>) -> hematite.Node fails { hematite.Error } {
+    let eye = g.input(hematite.Tensor.eye<f64>(x.shape()[0])?.view())
+    let noise = g.exp(g.take(p, 0, [2])?)?
+    let k = kernel(mut g, p, x, x)?
+    g.cholesky(g.add(k, g.mul(g.pow(noise, 2.0)?, eye)?)?)?
+}
+
+// Negative log marginal likelihood: |L⁻¹y|² / 2 + sum(log(diagonal of L)) + n log(2π) / 2.
+fn loss(mut g: hematite.Graph<f64>, p: hematite.Node, x: hematite.View<f64>, y: hematite.View<f64>) -> hematite.Node
+    fails { hematite.Error } {
+    let n = x.shape()[0]
+    let l = factor(mut g, p, x)?
+    let white = g.solve(l, g.input(y))?
+    let fit = g.mul(constant(mut g, 0.5), g.sum(g.pow(white, 2.0)?)?)?
+    let eye = g.input(hematite.Tensor.eye<f64>(n)?.view())
+    let diagonal = g.reduce_axis(g.mul(l, eye)?, 1, .Sum)?
+    let size = g.sum(g.log(diagonal)?)?
+    g.add(g.add(fit, size)?, constant(mut g, 0.5 * n.to_f64() * (2.0 * std.f64.PI).ln()))?
+}
+
+pub fn main() fails {
+    std.sys.IoError, std.Malformed, csv.Error, hematite.Error, blas.Error, examples.table.Problem, Refusal,
+} {
+    provide { std.sys.Host, hematite.Portable } {
+        let table = examples.table.read()?
+        if table.names.len() != 2 { fail examples.table.Problem.WrongWidth }
+        let x = table.values.view().slice(1, hematite.Slice { stop: .Some(1) })?
+        let rows = x.shape()[0]
+        let outcome = table.values.view().slice(1, hematite.Slice { start: .Some(1) })?
+        let center = outcome.reduce(.Mean)?
+        let y = outcome.sub(hematite.Tensor.scalar<f64>(center).view())?
+
+        // Start from a length and a signal of 1. The loss grows with the rows, so the step shrinks with them.
+        let p = hematite.Tensor.from_vec<f64>([3], [0.0, 0.0, -1.0])?
+        let rate = hematite.Tensor.scalar<f64>(0.5 / rows.to_f64())
+        let before = 0.0
+        let after = 0.0
+        let steps: u64 = 0
+        loop {
+            let g = hematite.Graph.new<f64>()
+            let node = g.input(p.view())
+            let cost = loss(mut g, node, x, y.view())?
+            after = g.value(cost)?.sum()
+            if steps == 0 { before = after }
+            let slopes = g.gradient(cost, [node])?
+            let slope = g.value(slopes[0])?
+            if slope.abs().view().reduce(.Max)? < 1.0e-8 { break }
+            if steps == 5000 { fail Refusal.NotConverged }
+            p = p.view().sub(slope.mul(rate.view())?.view())?
+            steps += 1
+        }
+
+        // The mean is Kᵀ (L Lᵀ)⁻¹ y. The variance is signal² minus the squared column lengths of L⁻¹K.
+        // It describes the curve. Add noise² for the spread of a new measurement.
+        let points = hematite.Tensor.from_vec<f64>([4, 1], [2.5, 5.0, 7.0, 12.0])?
+        let g = hematite.Graph.new<f64>()
+        let node = g.input(p.view())
+        let l = factor(mut g, node, x)?
+        let k = kernel(mut g, node, x, points.view())?
+        let v = g.value(l)?.solve(g.value(k)?)?
+        let white = g.value(l)?.solve(y.view())?
+        let mean = v.view().mul(white.view())?.view().reduce_axis(0, .Sum)?
+        let known = v.view().pow(2.0).view().reduce_axis(0, .Sum)?
+        let fitted = p.view().exp()
+        let signal = fitted.get([1])?
+        let variance = hematite.Tensor.scalar<f64>(signal * signal).view().sub(known.view())?
+        let report = Report {
+            length_scale: fitted.get([0])?, signal, noise: fitted.get([2])?,
+            loss_before: before, loss_after: after, steps, x: points.into_vec(),
+            mean: mean.view().add(hematite.Tensor.scalar<f64>(center).view())?.into_vec(),
+            sd: variance.view().sqrt().into_vec(), rows, skipped: table.skipped,
+        }
+        std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
+    }
+}

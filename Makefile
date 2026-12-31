@@ -65,6 +65,7 @@ examples: | build
 	blood build --frozen examples.decay.main -o build/decay
 	blood build --frozen examples.heat.main -o build/heat
 	blood build --frozen examples.regression.main -o build/regression
+	blood build --frozen examples.gaussian.main -o build/gaussian
 	blood test --release --frozen digits.digits_tests
 	blood build --release --frozen digits.network.main -o build/network
 	$(PYTHON) validation/apps.py
@@ -104,7 +105,7 @@ consumer:
 	sed 's/namespace examples/namespace consumer/' "$$root/examples/main.blood" > main.blood; \
 	blood run --release; \
 	blood pkg add csv; \
-	for app in table sensors decay heat views regression; do \
+	for app in table sensors decay heat views regression gaussian; do \
 		sed 's/examples[.]/consumer./g' "$$root/examples/$$app.blood" > "$$app.blood"; \
 	done; \
 	blood run --release consumer.views.main; \
@@ -112,6 +113,7 @@ consumer:
 	blood run --release consumer.decay.main < "$$root/examples/data/decay.csv"; \
 	blood run --release consumer.heat.main > heat.json; \
 	blood run --release consumer.regression.main < "$$root/examples/data/regression.csv"; \
+	blood run --release consumer.gaussian.main < "$$root/examples/data/gaussian.csv"; \
 	cp "$$root/validation/escape.blood.txt" escape.blood; \
 	if blood check >check.log 2>&1; then echo "dangling view was accepted"; exit 1; fi; \
 	grep view_escapes check.log; \

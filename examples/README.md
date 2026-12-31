@@ -10,6 +10,7 @@ blood run --release examples.sensors.main < examples/data/sensors.csv
 blood run --release examples.decay.main < examples/data/decay.csv
 blood run --release examples.heat.main
 blood run --release examples.regression.main < examples/data/regression.csv
+blood run --release examples.gaussian.main < examples/data/gaussian.csv
 ```
 
 ## Sensor measurements
@@ -54,6 +55,25 @@ time range and a single minimum bracketed by rates 0 and 2. A missing
 sign change fails explicitly. The reported rate is about 0.648995 per
 time unit and the half-life about 1.06803 time units. The independent
 checker fits both parameters together using Gauss–Newton iterations.
+
+## Gaussian process
+
+[Fit a curve with its uncertainty](gaussian.blood) · [Input](data/gaussian.csv)
+
+The two columns contain a position and a measurement. The program finds the length scale, signal size and noise that
+minimise the negative log marginal likelihood. `Graph` gives the gradient, through `cholesky` and `solve`. Each step of
+gradient descent moves the logarithms of the three values and uses a new graph.
+
+The data is synthetic: `3 + 1.5 sin(x)` with normal noise of size 0.2, at 40 random positions. It was made with NumPy and the
+fixed seed 20261231. There are no measurements between 6 and 8 or above 10, so the reported uncertainty grows there.
+
+The fit takes 383 steps and finds a length scale of about 1.677, a signal of 1.424 and noise of 0.214. The loss falls from 18.532 to
+10.754. The report gives the mean and standard deviation of the curve at 2.5, 5, 7 and 12. Change `points` in the program to
+predict elsewhere.
+
+The start and the step suit positions and measurements with a spread of about one to ten. Rescale other data first. The program
+fails if the slopes do not reach 1e-8 in 5000 steps. It can find a local minimum, so try other starts on your own data.
+The [independent check](../validation/apps.py) finds the same minimum with Newton steps in NumPy.
 
 ## Heat equation
 
