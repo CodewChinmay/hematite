@@ -4,6 +4,7 @@
 
 - `sin` and `cos` now compute four values at a time within one unit in the last place, including in graphs.
 - `log` and `Graph.log` compute four values at a time with an error limit of one unit in the last place.
+- `log_softmax` and `cross_entropy` take about a third less time on wide rows, for arrays and graphs. The last digit of a result can change.
 
 ## v0.5.0 · Neural networks
 

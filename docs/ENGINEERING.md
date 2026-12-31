@@ -1463,3 +1463,59 @@ stopped inlining that call, and a call in the loop appears to cost the constants
 `exp_dense` and `trig_write` now run the loop without that call and note whether a value was outside the range. Only then does a second pass
 replace those values. The bits are the same. The same change made `log` 4 to 7% slower, probably because its test needs two comparisons,
 so `log` keeps its form.
+
+## 2026-12-31 · Four exponentials at a time in scores (#115)
+
+`log_softmax` and `cross_entropy` read up to four scores of a group, subtract the largest and call the kernel of `exp`.
+The results are added one by one with the same compensated sum, in the same order, without the first largest score.
+A short tail fills the unused lanes with the largest score and uses the same kernel. So a group gives the same bits
+as a row, a column, reversed or at any offset. Nothing is allocated for a row. Graph values and gradients call the array methods.
+
+The exponential was only part of the time. Contiguous rows of eight or more scores also find their largest score four at a time,
+and `log_softmax` writes contiguous rows four at a time.
+
+### Timings
+
+Apple M4, Blood 0.0.28, load average about 4. The old library is the commit before, with the SIMD `sin` and `cos`.
+`benchmarks/expbench.blood` ran three times for each library, in alternating order. Median µs per call:
+
+| Call | Side | Type | Before | Only `exp` | All three | Ratio |
+|---|---:|---|---:|---:|---:|---:|
+| `log_softmax` | 128 | f32 | 74.4 | 65.9 | 47.5 | 0.64 |
+| `log_softmax` | 128 | f64 | 72.7 | 63.6 | 45.0 | 0.62 |
+| `log_softmax` | 1024 | f32 | 4493.6 | 3993.7 | 2728.8 | 0.61 |
+| `log_softmax` | 1024 | f64 | 4453.4 | 3876.8 | 2593.0 | 0.58 |
+| `cross_entropy` | 128 | f32 | 56.6 | 50.0 | 40.1 | 0.71 |
+| `cross_entropy` | 128 | f64 | 54.9 | 48.5 | 38.1 | 0.69 |
+| `cross_entropy` | 1024 | f32 | 3523.1 | 3112.3 | 2352.6 | 0.67 |
+| `cross_entropy` | 1024 | f64 | 3406.7 | 3009.4 | 2259.1 | 0.66 |
+
+A temporary program timed 1,200 rows of normal random scores. Median µs for all rows, f64:
+
+| Scores in a row | `log_softmax` before | After | `cross_entropy` before | After |
+|---:|---:|---:|---:|---:|
+| 1 | 9.3 | 7.1 | 10.6 | 5.7 |
+| 2 | 32.5 | 31.4 | 27.2 | 22.5 |
+| 3 | 36.7 | 34.6 | 32.7 | 26.6 |
+| 10 | 77.8 | 52.1 | 59.8 | 45.1 |
+| 100 | 548.3 | 355.5 | 440.0 | 309.7 |
+
+### What did not work
+
+- **Only replacing the exponential.** Rows of two scores took 1.2 to 1.5 times as long. Every read of a score was a function call.
+  Reading inline, and inlining the whole step for a row, made them faster than before.
+- **A call for each row.** With an inline read but a separate function for a row, `cross_entropy` of one f64 score took 11.6 ns instead of 8.9. We did not find
+  the exact cause in the machine code.
+- **Scalar `exp` for fewer than four scores.** It took about 30% less time still for two scores, but it is a second path with other bits. Removed,
+  because one kernel already beats the old code at every length.
+- **An addition without a comparison.** Knuth's form gives the same bits. It did not clearly help, so the shared `accumulate` stays.
+
+### Tests
+
+A generated test compares every layout with one exponential at a time and another form of the compensated sum. Special scores go
+in every position of rows of one to nine. No fixed value in a test changed.
+
+These faults made tests fail: keeping the largest score in the sum, a scalar tail, swapping two scores of a block,
+missing the last special lane, and loading every block at the start of the row. At first the scalar tail passed. A test with fixed inputs now catches it.
+Two faults pass: adding the terms of a block backwards, and leaving out the last of equal largest scores instead of the first.
+In 300,000 random rows of nine scores neither changed a bit of the result, because the compensated sum hides the order.
