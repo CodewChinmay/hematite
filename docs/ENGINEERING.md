@@ -1704,3 +1704,110 @@ These 16 faults made a test fail: a limit of 65 instead of 64 values, no second 
 first pairs, no compensation in f64, compensation in f32, a wrong start of every second row, rows of rank three read as a matrix, a repeated value in a strided row,
 the wrong lane for a value across rows, in a short row, in the tail and after a row that starts between lanes, a repeated block, dropped corrections and a wrong count in the mean.
 At first five of them passed, because compensation hides which lane a value went to. Values that cancel to 1e-17 or less show it.
+
+## f32 math in f32, and SIMD `pow`, `log1p` and `tan`
+
+`exp`, `log`, `sin` and `cos` now compute f32 arrays in eight f32 lanes. `pow`, `log1p` and `tan` compute in four f64 lanes for both types.
+One loop, `curve_dense`, serves all f64 kernels, and `single_dense` serves the f32 ones. A kernel says which lanes are in its range. A second pass gives the
+other values to Blood's scalar function in f64. A tail fills its unused lanes with 1 and a strided view is copied first, so each value has one result.
+
+- **f32 lanes.** The steps are those of the f64 kernels with shorter series. `exp` and `cos` add the rounding error of 1 + r and 1 - r²/2 last.
+  The middle part of π/2 has 11 bits, so n times it is exact up to 8192 radians.
+- **`log1p`.** u = 1 + x and its rounding error c are exact together. The result is log(u) + c/u, with c/u added before the last rounding.
+- **`tan`.** Sine and cosine each come with their rounding error. The quotient is corrected once with both.
+- **`pow`.** log(x) comes from s = (m - 1) / (m + 1) as a sum of two numbers with about 64 correct bits. The low part of y log(x) goes into the exponential.
+  A negative x uses its absolute value, and the sign depends on whether the exponent is odd.
+- **f32 `pow`, `log1p` and `tan`.** Shorter series in f64, then one rounding.
+
+To reproduce the coefficients, use mpmath 1.4.1 at 60 digits or more and round `chebyfit` to the lane type. The functions and intervals are:
+
+| Kernel | Function | Interval | Terms |
+|---|---|---|---:|
+| `exp`, short and f32 | (expm1(r) - r) / r² | [-0.347, 0.347] | 6 |
+| `log`, f32 | (log1p(r) - r + r²/2) / r³ | [-0.3125, 0.375] | 9 |
+| `log`, short | (atanh(s)/s - 1) / z, z = s² | [0, (0.3125/1.6875)²] | 5 |
+| `pow` | ((atanh(s)/s - 1) / z - 1/3) / z | [0, 1.001 (0.3125/1.6875)²] | 8 |
+| sine, short and f32 | (sin(r)/r - 1) / z, z = r² | [0, 0.618] | 4 |
+| cosine, short and f32 | (cos(r) - 1 + z/2) / z² | [0, 0.618] | 4 and 3 |
+
+### Error
+
+The f32 results come from every f32 value, compared with Blood's f64 functions: `make check-curves CURVES_COUNT=300000 CURVES_STRIDE=1`. The f64 results come from
+300,000 samples each, compared with Decimal. They are measurements, not a proof. The kernels of `exp`, `log`, `sin` and `cos` in f64 did not change.
+
+| Function | f32, worst ulp | f64, worst ulp |
+|---|---:|---:|
+| `exp` | 0.620 | unchanged |
+| `log` | 0.700 | unchanged |
+| `sin` | 0.758 | unchanged |
+| `cos` | 0.759 | unchanged |
+| `log1p` | 0.500 | 0.668 |
+| `tan` | 0.500 | 0.855 |
+| `pow` | 0.503 | 0.801 |
+
+**f32 `exp`, `log`, `sin` and `cos` are less accurate than in v0.5.1**, which computed in f64 and had at most 0.500 ulp. The documented limit was and is one ulp.
+
+### Times
+
+Median µs per call, 14 samples, with the jobs and inputs of `benchmarks/survey.py`. Apple M4, Blood 0.0.28, NumPy 2.6.0, load averages 5.5 to 7.9, so other
+programs were running.
+
+| Function | Side | Type | v0.5.1 | New | NumPy | New / NumPy |
+|---|---:|---|---:|---:|---:|---:|
+| `exp` | 8 | f32 | 0.194 | 0.204 | 0.211 | 0.96 |
+| `exp` | 8 | f64 | 0.191 | 0.195 | 0.274 | 0.71 |
+| `exp` | 1024 | f32 | 1,029.844 | 428.161 | 1,305.896 | 0.33 |
+| `exp` | 1024 | f64 | 945.958 | 943.578 | 2,266.292 | 0.42 |
+| `log` | 8 | f32 | 0.236 | 0.179 | 0.230 | 0.78 |
+| `log` | 8 | f64 | 0.239 | 0.245 | 0.249 | 0.98 |
+| `log` | 1024 | f32 | 1,706.615 | 601.115 | 1,565.750 | 0.38 |
+| `log` | 1024 | f64 | 1,711.854 | 1,763.594 | 2,068.083 | 0.85 |
+| `sin` | 8 | f32 | 0.239 | 0.179 | 0.217 | 0.82 |
+| `sin` | 8 | f64 | 0.233 | 0.244 | 0.281 | 0.87 |
+| `sin` | 1024 | f32 | 1,759.281 | 739.526 | 1,371.729 | 0.54 |
+| `sin` | 1024 | f64 | 1,662.938 | 1,741.156 | 2,626.792 | 0.66 |
+| `cos` | 8 | f32 | 0.239 | 0.179 | 0.220 | 0.82 |
+| `cos` | 8 | f64 | 0.234 | 0.242 | 0.275 | 0.88 |
+| `cos` | 1024 | f32 | 1,769.229 | 738.438 | 1,372.719 | 0.54 |
+| `cos` | 1024 | f64 | 1,662.146 | 1,697.865 | 2,604.124 | 0.65 |
+| `log1p` | 8 | f32 | 0.457 | 0.215 | 0.247 | 0.87 |
+| `log1p` | 8 | f64 | 0.453 | 0.280 | 0.298 | 0.94 |
+| `log1p` | 1024 | f32 | 5,420.791 | 1,379.521 | 1,832.135 | 0.75 |
+| `log1p` | 1024 | f64 | 5,307.667 | 2,328.833 | 2,794.416 | 0.83 |
+| `pow 3` | 8 | f32 | 0.741 | 0.275 | 0.431 | 0.64 |
+| `pow 3` | 8 | f64 | 0.711 | 0.462 | 0.522 | 0.89 |
+| `pow 3` | 1024 | f32 | 9,895.562 | 2,277.646 | 2,399.833 | 0.95 |
+| `pow 3` | 1024 | f64 | 9,476.479 | 5,242.750 | 4,854.208 | 1.08 |
+| `pow 0.7` | 8 | f32 | 0.738 | 0.274 | 0.434 | 0.63 |
+| `pow 0.7` | 8 | f64 | 0.711 | 0.461 | 0.519 | 0.89 |
+| `pow 0.7` | 1024 | f32 | 9,902.021 | 2,281.688 | 2,403.500 | 0.95 |
+| `pow 0.7` | 1024 | f64 | 9,478.375 | 5,240.000 | 4,853.188 | 1.08 |
+| `tan` | 8 | f32 | 0.756 | 0.224 | 0.265 | 0.85 |
+| `tan` | 8 | f64 | 0.741 | 0.319 | 0.318 | 1.00 |
+| `tan` | 1024 | f32 | 10,348.875 | 1,451.750 | 2,317.854 | 0.63 |
+| `tan` | 1024 | f64 | 10,196.292 | 2,967.875 | 3,033.938 | 0.98 |
+
+`log` and `sin` in f64 take 3 to 5% longer than in v0.5.1 with 1024 × 1024 values. `pow` in f64 still takes 8% longer than NumPy there.
+The 8 × 8 f32 `exp` looks slower here, but three more alternating pairs of runs gave 0.16 µs, and 0.19 or more for v0.5.1.
+`benchmarks/pull_request.py` against v0.5.1 found no slower workload: the ratios were 0.33 to 1.03.
+`pow(2.0)` uses the same kernel. Issue #40 makes it a multiplication.
+
+### What did not work
+
+- **f32 through f64 with short series.** The error was at most 0.503 ulp, but `exp`, `sin`, `cos` and `log` took 0.71, 1.14, 1.04 and 0.90 ms for 1024 × 1024 values.
+  The f32 lanes took 0.46, 0.71, 0.67 and 0.59 ms in the same program.
+- **f32 `exp` without the last correction.** It took 0.28 ms, but its error reached 0.988 ulp. That is too close to the limit.
+- **Marking values for the scalar function with NaN in the result.** The extra selects and the comparison cost up to 6% in f64 `log` and `sin`.
+- **A `pow` that left the low part of n ln(2) in the small term.** Its square is not small for large exponents. The error reached 626 ulp.
+- **`pow` with one part for z P(z).** The error reached 0.992 ulp. Adding it to 1/3 in two parts gave 0.801.
+- **One Horner chain in `pow`.** Odd and even terms apart took 4% less time.
+
+### Tests
+
+A generated test compares every function in six layouts with one value at a time, bit for bit, and with Blood's scalar function within one step. Another moves 40 edge values
+through every lane. Fixed bits check that ARM and x86 agree. `make check-curves` runs in CI with fewer values.
+
+These 27 faults made a test fail: in `pow`, a missing low part of 1/3, half of a correction, a lost remainder, the wrong sign for odd exponents, no factor on the
+low part and a range up to 720. In the others, no correction in `log1p` (both types), a lost sign of zero (`log1p` and `tan`), values below -1, wrong quadrants (three),
+no error of the cosine, a wrong shift, a lost remainder in f32 `log`, ranges that are too wide (two), a missing low part of ln(2) or π/2, wrong tails (three),
+scalar results from the wrong value (two), a lost mark for unusual lanes and a wrong coefficient. At first three passed. Fixed bits for large exponents and inputs near 88 now catch them.
