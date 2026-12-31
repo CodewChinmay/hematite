@@ -440,7 +440,8 @@ A position that `take` picks more than once, or a node that is joined more than 
 left out by `slice` or `take` have gradient zero, even where the slope of an earlier operation is infinite or NaN.
 Slices of one node share a single gradient array. Overlapping slices add their slopes in reverse graph order.
 Each addition rounds to the element type. In higher derivatives, contributions from separate branches can
-reach a shared node in a different order than before, so rounding can differ.
+reach a shared node in a different order than before, so rounding can differ. Near the largest finite
+number, one order can overflow to infinity where another does not.
 
 `solve(a, b)` and `cholesky(a)` accept the same shapes as the array methods and return the same errors, including
 `NotFinite`, `Singular` and `NotPositiveDefinite`. Neither gradient forms an inverse.

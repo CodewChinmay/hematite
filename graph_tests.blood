@@ -1529,3 +1529,22 @@ test "graph scale and shift pass the gradient check" {
         assert g.value(g.shift(x, 0.5)?)?.as_slice() == .Some([1.0, -0.5, 2.5, 0.75])
     }
 }
+
+test "many slices keep the sign of a zero slope" {
+    provide { Portable } {
+        let low = -0.0f64
+        // Every part covers the array, then only the ends, then the middle in one part of two.
+        for (first, second, expected) in [
+            (Slice {}, Slice { step: -1 }, [low, low, low]),
+            (Slice { step: 2 }, Slice { step: 2 }, [low, 0.0, low]),
+            (Slice {}, Slice { step: 2 }, [low, 0.0, low]),
+        ] {
+            let g = Graph.new<f64>()
+            let x = g.input(Tensor.ones<f64>([3])?.view())
+            let a = g.sum(g.mul(g.slice(x, 0, first)?, number(mut g, low))?)?
+            let b = g.sum(g.mul(g.slice(x, 0, second)?, number(mut g, low))?)?
+            let d = g.gradient(g.add(a, b)?, [x])?[0]
+            for i in 0..3 { assert g.value(d)?.get([i.to_i64()])?.to_bits() == expected[i].to_bits() }
+        }
+    }
+}

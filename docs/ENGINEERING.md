@@ -1241,3 +1241,22 @@ The system Python lacked NumPy. With the Blood project's Python on PATH,
 - **Checks.** The bit tests compare f32 and f64 for six shapes, both transposes, offsets, padding, NaN, infinities, beta 0 and 1, and limits of 0, 1, 2, 3, 4 and the
   largest `u64`. Starting every block at row zero made them fail, and so did leaving out the last row of a block. `make consumer` runs the file in a program that installs Hematite.
 - **Not met.** The issue asked for at most 10% at every size from 1 to 64. At 1 × 1 the extra call costs about 1 ns, up to 19%. Inlining the size check did not help.
+
+## 2026-12-31 · Review of the slice gradients and the threads file
+
+An independent review of #99 and #100 tried to break both. It compared slices with `take` through the third derivative, in f32 and f64, around `matmul`, `solve`,
+`cholesky`, maxima, `where` and layer normalization. The threads file matched `Portable` in every bit it tried. It found two things in the slice gradients:
+
+- **A counter that was not needed.** The sum of slices counted, in eight bytes for each element, how many parts reached it. Only the sign of a zero uses that count. The sum
+  now starts from −0, which changes no value. It counts in four bytes, and only when some part leaves positions out. One slice of a whole 1 × 12,000,000 f64 array:
+
+  | | Peak memory | Gradient, median of 3 |
+  |---|---:|---:|
+  | Before #99 | 482 MB | 20.7 ms |
+  | After #99 | 578 MB | 37.3 ms |
+  | Now | 482 MB | 25.2 ms |
+
+- **Overflow near the largest number.** A mixed second derivative adds 1e308, 1e308 and −1e308. The old order gave 1e308 and the new one gives infinity. We keep the new order:
+  every order has such cases, and the old one cost memory that grew with the square of the number of slices. [The API](API.md) now says so.
+
+6,000 random graphs gave the same printed first and second derivatives as the code before #99. A new test covers the sign of zero, and starting from +0 makes it fail.
