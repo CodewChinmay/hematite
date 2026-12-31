@@ -10,7 +10,7 @@ priv fn trig_select(t: f64, s: f64, c: f64, x: f64, odd: u64) -> f64 {
 }
 
 @inline(always)
-priv fn trig_four(x: simd<f64, 4>, cosine: bool) -> simd<f64, 4> {
+priv fn trig_core(x: simd<f64, 4>, cosine: bool) -> [f64; 4] {
     let ax = std.simd.f64x4.abs(x)
     let shift = wide_constant(if cosine { 6755399441055745.0f64 } else { 6755399441055744.0 })
     let t = std.simd.f64x4.fma(ax, wide_constant(0.6366197723675814), shift)
@@ -50,25 +50,33 @@ priv fn trig_four(x: simd<f64, 4>, cosine: bool) -> simd<f64, 4> {
     let u = s.to_array()
     let v = c.to_array()
     let odd = if cosine { 0u64 } else { 0x8000000000000000 }
-    let out = [trig_select(b[0], u[0], v[0], a[0], odd), trig_select(b[1], u[1], v[1], a[1], odd),
+    [trig_select(b[0], u[0], v[0], a[0], odd), trig_select(b[1], u[1], v[1], a[1], odd),
         trig_select(b[2], u[2], v[2], a[2], odd), trig_select(b[3], u[3], v[3], a[3], odd)]
-    if !std.simd.boolx4.all(ax <= wide_constant(8192.0)) {
-        for i in 0..4 {
-            if !(a[i].abs() <= 8192.0) { out[i] = if cosine { a[i].cos() } else { a[i].sin() } }
-        }
-    }
-    std.simd.f64x4.from_array(out)
 }
 
-priv fn trig_one(x: f64, cosine: bool) -> f64 { trig_four(wide_constant(x), cosine).to_array()[0] }
+priv fn trig_scalar(x: f64, cosine: bool) -> f64 { if cosine { x.cos() } else { x.sin() } }
+
+priv fn trig_one(x: f64, cosine: bool) -> f64 {
+    if x.abs() <= 8192.0 { trig_core(wide_constant(x), cosine)[0] } else { trig_scalar(x, cosine) }
+}
 
 priv fn trig_write<T: Element + Copy + std.Storable>(v: View<T>, cosine: bool, mut dst: [T]) {
     if v.as_slice() is .Some(xs) {
+        // Like exp_dense, no call to the scalar function in this loop.
         let i: u64 = 0
+        let usual = true
         while xs.len() - i >= 4 {
-            let y = trig_four(Element.four<T>(xs, i), cosine).to_array()
+            let x = Element.four<T>(xs, i)
+            let y = trig_core(x, cosine)
+            usual = std.simd.boolx4.all(std.simd.f64x4.abs(x) <= wide_constant(8192.0)) && usual
             for j in 0..4 { dst[i+j] = Element.narrow<T>(y[j]) }
             i += 4
+        }
+        if !usual {
+            for j in 0..i {
+                let x = Element.wide<T>(xs[j])
+                if !(x.abs() <= 8192.0) { dst[j] = Element.narrow<T>(trig_scalar(x, cosine)) }
+            }
         }
         while i < xs.len() {
             dst[i] = Element.narrow<T>(trig_one(Element.wide<T>(xs[i]), cosine))

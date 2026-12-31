@@ -1453,3 +1453,13 @@ here and with the same benchmark in an archive of 3b91997. Use jobs
 Set the four thread variables in `benchmarks/run.py` to one. Run old,
 NumPy, new and then reverse the order. Each pass has four warm-ups
 and nine samples of 128 calls at side 128 or eight at side 1024.
+
+### A slower exp, and the fix
+
+The first version of this change made `exp` 9 to 13% slower, although its kernel had not changed. 25 alternating pairs of runs showed it in all four
+sizes and types. The loop held a call to the scalar function for values outside the fast range. With `sin` and `cos` in the package the compiler
+stopped inlining that call, and a call in the loop appears to cost the constants their registers. Marking the functions as never inlined did not help.
+
+`exp_dense` and `trig_write` now run the loop without that call and note whether a value was outside the range. Only then does a second pass
+replace those values. The bits are the same. The same change made `log` 4 to 7% slower, probably because its test needs two comparisons,
+so `log` keeps its form.

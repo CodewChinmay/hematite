@@ -7,7 +7,7 @@ priv fn wide_constant(x: f64) -> simd<f64, 4> { std.simd.f64x4.splat(x) }
 priv fn exp_scale(t: f64) -> f64 { std.f64.from_bits(t.to_bits() << 52) }
 
 @inline(always)
-priv fn exp_four(x: simd<f64, 4>) -> simd<f64, 4> {
+priv fn exp_core(x: simd<f64, 4>) -> simd<f64, 4> {
     // At 1.5 * 2^52 the spacing is one. Include the exponent bias so
     // the low 11 bits of t encode the scale, even for negative powers.
     let shift = wide_constant(6755399441056767.0)
@@ -31,7 +31,12 @@ priv fn exp_four(x: simd<f64, 4>) -> simd<f64, 4> {
     p = std.simd.f64x4.fma(p, r, wide_constant(0.1666666666666667))
     p = std.simd.f64x4.fma(p, r, wide_constant(0.5))
     let q = std.simd.f64x4.fma(p, r, wide_constant(1.0))
-    let y = std.simd.f64x4.fma(q, r, wide_constant(1.0)) * scale
+    std.simd.f64x4.fma(q, r, wide_constant(1.0)) * scale
+}
+
+@inline(always)
+priv fn exp_four(x: simd<f64, 4>) -> simd<f64, 4> {
+    let y = exp_core(x)
     if std.simd.boolx4.all(std.simd.f64x4.abs(x) <= wide_constant(708.0)) { return y }
     let b = x.to_array()
     let out = y.to_array()
@@ -42,11 +47,21 @@ priv fn exp_four(x: simd<f64, 4>) -> simd<f64, 4> {
 priv fn exp_one(x: f64) -> f64 { exp_four(wide_constant(x)).to_array()[0] }
 
 priv fn exp_dense<T: Element + Copy + std.Storable>(xs: [T], mut dst: [T]) {
+    // No call to the scalar function in this loop: it would push the constants out of the registers.
     let i: u64 = 0
+    let usual = true
     while xs.len() - i >= 4 {
-        let y = exp_four(Element.four<T>(xs, i)).to_array()
+        let x = Element.four<T>(xs, i)
+        let y = exp_core(x).to_array()
+        usual = std.simd.boolx4.all(std.simd.f64x4.abs(x) <= wide_constant(708.0)) && usual
         for j in 0..4 { dst[i+j] = Element.narrow<T>(y[j]) }
         i += 4
+    }
+    if !usual {
+        for j in 0..i {
+            let x = Element.wide<T>(xs[j])
+            if !(x.abs() <= 708.0) { dst[j] = Element.narrow<T>(x.exp()) }
+        }
     }
     while i < xs.len() {
         dst[i] = Element.narrow<T>(exp_one(Element.wide<T>(xs[i])))
