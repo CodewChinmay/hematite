@@ -1,0 +1,38 @@
+name: Set up Hematite
+description: Install the pinned Blood toolchain, NumPy, OpenBLAS on Linux, and the locked packages.
+inputs:
+  platform:
+    description: The platform part of the Blood archive name.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      with:
+        python-version: "3.13"
+    - name: Install LP64 OpenBLAS
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update -o Acquire::Languages=none
+        sudo apt-get install -y --no-install-recommends libopenblas-dev clang-18
+        echo "BLOOD_CC=clang-18" >> "$GITHUB_ENV"
+    - name: Verify and install Blood 0.0.28
+      shell: bash
+      env:
+        PLATFORM: ${{ inputs.platform }}
+      run: |
+        cd "$RUNNER_TEMP"
+        archive=blood-0.0.28-$PLATFORM.tar.gz
+        curl --retry 3 -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.28/$archive" -o "$archive"
+        awk -v file="$archive" '$2 == file' "$GITHUB_WORKSPACE/validation/toolchains.sha256" | shasum -a 256 -c -
+        mkdir toolchain
+        tar -xzf "$archive" -C toolchain
+        echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
+    - name: Resolve locked dependencies
+      shell: bash
+      run: |
+        blood --version
+        blood pkg fetch
+        git diff --exit-code -- package.lock
+        python3 -m pip install --only-binary=:all: numpy==2.6.0

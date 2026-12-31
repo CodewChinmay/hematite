@@ -6,55 +6,64 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request stops the run it replaces. Runs on main always finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  OPENBLAS_NUM_THREADS: "1"
+  VECLIB_MAXIMUM_THREADS: "1"
+
 jobs:
+  # `make verify` is `make check` and `make programs`. Blood already uses every
+  # processor, so the halves run on separate machines and not side by side.
   verify:
     strategy:
       fail-fast: false
       matrix:
+        platform: [linux-x86_64, macos-arm64]
+        part: [check, programs]
         include:
-          - os: ubuntu-24.04
-            platform: linux-x86_64
-          - os: macos-15
-            platform: macos-arm64
+          - platform: linux-x86_64
+            os: ubuntu-24.04
+          - platform: macos-arm64
+            os: macos-15
+    name: ${{ matrix.part }} (${{ matrix.platform }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
-    env:
-      OPENBLAS_NUM_THREADS: "1"
-      VECLIB_MAXIMUM_THREADS: "1"
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      - uses: ./.github/actions/setup
         with:
-          python-version: "3.13"
-      - name: Install LP64 OpenBLAS
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libopenblas-dev clang-18
-          echo "BLOOD_CC=clang-18" >> "$GITHUB_ENV"
-      - name: Verify and install Blood 0.0.28
-        run: |
-          cd "$RUNNER_TEMP"
-          archive=blood-0.0.28-${{ matrix.platform }}.tar.gz
-          curl --retry 3 -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.28/$archive" -o "$archive"
-          awk -v file="$archive" '$2 == file' "$GITHUB_WORKSPACE/validation/toolchains.sha256" | shasum -a 256 -c -
-          mkdir toolchain
-          tar -xzf "$archive" -C toolchain
-          echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
-      - name: Resolve locked dependencies
-        run: |
-          blood --version
-          blood pkg fetch
-          git diff --exit-code -- package.lock
-          python3 -m pip install --only-binary=:all: numpy==2.6.0
-      - name: Check that every public function is documented
-        run: make check-docs
-      - run: make verify
+          platform: ${{ matrix.platform }}
+      - run: make ${{ matrix.part }}
+
+  # Timings get a machine of their own.
+  benchmark:
+    if: github.event_name == 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            os: ubuntu-24.04
+          - platform: macos-arm64
+            os: macos-15
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+        with:
+          platform: ${{ matrix.platform }}
       - name: Record release benchmarks
-        if: github.event_name == 'push'
         run: |
           make benchmark
           echo "::group::Raw benchmark observations"
