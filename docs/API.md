@@ -466,6 +466,49 @@ in `libopenblas-dev`. Dimensions and leading dimensions passed to CBLAS
 must fit signed 32-bit integers. Native code executes with the process's
 privileges. There is no implicit provider switch or automatic fallback.
 
+### Einsum
+
+`hematite.einsum(text, views)?` names the axes of one or two arrays with letters, and those of the result after `->`. A letter missing from the
+result is summed. A letter used twice in one input takes the diagonal.
+
+```blood
+let product = hematite.einsum("ij,jk->ik", [a.view(), b.view()])?
+let batches = hematite.einsum("bij,bjk->bik", [x.view(), y.view()])?
+let trace = hematite.einsum("ii->", [a.view()])?
+```
+
+- **Text.** Letters from `a` to `z` and `A` to `Z`, where case matters. Spaces are ignored. The result always comes after `->`, and may be empty for one
+  number. Its letters must be in an input, each once. The list takes fresh views, as in `concatenate`.
+- **Left out.** `...`, a result that is not written, three or more inputs, and an axis of size 1 that stands for a longer one. NumPy accepts these.
+- **Provider.** It needs a `blas` provider, like `matmul`, even for a text without a matrix product. The text is only read when the program runs, so the
+  compiler cannot know whether it needs one.
+- **Empty arrays** follow NumPy. A sum over a letter of size zero is +0.
+
+The text alone decides which of these rows applies, never the sizes or strides:
+
+| Text | Sums |
+|---|---|
+| No letter is summed, as in `ij->ji` or `i,j->ij` | None. One input is copied with its bits. Two inputs have the bits of `mul`. |
+| One input | Compensated, as `reduce_axis` for one summed letter and as `sum()` for several or for an empty result. |
+| Two inputs, and a summed letter is in only one, as `i` in `ij,jk->k` | That input is first summed over it as above and rounded to the element type. Then the other rows apply. |
+| Two inputs with the same letters, as in `i,i->` or `bi,bi->b` | Products in f64, added like `sum()`: compensated in f64, and rounded once in f32. |
+| Any other text, as `ij,jk->ik` or `ij,j->i` | A matrix product by your provider in the element type, with the rounding of `matmul`. |
+
+NaN and infinities follow the same steps. When a letter is summed first, zero times infinity can drop out: `i,j->j` for `[0, 1]` and `[inf]` gives infinity,
+where NumPy gives NaN. The result is never finite in such a case. The first sum can also overflow.
+
+Matrix products use the strides of the inputs when the letters of a group lie next to each other in memory, and a copy otherwise. A result whose letters are
+in another order than batch, rows, columns is copied once more.
+
+| Error | Meaning |
+|---|---|
+| `.EinsumText { at }` | The text breaks a rule at byte `at`, counted from 0. Without `->` this is its length. |
+| `.EinsumOutput { at }` | The letter of the result at byte `at` is in no input, or appears twice. |
+| `.EinsumInputs { expected, actual }` | The text names another number of inputs than the list has. |
+| `.Rank { expected, actual }` | An input has another number of axes than letters. |
+| `.EinsumSize { input, axis, expected, actual }` | This axis has another size than an earlier axis with the same letter. Both are counted from 0. |
+| `.ShapeOverflow` | The result is too large. |
+
 ### Choosing a provider
 
 | Provider | Use it for |

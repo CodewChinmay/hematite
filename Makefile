@@ -130,6 +130,8 @@ compare-arrays: | build
 compare-numerics: | build
 	blood build --release --frozen validation.products.main -o build/products
 	$(PYTHON) validation/products.py
+	blood build --release --frozen validation.einsum.main -o build/einsum-check
+	$(PYTHON) validation/einsum.py
 	blood build --release --frozen validation.linear.main -o build/linear
 	$(PYTHON) validation/linear.py
 	blood build --release --frozen validation.single.main -o build/single

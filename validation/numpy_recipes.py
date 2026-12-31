@@ -107,6 +107,7 @@ def operators():
         "-a": -a,
         "a ** 2.": a ** 2.,
         "a @ b": a @ b,
+        'np.einsum("ij,jk->ik", a, b)': np.einsum("ij,jk->ik", a, b),
         "a > 2.": a > 2.,
         "b.T": b.T,
         "a[1, 0]": a[1, 0],
@@ -165,10 +166,11 @@ def recipe(name, call, expected):
         if re.search(rf"(?<!\.)\b{key}\b", "\n".join(lines)):
             binding = "values: Vec<f64>" if key == "values" else key
             lines.insert(0, f"let {binding} = {value}")
-    if name in ("dot", "a @ b"):
+    if name in ("dot", "a @ b") or "einsum" in name:
         lines = ["provide { blas.Ref } {", *["    " + line for line in lines], "}"]
     body = "\n".join("    " + line for line in lines)
-    return f'\ntest "numpy {name}" {{\n{body}\n}}\n'
+    title = "einsum" if "einsum" in name else name
+    return f'\ntest "numpy {title}" {{\n{body}\n}}\n'
 
 
 def generate():
