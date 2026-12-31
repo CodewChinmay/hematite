@@ -128,6 +128,6 @@ benchmark: | build
 	blood build --release --frozen benchmarks.elements.main -o build/measure-elements
 	blood build --release --frozen benchmarks.products.main -o build/measure-products
 	$(PYTHON) benchmarks/baseline.py
-	$(PYTHON) benchmarks/run.py --baseline build/measure-v02 --science-baseline build/measure-science-v02
+	$(PYTHON) benchmarks/run.py --baseline build/measure-v03 --science-baseline build/measure-science-v03
 	./build/measure-elements
 	./build/measure-products
