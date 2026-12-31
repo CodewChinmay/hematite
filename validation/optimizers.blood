@@ -1,0 +1,45 @@
+// Optimizer probe. Reads NPY arrays, each preceded by its length as eight little-endian bytes: the settings,
+// then the start and the gradients of all steps for each weight. Writes the weights after every step the same way.
+namespace validation.optimizers
+
+fn put(mut out: Vec<u8>, bytes: [u8]) {
+    out.push_u64_le(bytes.len())
+    out.push_bytes(bytes)
+}
+
+fn run<T: hematite.Element + Copy + std.Storable>(settings: [f64], parts: [[u8]]) -> Vec<u8> fails { hematite.Error } {
+    let weights: Vec<hematite.NamedTensor<T>> = []
+    let gradients: Vec<hematite.Tensor<T>> = []
+    for k in 0..parts.len() / 2 {
+        weights.push(hematite.NamedTensor { name: "w$k", value: hematite.Tensor.from_npy<T>(parts[2 * k])? })
+        gradients.push(hematite.Tensor.from_npy<T>(parts[2 * k + 1])?)
+    }
+    let descent = hematite.GradientDescent.new(weights, settings[2], settings[3])?
+    let adam = hematite.Adam.new(weights, settings[2], settings[3], settings[4], settings[5])?
+    let out: Vec<u8> = []
+    for step in 0..gradients[0].shape()[0] {
+        let now: Vec<hematite.View<T>> = []
+        for g in gradients { now.push(g.view().select(0, step.to_i64())?) }
+        if settings[1] == 0.0 { descent.step(mut weights, now)? } else { adam.step(mut weights, now)? }
+        for w in weights { put(mut out, w.value.view().to_npy()?) }
+    }
+    out
+}
+
+pub fn main() fails { std.sys.IoError, hematite.Error } {
+    provide { std.sys.Host } {
+        let input = std.sys.Stdio.read_all_bytes(64 * 1024 * 1024)?
+        let bytes: [u8] = input.view_of()
+        let parts: Vec<[u8]> = []
+        let at: u64 = 0
+        while at < bytes.len() {
+            let from = at + 8
+            at = from + std.bytes.load_u64_le(bytes, at)
+            parts.push(bytes[from..at])
+        }
+        // Element size, rule, rate, momentum or beta1, beta2, epsilon.
+        let settings = hematite.Tensor.from_npy<f64>(parts[0])?.into_vec()
+        let out = if settings[0] == 4.0 { run<f32>(settings, parts.view_of()[1..])? } else { run<f64>(settings, parts.view_of()[1..])? }
+        std.sys.Stdio.write_out(out)?
+    }
+}

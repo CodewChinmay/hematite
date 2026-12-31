@@ -680,3 +680,28 @@ gradient descent, with a loss that uses `cholesky` and `solve`. The data is synt
 - Wrote the [v0.5 criteria](ACCEPTANCE-v0.5.md) before any code. A model is a list of named tensors that the graph, the optimizer and the file share.
 - `.npz` moves from v0.5 to v0.7, where the roadmap already lists it. Safetensors is enough to exchange weights with Python.
 - Batch normalization waits. It is the only planned layer with hidden state between steps.
+
+## 2026-12-31 · Gradient descent, momentum and Adam
+
+`GradientDescent` and `Adam` in [optimize.blood](../optimize.blood), for [issue 32](https://github.com/desboisGIT/hematite/issues/32).
+
+- **NaN and infinite gradients are refused** with `NotFinite` before the first write, so the last good weights survive. PyTorch writes NaN into
+  the weights. The check reads every gradient once more.
+- **State is f64 for f32 weights too.** In f32 the square of a gradient above 1.8e19 is infinite. Adam would then divide by infinity and stop
+  moving that weight without any sign. The price is memory: 16 bytes of state for each f32 weight element, where PyTorch uses 8. For f64,
+  Adam refuses gradients beyond 1e154 for the same reason.
+- **Epsilon must be above zero.** With zero, a weight whose gradient is always zero becomes 0 / 0.
+- **No new error variants.** `Length`, `OutputShape`, `NotFinite` and `InvalidBounds` cover every refusal. They do not say which weight is wrong.
+- **Gradient descent always keeps a velocity,** also without momentum. One code path costs 8 bytes for each weight element.
+- **NumPy.** 100 steps, six weights including a scalar and an empty one, five settings. NumPy uses weighted sums over all
+  gradients and not the recurrence. Errors are divided by max(1, |weight|). Largest in f64: 1.3e-14, limit 1e-12. Largest in f32: 5.9e-6 for momentum and
+  7.5e-7 for the others, limit 1e-5. The momentum weights travel far and round at each step. PyTorch differs from NumPy by 5.0e-6 there.
+- **PyTorch, once.** PyTorch 2.16.0, NumPy 2.6.0 and Python 3.14.10 on an Apple M4, on the same cases. `SGD(lr, momentum)` and `Adam(lr, betas, eps)` with
+  all other settings at their defaults: dampening 0, weight decay 0, and Nesterov, AMSGrad and maximize off. The NumPy version differs from PyTorch by at most 1.2e-14 in f64 and
+  5.0e-6 in f32, and Hematite by at most 7.0e-15 and 5.3e-6. PyTorch was in a temporary environment outside the repository.
+- **Allocations.** Zero per step, also for the first one and for a transposed gradient. A test with a budget of zero holds this.
+- **Time.** One step on a million weights takes 1.3 ms with momentum and 1.8 ms with Adam, in f32 and f64. PyTorch on one thread takes 0.29 and
+  0.73 ms in f32. A plain step from two array operations takes 0.33 ms in f32, but it has no check and allocates two arrays. No SIMD path yet.
+- **Deliberate faults.** 20: signs, missing factors, both bias corrections, the place of epsilon, a default, the step count, each check, and strides. The Blood
+  tests caught all 20. The NumPy comparison caught the 9 that change its cases.
+- **Failed attempts.** Only compiler refusals in the tests: a duplicate helper name, untyped literals and a view that left its loop.

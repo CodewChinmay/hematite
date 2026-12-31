@@ -374,6 +374,49 @@ with a large one, so leave out constant terms or check in f64. Rounding inside t
 terms cancel or when the function changes quickly within a step. A kink that appears only when several elements move together is not
 found. One passing point does not prove the rule for every input.
 
+## Training a model
+
+A model is a list of `NamedTensor<T>`, each with a `name` and a `value`. The graph takes the weights and the optimizer updates them.
+This fits y = 2x + 1. `x` and `y` are tensors of shape `[4, 1]`.
+
+```blood
+let weights: Vec<hematite.NamedTensor<f32>> = [
+    hematite.NamedTensor { name: "slope", value: hematite.Tensor.zeros<f32>([1, 1])? }
+    hematite.NamedTensor { name: "offset", value: hematite.Tensor.zeros<f32>([1])? }
+]
+let adam = hematite.Adam.new(weights, 0.05)?
+for _ in 0..1000 {
+    let g = hematite.Graph.new<f32>()
+    let w = g.inputs(weights)
+    let error = g.sub(g.add(g.matmul(g.input(x.view()), w[0])?, w[1])?, g.input(y.view()))?
+    let loss = g.reduce(g.mul(error, error)?, .Mean)?
+    let slopes = g.gradient(loss, w)?
+    adam.step(mut weights, g.values(slopes)?)?
+}
+```
+
+`g.inputs(weights)` copies every weight into the graph and returns the nodes in the same order. `g.values(nodes)?` borrows the arrays
+behind several nodes.
+
+| Optimizer | Same steps in PyTorch |
+|---|---|
+| `GradientDescent.new(weights, rate, momentum)?` | `torch.optim.SGD(weights, lr=rate, momentum=momentum)`. The momentum defaults to 0. |
+| `Adam.new(weights, rate, beta1, beta2, epsilon)?` | `torch.optim.Adam(weights, lr=rate, betas=(beta1, beta2), eps=epsilon)`. The last three default to 0.9, 0.999 and 1e-8. |
+
+All other PyTorch settings stay at their defaults: no dampening, Nesterov, weight decay, AMSGrad or `maximize`.
+The rate must be finite and not negative, epsilon finite and above 0, and the momentum and both betas at least 0 and below 1.
+Otherwise `new` returns `InvalidBounds`.
+
+- **One optimizer for the whole model.** Keep it for all steps. It remembers the number and shapes of the weights, but not their names, so
+  always pass weights and gradients in the same order.
+- **In place.** `step(mut weights, gradients)?` changes the weights and allocates nothing. Gradients are views and may have any strides.
+- **Refused steps change nothing.** A different number of weights or gradients gives `Length`, and a different shape gives `OutputShape`.
+- **NaN and infinity.** A gradient with NaN or infinity gives `NotFinite`, and you still have the last good weights. PyTorch would write
+  NaN into the weights. Adam also refuses an f64 gradient beyond 1e154, because its square could be infinite. The new weights are not checked. A rate that
+  is far too large can make them infinite, and you will see that in the weights and the next loss.
+- **Precision and memory.** The rules compute in f64 and round each new weight once. The state is f64 for both element types: 8 bytes for each
+  weight element in gradient descent, also without momentum, and 16 in Adam.
+
 ## Equations and factorizations
 
 These need no BLAS provider and fail only with `hematite.Error`.
@@ -405,23 +448,23 @@ A project that also uses its `linalg` package directly must pick the same versio
 | `hematite.Error` variant | Check |
 |---|---|
 | `.ShapeOverflow` | Capacity of the requested shape, including nonzero dimensions of empty shapes |
-| `.Length` | Expected and actual element counts for a shape |
+| `.Length` | Expected and actual element counts for a shape, or numbers of weights or gradients for an optimizer |
 | `.Rank` | Number of indices, minimum matrix rank or target broadcast rank |
 | `.Axis`, `.Index` | Signed axis or coordinate outside its domain |
 | `.Permutation`, `.ZeroStep` | Repeated, missing or invalid axis, or a zero slice step |
 | `.NonContiguous` | A reshape would require an element copy |
 | `.Broadcast` | Incompatible extents and their aligned output axis |
-| `.OutputShape` | Incorrect reused destination, even when element counts match |
+| `.OutputShape` | Incorrect reused destination, even when element counts match, or a weight or gradient whose shape the optimizer does not expect |
 | `.EmptyReduction` | At least one empty group lacks an identity |
 | `.Contraction` | Unequal inner matrix dimensions |
 | `.MaskShape` | A mask whose shape differs from the view it selects from |
 | `.NotSquare`, `.RightSide` | A matrix that must be square, or a right-hand side with the wrong number of rows |
-| `.NotFinite` | NaN or infinity given to a solver, or in the input or loss of `check_gradient` |
+| `.NotFinite` | NaN or infinity given to a solver, in the input or loss of `check_gradient`, or in a gradient given to an optimizer |
 | `.Singular`, `.NotPositiveDefinite`, `.NotConverged` | No unique solution, an unsuitable Cholesky input, or an iteration that did not settle |
 | `.UnknownNode`, `.NotOneValue` | A node that the graph does not have, or a loss that holds more or less than one value |
 | `.EmptyInput`, `.JoinShape` | Joining no arrays or checking a gradient at an empty input, or joining arrays whose other axes differ |
 | `.NotSingleton` | Squeezing an axis whose size is not one |
-| `.InvalidBounds` | NaN or reversed bounds in `clip`, a nonfinite end in `linspace`, or a negative or NaN tolerance |
+| `.InvalidBounds` | NaN or reversed bounds in `clip`, a nonfinite end in `linspace`, a negative or NaN tolerance, or an optimizer setting outside its range |
 | `.DegreesOfFreedom` | Too few samples for the requested `ddof` |
 | `.InvalidNpy`, `.UnsupportedNpy` | Damaged NumPy data, or a valid format this version does not read |
 

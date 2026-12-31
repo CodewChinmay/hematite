@@ -1,0 +1,167 @@
+namespace hematite
+
+/// One weight of a model and its name. A model is a list of these, in an order that you choose.
+pub struct NamedTensor<T> {
+    pub name: str
+    pub value: Tensor<T>
+}
+
+/// Gradient descent with optional momentum, for all weights of a model. It keeps one velocity for each weight element.
+pub struct GradientDescent<T> {
+    priv rate: f64
+    priv momentum: f64
+    priv velocity: Vec<Tensor<f64>>
+}
+
+/// The Adam rule, for all weights of a model. It keeps two running averages for each weight element.
+pub struct Adam<T> {
+    priv rate: f64
+    priv beta1: f64
+    priv beta2: f64
+    priv epsilon: f64
+    priv steps: u64
+    priv mean: Vec<Tensor<f64>>
+    priv square: Vec<Tensor<f64>>
+}
+
+// The square of a larger gradient could be infinite. Adam would then stop moving that weight without a sign.
+priv const ADAM_LIMIT: f64 = 1.0e154
+
+// State is f64 for both element types, so the square of any f32 gradient is finite and nonzero.
+priv fn zero_state<T: Element + Copy + std.Storable>(weights: [NamedTensor<T>]) -> Vec<Tensor<f64>> fails { Error } {
+    let out: Vec<Tensor<f64>> = []
+    for w in weights { out.push(Tensor.zeros<f64>(w.value.dims)?) }
+    out
+}
+
+// NaN fails both comparisons.
+priv fn check_rate(rate: f64) fails { Error } { if !(rate >= 0.0 && rate <= std.f64.MAX) { fail .InvalidBounds } }
+priv fn check_decay(x: f64) fails { Error } { if !(x >= 0.0 && x < 1.0) { fail .InvalidBounds } }
+
+/// Start gradient descent for these weights, with zero velocity. The rate must be finite and not negative, and the momentum
+/// at least 0 and below 1. Anything else gives `InvalidBounds`.
+pub fn GradientDescent.new<T: Element + Copy + std.Storable>(weights: [NamedTensor<T>], rate: f64, momentum: f64 = 0.0) -> GradientDescent<T> fails { Error } {
+    check_rate(rate)?
+    check_decay(momentum)?
+    GradientDescent { rate, momentum, velocity: zero_state(weights)? }
+}
+
+/// Start Adam for these weights, with zero averages. The rate must be finite and not negative, both betas at least 0 and
+/// below 1, and epsilon finite and above 0. Anything else gives `InvalidBounds`.
+pub fn Adam.new<T: Element + Copy + std.Storable>(weights: [NamedTensor<T>], rate: f64, beta1: f64 = 0.9, beta2: f64 = 0.999, epsilon: f64 = 1.0e-8) -> Adam<T> fails { Error } {
+    check_rate(rate)?
+    check_decay(beta1)?
+    check_decay(beta2)?
+    check_rate(epsilon)?
+    // With a zero gradient the step would be 0 / 0.
+    if epsilon == 0.0 { fail .InvalidBounds }
+    Adam { rate, beta1, beta2, epsilon, steps: 0, mean: zero_state(weights)?, square: zero_state(weights)? }
+}
+
+// A contiguous view is one row, whatever its rank.
+priv fn row_width<T: Element + Copy + std.Storable>(v: View<T>) -> u64 {
+    if v.is_contiguous() { v.len() } else { v.layout.dims[v.rank() - 1] }
+}
+
+priv fn row_at<T: Element + Copy + std.Storable>(v: View<T>, i: u64) -> Row<T> {
+    if v.is_contiguous() { Row { data: v.data, base: v.layout.base, step: 1 } } else { logical_row(v, i) }
+}
+
+// Everything that can refuse a step happens here, before the first write.
+priv fn check_step<T: Element + Copy + std.Storable>(weights: [NamedTensor<T>], gradients: [View<T>], state: [Tensor<f64>], limit: f64) fails { Error } {
+    if weights.len() != state.len() { fail .Length { expected: state.len(), actual: weights.len() } }
+    if gradients.len() != state.len() { fail .Length { expected: state.len(), actual: gradients.len() } }
+    for k in 0..state.len() {
+        if !std.slice.eq(weights[k].value.dims, state[k].dims) || !std.slice.eq(gradients[k].shape(), state[k].dims) { fail .OutputShape }
+    }
+    for g in gradients {
+        if g.is_empty() { continue }
+        let width = row_width(g)
+        for r in 0..g.len() / width {
+            let row = row_at(g, r)
+            for i in 0..width {
+                // NaN fails the comparison too.
+                if !(Element.wide<T>(scalar(row, i)).abs() <= limit) { fail .NotFinite }
+            }
+        }
+    }
+}
+
+/// Update every weight in place: velocity = momentum · velocity + gradient, then weight = weight - rate · velocity.
+/// Gradients come in the order of the weights. A different count gives `Length`, a different shape `OutputShape`, and a NaN or
+/// infinite gradient `NotFinite`. A refused step changes neither the weights nor the optimizer.
+pub fn GradientDescent.step<T: Element + Copy + std.Storable>(mut o: GradientDescent<T>, mut weights: [NamedTensor<T>], gradients: [View<T>]) fails { Error } {
+    check_step(weights, gradients, o.velocity, std.f64.MAX)?
+    for k in 0..gradients.len() {
+        let g = gradients[k]
+        if g.is_empty() { continue }
+        let width = row_width(g)
+        for r in 0..g.len() / width {
+            let from = r * width
+            descend(mut weights[k].value.data.slice_mut(from, from + width), mut o.velocity[k].data.slice_mut(from, from + width),
+                row_at(g, r), o.rate, o.momentum)
+        }
+    }
+}
+
+priv fn descend<T: Element + Copy + std.Storable>(mut w: [T], mut velocity: [f64], g: Row<T>, rate: f64, momentum: f64) {
+    for i in 0..w.len() {
+        let v = momentum * velocity[i] + Element.wide<T>(scalar(g, i))
+        velocity[i] = v
+        w[i] = Element.narrow<T>(Element.wide<T>(w[i]) - rate * v)
+    }
+}
+
+/// Update every weight in place with bias-corrected averages:
+/// weight = weight - rate · (mean / (1 - beta1^n)) / (sqrt(square / (1 - beta2^n)) + epsilon) at step n = 1, 2, ...
+/// Gradients come in the order of the weights. A different count gives `Length`, a different shape `OutputShape`, and a NaN or
+/// infinite gradient, or one beyond 1e154, `NotFinite`. A refused step changes neither the weights nor the optimizer.
+pub fn Adam.step<T: Element + Copy + std.Storable>(mut o: Adam<T>, mut weights: [NamedTensor<T>], gradients: [View<T>]) fails { Error } {
+    check_step(weights, gradients, o.mean, ADAM_LIMIT)?
+    o.steps += 1
+    let n = o.steps.to_f64()
+    let rule = AdamRule {
+        beta1: o.beta1, beta2: o.beta2, epsilon: o.epsilon
+        rate: o.rate / (1.0 - o.beta1.pow(n))
+        spread: (1.0 - o.beta2.pow(n)).sqrt()
+    }
+    for k in 0..gradients.len() {
+        let g = gradients[k]
+        if g.is_empty() { continue }
+        let width = row_width(g)
+        for r in 0..g.len() / width {
+            let from = r * width
+            adapt(mut weights[k].value.data.slice_mut(from, from + width), mut o.mean[k].data.slice_mut(from, from + width),
+                mut o.square[k].data.slice_mut(from, from + width), row_at(g, r), rule)
+        }
+    }
+}
+
+// `rate` and `spread` hold the bias corrections of this step.
+@derive(Copy)
+priv struct AdamRule { beta1: f64, beta2: f64, epsilon: f64, rate: f64, spread: f64 }
+
+priv fn adapt<T: Element + Copy + std.Storable>(mut w: [T], mut mean: [f64], mut square: [f64], g: Row<T>, rule: AdamRule) {
+    for i in 0..w.len() {
+        let x = Element.wide<T>(scalar(g, i))
+        let m = rule.beta1 * mean[i] + (1.0 - rule.beta1) * x
+        let s = rule.beta2 * square[i] + (1.0 - rule.beta2) * (x * x)
+        mean[i] = m
+        square[i] = s
+        w[i] = Element.narrow<T>(Element.wide<T>(w[i]) - rule.rate * m / (s.sqrt() / rule.spread + rule.epsilon))
+    }
+}
+
+/// Copy every weight of a model into the graph. The nodes are in the order of the weights.
+pub fn Graph.inputs<T: Element + Copy + std.Storable>(mut g: Graph<T>, weights: [NamedTensor<T>]) -> Vec<Node> {
+    let out = Vec.with_capacity<Node>(weights.len())
+    for w in weights { out.push(g.input(w.value.view())) }
+    out
+}
+
+/// The arrays behind several nodes, in the same order. Fails with `UnknownNode` when the graph has no such node.
+pub fn Graph.values<T: Element + Copy + std.Storable>(g: Graph<T>, nodes: [Node]) -> Vec<View<T>> fails { Error } {
+    let out = Vec.with_capacity<View<T>>(nodes.len())
+    for n in nodes { out.push(g.value(n)?) }
+    out
+}

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased · Neural networks
+
+**Added**
+
+- `GradientDescent`, with optional momentum, and `Adam`. One optimizer updates all weights of a model in place, with the same steps as
+  `torch.optim`. A refused step, such as one with a NaN gradient, changes nothing.
+- `NamedTensor`, a name and a tensor. A model is a list of them.
+- `Graph.inputs` and `Graph.values` pass a whole list of weights into a graph and their gradients out of it.
+
 ## v0.4.0 · Automatic differentiation
 
 **Added**

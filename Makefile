@@ -88,6 +88,8 @@ compare-numerics: | build
 	$(PYTHON) validation/single.py
 	blood build --release --frozen validation.gradients.main -o build/gradients
 	$(PYTHON) validation/gradients.py
+	blood build --release --frozen validation.optimizers.main -o build/optimizers
+	$(PYTHON) validation/optimizers.py
 	blood build --frozen validation.files.main -o build/files
 	$(PYTHON) validation/files.py
 
