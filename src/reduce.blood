@@ -170,22 +170,27 @@ priv fn join_lanes(s: LaneSums) -> Accumulator {
     end
 }
 
-priv fn lane_sum<T: Element + Copy + std.Storable, M: Term + Copy>(v: View<T>, term: M) -> Accumulator {
+priv fn lane_sum<T: Element + Copy + std.Storable, M: Term + Copy>(v: View<T>, term: M) -> Accumulator { lane_range(v, term, 0, v.len()) }
+
+// The lanes of `count` values from logical position `from`. The first of them goes to lane 0.
+priv fn lane_range<T: Element + Copy + std.Storable, M: Term + Copy>(v: View<T>, term: M, from: u64, count: u64) -> Accumulator {
     let s = lane_sums()
     // Values that wait until their vector is full, across the ends of rows.
     let waiting = [0.0f64; 4]
     let at: u64 = 0
     let dense = v.is_contiguous()
     let width = if dense { v.len() } else { v.shape()[v.rank() - 1] }
-    for i in 0..v.len() / width {
+    let i = from / width
+    let j = from % width
+    while at < count {
         let r = if dense { Row { data: v.data, base: v.layout.base, step: 1 } } else { row_in_order(v, i) }
-        let j: u64 = 0
-        while j < width {
-            if at % LANES == 0 && width - j >= LANES {
-                let next = add_row(mut s, term, r, j, width)
+        let stop = std.num.min(width, j + (count - at))
+        while j < stop {
+            if at % LANES == 0 && stop - j >= LANES {
+                let next = add_row(mut s, term, r, j, stop)
                 at += next - j
                 j = next
-            } else if at % 4 == 0 && width - j >= 4 {
+            } else if at % 4 == 0 && stop - j >= 4 {
                 add_four<T>(mut s, at / 4 % 4, Term.of(term, four_apart(r, j)))
                 at += 4
                 j += 4
@@ -196,6 +201,8 @@ priv fn lane_sum<T: Element + Copy + std.Storable, M: Term + Copy>(v: View<T>, t
                 if at % 4 == 0 { add_four<T>(mut s, (at / 4 - 1) % 4, Term.of(term, std.simd.f64x4.from_array(waiting))) }
             }
         }
+        i += 1
+        j = 0
     }
     if at % 4 != 0 {
         // A lane is never -0, so adding +0 to the unused ones changes nothing.

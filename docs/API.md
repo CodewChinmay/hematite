@@ -295,6 +295,39 @@ With fewer than 64 values they add in order with compensation.
   the last digit of an f32.
   For such data, use `v.convert<f32, f64>().view().sum()`, which is compensated.
 
+### Reductions on several threads
+
+Hematite never starts a thread. To reduce large arrays on several threads, copy [one file](../examples/reductions.blood) into your program:
+
+```blood
+provide { std.tasks.PoolTasks } {
+    let total = reduce(x.view(), .Sum, 4)?
+    let means = reduce_axis(x.view(), 0, .Mean, 4)?
+}
+```
+
+Your program needs the `.Scheduler` capability. The last argument is the largest number of threads, and it never changes a bit of the result.
+Arrays with fewer than 262,144 values stay on the calling thread.
+
+- **`reduce_axis`** gives the same bits as `v.reduce_axis`. Each thread takes some of the groups. An array with one axis has one group, so it stays on one thread.
+- **`reduce` with `.Min` or `.Max`** gives the same value as `v.reduce`.
+- **`reduce` with `.Sum` or `.Mean`** adds blocks of 32,768 values and then joins them in order. **With more than one block, the last digit can differ from
+  `v.sum()` and `v.reduce(.Mean)?`**, for any number of threads. Every layout of the same values still gives the same bits.
+
+The file uses three functions, which you can also call yourself:
+
+| Call | Result |
+|---|---|
+| `v.block_count()` | Number of blocks: one for every 32,768 values in row-major order, and one for the rest |
+| `v.reduce_block(op, index)?` | A `hematite.Block`, the result of one block before rounding |
+| `v.reduce_blocks(op, blocks)?` | The result for the whole array. Pass all blocks of the same view in the order of their indices, made with the same `op`. |
+
+A block adds like `sum()`, in 16 lanes. In f64 it keeps its correction, so the error has the same form as that of `sum()`: a value that one block loses to rounding still reaches
+the result. In f32 the error before rounding is at most about 2,100 × 2^-53 times the sum of the absolute values.
+A wrong index gives `.Index` and a wrong number of blocks `.Length`. An empty array has no blocks.
+If a joined sum is not finite, `reduce_blocks` adds all values again in order on the calling thread. So a sum overflows only if it also overflows in order, but
+threads do not help much for arrays with NaN or infinities.
+
 ## Statistics
 
 Observations are rows and variables are columns.

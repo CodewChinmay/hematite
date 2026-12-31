@@ -1,0 +1,96 @@
+namespace examples.reductions_tests
+
+const OPS: [hematite.Reduction; 4] = [.Sum, .Mean, .Min, .Max]
+
+priv fn bits<T: hematite.Element + Copy + std.Storable>(x: T) -> u64 { hematite.Element.wide<T>(x).to_bits() }
+
+// Every number of threads gives the bits of one thread, and an axis the bits of the plain call.
+priv fn check_threads<T: hematite.Element + Copy + std.Storable>(v: hematite.View<T>) needs { std.tasks.Tasks } fails { hematite.Error } {
+    for op in OPS {
+        let one = examples.reductions.reduce(v, op, 1)?
+        let plain = v.reduce(op)?
+        if op == .Min || op == .Max || v.len() <= 32768 { assert bits(one) == bits(plain) }
+        for threads in [0u64, 2, 3, 4, 8] { assert bits(examples.reductions.reduce(v, op, threads)?) == bits(one) }
+        for axis in 0..v.rank().to_i64() {
+            let want = v.reduce_axis(axis, op)?
+            for threads in [1u64, 2, 3, 4, 8] {
+                let signed = if threads % 2 == 0 { axis - v.rank().to_i64() } else { axis }
+                let dims = if threads == 3 { hematite.Dimensions.Keep } else { hematite.Dimensions.Drop }
+                let got = examples.reductions.reduce_axis(v, signed, op, threads, dims)?
+                let shape = v.shape().to_vec()
+                if dims == .Keep { shape[axis.to_u64()] = 1 } else { let _ = shape.remove(axis.to_u64()) ?? 0 }
+                assert std.slice.eq(got.shape(), shape)
+                for i in 0..want.len() { assert bits(got.as_slice()[i]) == bits(want.as_slice()[i]) }
+            }
+        }
+    }
+}
+
+// Values of very different sizes, many of which cancel. `special` adds NaN and infinities to some rows and columns.
+priv fn values<T: hematite.Element + Copy + std.Storable>(shape: [u64], special: bool) -> hematite.Tensor<T> fails { hematite.Error } {
+    let rng = std.rand.seeded(140)
+    let x = hematite.Tensor.normal<T>(shape, mut rng)?
+    let n = x.len()
+    let xs = x.as_slice_mut()
+    for i in 0..n {
+        let scale = [1.0f64, 1e-9, 1e12][i % 3]
+        let from = if i % 5 < 3 && i >= n / 2 { -hematite.Element.wide<T>(xs[n - 1 - i]) } else { hematite.Element.wide<T>(xs[i]) * scale }
+        xs[i] = hematite.Element.narrow<T>(from)
+    }
+    if special {
+        xs[7] = hematite.Element.narrow<T>(std.f64.NAN)
+        xs[n / 2] = hematite.Element.narrow<T>(std.f64.INFINITY)
+        xs[n - 9] = hematite.Element.narrow<T>(std.f64.NEG_INFINITY)
+    }
+    x
+}
+
+test "threads keep every bit around the block limits" {
+    provide { std.tasks.PoolTasks } {
+        for n in [1u64, 63, 64, 32767, 32768, 32769, 262143, 262144, 262145, 262207, 262208, 294912] {
+            check_threads(values<f64>([n], false)?.view())?
+            check_threads(values<f32>([n], false)?.view())?
+        }
+    }
+}
+
+test "threads keep every bit of matrices and their views" {
+    provide { std.tasks.PoolTasks } {
+        for special in [false, true] {
+            let x = values<f64>([518, 531], special)?
+            check_threads(x.view())?
+            check_threads(x.view().transpose()?)?
+            check_threads(x.view().slice(0, hematite.Slice { step: -1 })?.slice(1, hematite.Slice { start: .Some(3), step: 1 })?)?
+            let y = values<f32>([1040, 517], special)?
+            check_threads(y.view().slice(0, hematite.Slice { start: .Some(1), step: 2 })?.slice(1, hematite.Slice { step: -1 })?)?
+            check_threads(y.view())?
+        }
+    }
+}
+
+test "threads keep every bit of long, wide and higher shapes" {
+    provide { std.tasks.PoolTasks } {
+        check_threads(values<f64>([3, 90001], false)?.view())?
+        check_threads(values<f32>([90001, 3], false)?.view())?
+        check_threads(values<f32>([1, 262145, 1], false)?.view())?
+        check_threads(values<f64>([40, 67, 101], true)?.view().permute([2, 0, 1])?)?
+        // A repeated row has a step of zero.
+        check_threads(values<f64>([600], false)?.view().broadcast_to([500, 600])?)?
+    }
+}
+
+test "threads fail like the plain call" {
+    provide { std.tasks.PoolTasks } {
+        let none = hematite.Tensor.zeros<f64>([0, 4])?
+        let v = none.view()
+        assert examples.reductions.reduce(v, .Sum, 4)?.to_bits() == 0
+        assert (try examples.reductions.reduce(v, .Mean, 4)) is .Err(.EmptyReduction)
+        assert examples.reductions.reduce_axis(v, 0, .Sum, 4)?.len() == 4
+        assert examples.reductions.reduce_axis(v, 1, .Max, 4)?.is_empty()
+        assert (try examples.reductions.reduce_axis(v, 0, .Max, 4)) is .Err(.EmptyReduction)
+        let x = hematite.Tensor.ones<f32>([512, 512])?
+        for axis in [-3i64, 2, std.i64.MIN, std.i64.MAX] {
+            assert (try examples.reductions.reduce_axis(x.view(), axis, .Sum, 4)) is .Err(.Axis { .. })
+        }
+    }
+}

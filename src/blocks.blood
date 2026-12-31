@@ -1,0 +1,57 @@
+namespace hematite
+
+// Values in one block. It is fixed, because the bits of a sum depend on where the blocks end.
+priv const PART: u64 = 32768
+
+/// The reduction of one block of an array, before rounding. `reduce_block` makes it and `reduce_blocks` joins them.
+@derive(Copy)
+pub struct Block { priv part: Accumulator }
+
+/// Number of blocks for `reduce_block`: one for every 32,768 values, and one for the rest. An empty array has none.
+pub fn View.block_count<T: Element + Copy + std.Storable>(v: View<T>) -> u64 { (v.len() + PART - 1) / PART }
+
+// Like in_order, for `count` values from logical position `from`.
+priv fn range_in_order<T: Element + Copy + std.Storable>(v: View<T>, op: Reduction, from: u64, count: u64) -> Accumulator {
+    let s = initial(op)
+    let dense = v.is_contiguous()
+    let width = if dense { v.len() } else { v.shape()[v.rank() - 1] }
+    let i = from / width
+    let j = from % width
+    let left = count
+    while left > 0 {
+        let r = if dense { Row { data: v.data, base: v.layout.base, step: 1 } } else { row_in_order(v, i) }
+        let stop = std.num.min(width, j + left)
+        for k in j..stop { accumulate(mut s, op, Element.wide<T>(scalar(r, k))) }
+        left -= stop - j
+        i += 1
+        j = 0
+    }
+    s
+}
+
+/// Reduce block `index` of the values in row-major order. Different threads can do this for different blocks of one view.
+pub fn View.reduce_block<T: Element + Copy + std.Storable>(v: View<T>, op: Reduction, index: u64) -> Block fails { Error } {
+    let blocks = v.block_count()
+    if index >= blocks { fail .Index { axis: 0, index: std.num.min(index, std.i64.MAX.to_u64()).to_i64(), size: blocks } }
+    let from = index * PART
+    let count = std.num.min(PART, v.len() - from)
+    let lanes = count >= FEW && (op == .Sum || op == .Mean)
+    Block { part: if lanes { lane_range(v, Plain {}, from, count) } else { range_in_order(v, op, from, count) } }
+}
+
+/// Join the results of all blocks of this view, in the order of their indices and with the same `op`.
+/// The bits do not depend on who computed the blocks. A sum or mean can differ from `reduce` in the last digit.
+pub fn View.reduce_blocks<T: Element + Copy + std.Storable>(v: View<T>, op: Reduction, blocks: [Block]) -> T fails { Error } {
+    if blocks.len() != v.block_count() { fail .Length { expected: v.block_count(), actual: blocks.len() } }
+    if op != .Sum && v.is_empty() { fail .EmptyReduction }
+    let s = initial(op)
+    for b in blocks {
+        accumulate(mut s, op, b.part.value)
+        s.correction += b.part.correction
+    }
+    let end = finish(s, op, v.len())
+    // As in many_sum, a block can overflow where the sum in order does not.
+    if op == .Min || op == .Max || (s.value + s.correction).is_finite() { return Element.narrow<T>(end) }
+    let sum = in_order(v, .Sum)
+    Element.narrow<T>(if op == .Mean { sum / v.len().to_f64() } else { sum })
+}
