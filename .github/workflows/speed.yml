@@ -1,0 +1,45 @@
+# Compares the speed of a pull request with its base on one machine. It informs and does not block a merge.
+# Linux only: hosted macOS varies too much between runs. See benchmarks/README.md.
+name: Speed
+on:
+  pull_request:
+    # Everything that can change a measured program. Other changes skip the job.
+    paths:
+      - '*.blood'
+      - '!*_tests.blood'
+      - package.lock
+      - 'benchmarks/*.blood'
+      - benchmarks/run.py
+      - benchmarks/pull_request.py
+      - 'examples/digits/**'
+      - 'examples/images/**'
+      - '!examples/**/*.md'
+      - '.github/actions/**'
+      - .github/workflows/speed.yml
+permissions:
+  contents: read
+
+concurrency:
+  group: speed-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    name: speed (linux-x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # The merge of the pull request into its base. Its first parent is the base.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: ./.github/actions/setup
+        with:
+          platform: linux-x86_64
+      - name: Compare with the base
+        run: |
+          python3 benchmarks/pull_request.py --base HEAD^1 --head HEAD
+          echo "::group::Raw measurements"
+          cat build/pull-request.json
+          echo "::endgroup::"

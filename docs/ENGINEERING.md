@@ -1155,3 +1155,34 @@ Gauss-Newton fit in `validation/apps.py`.
 
 A public `exp_into` was written and removed before the merge. No other math function has one. Writing math into an existing array
 needs one design for all of them.
+
+## 2026-12-31 · Slowdowns shown in the pull request (#45)
+
+`benchmarks/pull_request.py` builds the base and the merged pull request, and times them in turn on one hosted Linux machine.
+Each workload gets eight pairs of runs, and the order changes from pair to pair. A run gives the median of five samples (one for `reference`
+and for training). The ratio is the median over the pairs. A ratio above the limit is measured again with 16 pairs after all
+other workloads, and is reported only if it is above the limit again.
+
+| Hosted run | Machines | Ratios | Lowest | Highest | Warnings |
+|---|---:|---:|---:|---:|---|
+| [Identical builds](https://github.com/desboisGIT/hematite/actions/runs/52909720344) | 6 | 192 | 0.934 | 1.059 | none |
+| [Identical builds, again](https://github.com/desboisGIT/hematite/actions/runs/52910086485) | 6 | 192 | 0.946 | 1.041 | none |
+| [Harmless change that moves machine code](https://github.com/desboisGIT/hematite/actions/runs/52910118598) | 6 | 192 | 0.927 | 1.089 | none |
+| [`exp` made slower](https://github.com/desboisGIT/hematite/actions/runs/52910157140) | 3 | 30 | 0.986 | 1.296 | `exp` at 128 and 1024, on all three |
+
+- **Limit.** The first limit was a guess of 1.15. The first six machines never passed 1.059, so it is now 1.10. The next two rows tested that
+  limit on 12 more machines. A first result above 1.10 has not happened there, so the hosted runs did not test the repeat on noise.
+  A short local run on the M4 with two pairs did: `add` at 128 gave 1.71, then 0.99.
+- **The slowdown.** The temporary commit computed the first 30% of the values of `exp` twice. It measured 1.22 to 1.30, and 1.23 to 1.26 when
+  repeated. Neither training workload moved, because the scores use another `exp`.
+- **Minimum instead of median.** In the first six runs, the ratio of the fastest runs reached 1.31 for `copy_t` at 1024, where the
+  median of the pairs stayed below 1.02. Kept the median.
+- **One system.** The hosted Macs gave 0.92, 1.25 and 0.97 for the same code, and would need a much higher limit. The library is the
+  same source on both. A slowdown only on ARM or only with Accelerate is not seen.
+- **Machines.** The 21 jobs ran on five processor models from Intel and AMD. Both sides always share a machine, so this does not affect a ratio.
+- **Time.** A job that timed everything took 77 to 134 s with setup. Programs with identical binaries are skipped, so the `exp` jobs took 50 to 60 s.
+- **Changed benchmarks.** The base library runs the new benchmark programs. Tried locally with a new workload, and with one that calls a function
+  missing from the base. In the second case the base runs its own programs and the new workload has no ratio.
+- **Security.** The job runs on `pull_request` with a read-only token and no secrets. It finds the base as the first parent of the merge commit, so no text
+  from the pull request reaches a shell. No pull request from a fork has tried it yet.
+- `direct` is left out because it calls BLAS without Hematite.
