@@ -11,7 +11,7 @@ priv fn evaluate(x: f64, op: MathOp) -> f64 {
     match op {
         .Abs => x.abs(),
         .Sqrt => x.sqrt(),
-        .Exp => x.exp(),
+        .Exp => exp_one(x),
         .Expm1 => x.expm1(),
         .Log => x.ln(),
         .Log1p => x.log1p(),
@@ -24,6 +24,11 @@ priv fn evaluate(x: f64, op: MathOp) -> f64 {
 }
 
 priv fn map_math<T: Element + Copy + std.Storable>(v: View<T>, op: MathOp) -> Tensor<T> {
+    if op is .Exp {
+        let dst = Vec.filled(v.len(), Element.narrow<T>(0.0))
+        exp_write(v, mut dst)
+        return Tensor { data: dst, dims: v.layout.dims.clone() }
+    }
     let data = Vec.with_capacity<T>(v.len())
     if v.as_slice() is .Some(xs) {
         for x in xs { data.push(Element.narrow<T>(evaluate(Element.wide<T>(x), op))) }
@@ -37,7 +42,7 @@ priv fn map_math<T: Element + Copy + std.Storable>(v: View<T>, op: MathOp) -> Te
 pub fn View.abs<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Abs) }
 /// Square root of each element. Negative inputs yield NaN.
 pub fn View.sqrt<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Sqrt) }
-/// e raised to each element.
+/// e raised to each element, within one unit in the last place.
 pub fn View.exp<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Exp) }
 /// exp(x) - 1, accurate for x near zero.
 pub fn View.expm1<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Expm1) }

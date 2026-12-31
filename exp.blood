@@ -1,0 +1,69 @@
+namespace hematite
+
+@inline(always)
+priv fn wide_constant(x: f64) -> simd<f64, 4> { std.simd.f64x4.splat(x) }
+
+@inline(always)
+priv fn exp_scale(t: f64) -> f64 { std.f64.from_bits(t.to_bits() << 52) }
+
+@inline(always)
+priv fn exp_four(x: simd<f64, 4>) -> simd<f64, 4> {
+    // At 1.5 * 2^52 the spacing is one. Include the exponent bias so
+    // the low 11 bits of t encode the scale, even for negative powers.
+    let shift = wide_constant(6755399441056767.0)
+    let t = std.simd.f64x4.fma(x, wide_constant(1.4426950408889634), shift)
+    let n = t - shift
+    let a = t.to_array()
+    let scale = std.simd.f64x4.from_array([exp_scale(a[0]), exp_scale(a[1]), exp_scale(a[2]), exp_scale(a[3])])
+    let hi = std.simd.f64x4.fma(n, wide_constant(-0.6931471805599453), x)
+    let r = std.simd.f64x4.fma(n, wide_constant(-2.3190468138462996e-17), hi)
+
+    // Chebyshev interpolation of (exp(r) - 1 - r) / r² on [-0.347, 0.347].
+    let p = wide_constant(2.091477283224809e-9)
+    p = std.simd.f64x4.fma(p, r, wide_constant(2.510533724466521e-8))
+    p = std.simd.f64x4.fma(p, r, wide_constant(2.755727343657049e-7))
+    p = std.simd.f64x4.fma(p, r, wide_constant(2.755725511097889e-6))
+    p = std.simd.f64x4.fma(p, r, wide_constant(2.480158732571076e-5))
+    p = std.simd.f64x4.fma(p, r, wide_constant(0.00019841269875048905))
+    p = std.simd.f64x4.fma(p, r, wide_constant(0.0013888888888883703))
+    p = std.simd.f64x4.fma(p, r, wide_constant(0.00833333333332607))
+    p = std.simd.f64x4.fma(p, r, wide_constant(0.04166666666666667))
+    p = std.simd.f64x4.fma(p, r, wide_constant(0.1666666666666667))
+    p = std.simd.f64x4.fma(p, r, wide_constant(0.5))
+    let q = std.simd.f64x4.fma(p, r, wide_constant(1.0))
+    let y = std.simd.f64x4.fma(q, r, wide_constant(1.0)) * scale
+    if std.simd.boolx4.all(std.simd.f64x4.abs(x) <= wide_constant(708.0)) { return y }
+    let b = x.to_array()
+    let out = y.to_array()
+    for i in 0..4 { if !(b[i].abs() <= 708.0) { out[i] = b[i].exp() } }
+    std.simd.f64x4.from_array(out)
+}
+
+priv fn exp_one(x: f64) -> f64 { exp_four(wide_constant(x)).to_array()[0] }
+
+priv fn exp_dense<T: Element + Copy + std.Storable>(xs: [T], mut dst: [T]) {
+    let i: u64 = 0
+    while xs.len() - i >= 4 {
+        let y = exp_four(Element.four<T>(xs, i)).to_array()
+        for j in 0..4 { dst[i+j] = Element.narrow<T>(y[j]) }
+        i += 4
+    }
+    while i < xs.len() {
+        dst[i] = Element.narrow<T>(exp_one(Element.wide<T>(xs[i])))
+        i += 1
+    }
+}
+
+priv fn exp_write<T: Element + Copy + std.Storable>(v: View<T>, mut dst: [T]) {
+    if v.as_slice() is .Some(xs) {
+        exp_dense(xs, mut dst)
+    } else {
+        for i in 0..v.len() { dst[i] = Element.narrow<T>(exp_one(Element.wide<T>(flat(v, i)))) }
+    }
+}
+
+/// Write exp into a tensor of the same shape. Check the shape before writing.
+pub fn View.exp_into<T: Element + Copy + std.Storable>(v: View<T>, mut out: Tensor<T>) fails { Error } {
+    if !std.slice.eq(v.shape(), out.dims) { fail .OutputShape }
+    exp_write(v, mut out.data)
+}
