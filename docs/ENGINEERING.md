@@ -771,3 +771,48 @@ gradient descent, with a loss that uses `cholesky` and `solve`. The data is synt
 - **Deliberate faults.** 27, among them a wrong sign, missing factors, the wrong axes and the sample variance. The Blood tests caught 24 at first. Missed were two errors in the scaling
   of epsilon and a shift far from the mean. Two new tests catch them. The NumPy comparison caught 12.
 - **Failed attempts.** Only compiler refusals in the tests and the comparison: needless conversions, a view used after a move, and a graph call inside another call's arguments.
+
+## 2026-12-31 · Two-dimensional convolution
+
+`View.conv2d` and `Graph.conv2d` in [convolve.blood](../convolve.blood), for [issue 29](https://github.com/desboisGIT/hematite/issues/29).
+
+- **One rule for everything.** A convolution sums x · f · y over all pixels, weights and places that meet. Each of the three arrays is made
+  from the other two in the same way, and those are also the gradients. So there is one private graph step that makes any of the three, and its
+  gradient is the same step again. Second derivatives need no extra rule. The two reverse directions stay private.
+- **Patches of one image at a time.** They go into a matrix for the `blas` provider. Memory for patches does not grow with the batch, and the
+  graph does not keep them. A graph step that returned the patches, followed by the existing matrix product, would be shorter, but it would keep
+  9 numbers per pixel and channel for a 3 x 3 filter, for the images and again for the gradient. It was not built. The price of the chosen way
+  is one small product per image, which is slow for a large batch of very small images.
+- **One stride and one padding for both axes.** The v0.5 network and most image networks use the same number twice. Separate numbers can be
+  added later under another name without breaking a program.
+- **Padding is zeros that take part.** Zero padding times an infinite weight is NaN, as with `np.pad`. In a second derivative the slope for the
+  images has no padding, so there the padding is left out.
+- **Unused pixels are unselected,** not only zero. A stride can skip pixels between places or at the edge, and an infinite slope behind them
+  must not turn their zero into NaN. Masked terms with infinite or NaN factors use a slower sum that skips what is not selected.
+- **New error variant.** `WindowSize` gives the image axis, the filter size and the padded size. No existing variant describes this.
+  A channel mismatch is `Contraction`, and a zero stride is `ZeroStep`.
+- **NumPy.** `validation/images.py` compares 308 convolutions, half in each type, with `sliding_window_view` and `einsum`: values, both slopes and four second
+  derivatives. 1,078 arrays of whole numbers are equal. For the 1,078 others the largest error, relative to the sum of absolute values,
+  is 5.3e-16 in f64 and 2.6e-7 in f32. The limits are 1e-12 and 1e-5.
+- **A check that agreed too well.** At first the f64 slopes for the images had no error at all. NumPy added the same terms in the same order and
+  rounded the same way. NumPy now adds the outputs from the last, which changes 88,755 values by at most 4.8e-16.
+- **Time.** 32 images of 28 x 28 with 16 filters of 3 x 3 on an Apple M4, one thread, `Portable`, median of 60 runs, range over two runs of the program.
+  Other jobs were running, with a load average near 4 on 10 cores.
+
+  | Work | f64 | f32 |
+  |---|---|---|
+  | forward | 0.34 to 0.48 ms | 0.20 to 0.23 ms |
+  | graph, forward and gradient for the filters | 1.46 to 1.47 ms | 1.21 ms |
+  | the same with the gradient for the images | 2.08 to 2.12 ms | 1.65 ms |
+  | two layers of 16 filters with `relu`, gradient for all filters | 24.7 to 24.8 ms | 20.5 to 20.6 ms |
+
+  Command: `blood build --release --frozen benchmarks.images.main -o build/measure-images && ./build/measure-images`.
+- **Two slow versions.** The two-layer case first took 38.5 ms in f64. Marking selected elements with `compare` and `where` found every element from
+  its number, and a plain loop brought it to 27.7 ms. Marking pixels through one filter and one channel instead of all 16 brought it to
+  24.4 ms. `relu` still uses `compare`, and now takes a visible part of the time.
+- **Nothing else got slower than allowed.** Thirty array workloads take 0.80 to 1.10 of the time before this change. The digit reader took 1.06 times as long in nine
+  pairs and about 1.03 in seven later ones. Neither the larger graph step nor the shared product helper alone made it slower.
+- **Deliberate faults.** 32: signs, strides, offsets, swapped axes, padding, each size check, and the rules for selected elements. The Blood tests caught 31 at once.
+  Padding that meets an infinite slope behind a choice needed a new test, which catches the last one. The NumPy comparison caught 16.
+- **Failed attempts.** A finite-difference check of a second derivative failed in f32, because the test chose a branch by the sign of the
+  output and the difference stepped over the kink. The test now uses a fixed choice.

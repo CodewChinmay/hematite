@@ -90,6 +90,8 @@ compare-numerics: | build
 	$(PYTHON) validation/gradients.py
 	blood build --release --frozen validation.scores.main -o build/scores
 	$(PYTHON) validation/scores.py
+	blood build --release --frozen validation.images.main -o build/images
+	$(PYTHON) validation/images.py
 	blood build --release --frozen validation.layers.main -o build/layers
 	$(PYTHON) validation/layers.py
 	blood build --release --frozen validation.optimizers.main -o build/optimizers

@@ -31,6 +31,8 @@ priv enum Step {
     LogSoftmax { a: Node, axis: u64 }
     // `classes` is a place in `Graph.lists`.
     CrossEntropy { a: Node, classes: u64 }
+    // The images, the filters and the outputs. Of the one that the step makes, only the shape is read.
+    Convolve { makes: Part, parts: [Slope; 3], stride: u64, padding: u64 }
 }
 
 priv struct Entry<T> {
@@ -165,6 +167,15 @@ pub fn Graph.reduce_axis<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: N
 pub fn Graph.matmul<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, b: Node) -> Node needs { blas.Blas } fails { Error, blas.Error } {
     let y = g.value(a)?.matmul(g.value(b)?)?
     record(mut g, y, .Product { a: Slope { value: a, support: .None }, b: Slope { value: b, support: .None } })
+}
+
+/// Slide filters over a batch of images, as `View.conv2d`. The gradient reaches both the images and the filters.
+pub fn Graph.conv2d<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: Node, filters: Node, stride: u64 = 1, padding: u64 = 0) -> Node needs { blas.Blas } fails { Error, blas.Error } {
+    let y = g.value(x)?.conv2d(g.value(filters)?, stride, padding)?
+    // The result is the next entry.
+    let made = Node { at: g.entries.len() }
+    let parts = [Slope { value: x, support: .None }, Slope { value: filters, support: .None }, Slope { value: made, support: .None }]
+    record(mut g, y, .Convolve { makes: .Outputs, parts, stride, padding })
 }
 
 /// Solve a x = b for a square matrix, as `View.solve`. `b` is one vector or a matrix of columns.
@@ -420,6 +431,10 @@ priv fn needs_any(step: Step, lists: [Vec<u64>], needed: [bool]) -> bool {
         .Cholesky { a } => needed[a.at],
         .LogSoftmax { a } => needed[a.at],
         .CrossEntropy { a } => needed[a.at],
+        .Convolve { makes, parts } => {
+            for part in [Part.Images, Part.Filters, Part.Outputs] { if part != makes && needed[parts[part_index(part)].value.at] { return true } }
+            false
+        },
     }
 }
 
@@ -617,7 +632,87 @@ priv fn pull<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, slope: 
             let next: Option<Node> = if support is .Some(n) { .Some(widen(mut g, n, shape)?) } else { .None }
             give(mut g, a, g.mul(s, error)?, next, mut slopes)?
         },
+        .Convolve { makes, parts, stride, padding } => {
+            // The slope takes the place of the array that was made, and then makes the slopes of the other two.
+            let next = slope
+            if makes is .Images && padding > 0 && support is .None {
+                // Padding is no part of these images, so a slope for them does not select it.
+                let ones = g.value(s)?.ones_like()
+                next.support = .Some(record(mut g, ones, .Input))
+            }
+            let all = parts
+            all[part_index(makes)] = next
+            for part in [Part.Images, Part.Filters, Part.Outputs] {
+                if part != makes && needed[all[part_index(part)].value.at] { pull_convolution(mut g, part, all, stride, padding, mut slopes)? }
+            }
+        },
     }
+}
+
+// Make the slope of one of the three arrays from the other two, with the same rules for supports as `contract`.
+priv fn pull_convolution<T: Element + Copy + std.Storable>(mut g: Graph<T>, part: Part, parts: [Slope; 3], stride: u64, padding: u64, mut slopes: Vec<Option<Slope>>) needs { blas.Blas } fails { Error, blas.Error } {
+    let to = parts[part_index(part)].value
+    let w = window(g.value(parts[0].value)?.shape(), g.value(parts[1].value)?.shape(), stride, padding)?
+    let masked = false
+    let finite = true
+    for other in [Part.Images, Part.Filters, Part.Outputs] {
+        if other == part { continue }
+        if parts[part_index(other)].support is .Some(_) { masked = true }
+        if !dense_finite(g.value(parts[part_index(other)].value)?) { finite = false }
+    }
+    let inner = !(g.entries[to.at].step is .Input)
+    let support: Option<Tensor<T>> = .None
+    let result = if masked && !finite || inner && (masked || part is .Images && !covered(w)) {
+        let images = marks_of(g, parts[0])?
+        let filters = marks_of(g, parts[1])?
+        let outputs = marks_of(g, parts[2])?
+        // Padding is zeros that take part, unless the images are a slope with a support of their own.
+        let live = Parts { images: images.view(), filters: filters.view(), outputs: outputs.view(), edge: if parts[0].support is .Some(_) { 0.0 } else { 1.0 } }
+        if inner {
+            let reached = if part is .Images && parts[1].support is .None { touched(w, outputs)? } else { above_zero(convolve(w, part, live, .None)?.view()) }
+            for hit in reached.data { if Element.wide<T>(hit) == 0.0 { support = .Some(reached); break } }
+        }
+        convolve(w, part, part_values(g, parts)?, if finite { .None } else { .Some(live) })?
+    } else {
+        convolve(w, part, part_values(g, parts)?, .None)?
+    }
+    let next: Option<Node> = if support is .Some(flags) { .Some(record(mut g, flags, .Input)) } else { .None }
+    pass_selected(mut g, to, record(mut g, result, .Convolve { makes: part, parts, stride, padding }), next, mut slopes)?
+}
+
+// The pixels that a selected output depends on, when no filter was left out. All channels of a pixel and all outputs
+// of a place are then alike, so one of each is enough.
+priv fn touched<T: Element + Copy + std.Storable>(w: Window, outputs: Tensor<T>) -> Tensor<T> needs { blas.Blas } fails { Error, blas.Error } {
+    let one = Element.narrow<T>(1.0)
+    let marks = Tensor.zeros<T>([w.images, 1, w.down, w.across])?
+    let size = w.down * w.across
+    for i in 0..outputs.data.len() {
+        if Element.wide<T>(outputs.data[i]) > 0.0 { marks.data[i / (w.outputs * size) * size + i % size] = one }
+    }
+    let filter = Tensor.full<T>([1, 1, w.rows, w.cols], one)?
+    let thin = window([w.images, 1, w.height, w.width], filter.dims, w.stride, w.padding)?
+    let hits = convolve(thin, .Images, Parts { images: marks.view(), filters: filter.view(), outputs: marks.view(), edge: 0.0 }, .None)?
+    above_zero(hits.view()).view().broadcast_to([w.images, w.channels, w.height, w.width])?.to_tensor()
+}
+
+priv fn part_values<T: Element + Copy + std.Storable>(g: Graph<T>, parts: [Slope; 3]) -> Parts<T> fails { Error } {
+    Parts { images: g.value(parts[0].value)?, filters: g.value(parts[1].value)?, outputs: g.value(parts[2].value)?, edge: 0.0 }
+}
+
+// One where a slope is selected and zero elsewhere.
+priv fn marks_of<T: Element + Copy + std.Storable>(g: Graph<T>, s: Slope) -> Tensor<T> fails { Error } {
+    let .Some(n) = s.support else { return g.value(s.value)?.ones_like() }
+    above_zero(g.value(n)?)
+}
+
+// One for each positive element of a dense array and zero for the others. `compare` and `where` do the same, but they
+// find the place of every element from its number.
+priv fn above_zero<T: Element + Copy + std.Storable>(x: View<T>) -> Tensor<T> {
+    let zero = Element.narrow<T>(0.0)
+    let one = Element.narrow<T>(1.0)
+    let data = Vec.with_capacity<T>(x.len())
+    for v in x.data { data.push(if Element.wide<T>(v) > 0.0 { one } else { zero }) }
+    Tensor { data, dims: x.shape().to_vec() }
 }
 
 priv fn pull_math<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, s: Node, a: Node, op: MathOp, support: Option<Node>, mut slopes: Vec<Option<Slope>>) fails { Error } {

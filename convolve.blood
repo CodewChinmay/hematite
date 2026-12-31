@@ -1,0 +1,196 @@
+namespace hematite
+
+// The sizes of one convolution. `down` and `across` count the places of the filter along the two image axes.
+priv struct Window {
+    images: u64
+    channels: u64
+    height: u64
+    width: u64
+    outputs: u64
+    rows: u64
+    cols: u64
+    down: u64
+    across: u64
+    stride: u64
+    padding: u64
+}
+
+priv fn window(x: [u64], filters: [u64], stride: u64, padding: u64) -> Window fails { Error } {
+    if x.len() != 4 { fail .Rank { expected: 4, actual: x.len() } }
+    if filters.len() != 4 { fail .Rank { expected: 4, actual: filters.len() } }
+    if stride == 0 { fail .ZeroStep }
+    if x[1] != filters[1] { fail .Contraction { left: x[1], right: filters[1] } }
+    let down = places(2, x[2], filters[2], stride, padding)?
+    let across = places(3, x[3], filters[3], stride, padding)?
+    let _ = volume([x[0], filters[0], down, across])?
+    let _ = volume([x[1], filters[2], filters[3], down, across])?
+    Window {
+        images: x[0], channels: x[1], height: x[2], width: x[3],
+        outputs: filters[0], rows: filters[2], cols: filters[3], down, across, stride, padding,
+    }
+}
+
+// How many places a window has along an axis. Pixels after the last place are not used.
+priv fn places(axis: u64, size: u64, window: u64, stride: u64, padding: u64) -> u64 fails { Error } {
+    // No axis is longer than this limit, because `volume` checked it.
+    let most = std.i64.MAX.to_u64() / 8
+    if padding > (most - size) / 2 { fail .ShapeOverflow }
+    let padded = size + 2 * padding
+    if window == 0 || window > padded { fail .WindowSize { axis, window, size: padded } }
+    (padded - window) / stride + 1
+}
+
+// Whether every pixel is part of some place.
+priv fn covered(w: Window) -> bool {
+    let down = w.stride <= w.rows || w.down == 1
+    let across = w.stride <= w.cols || w.across == 1
+    down && across && (w.down - 1) * w.stride + w.rows >= w.padding + w.height && (w.across - 1) * w.stride + w.cols >= w.padding + w.width
+}
+
+// A convolution sums x[pixel] * f[weight] over the pixels and weights that meet at each place y. Read as the sum of
+// x * f * y over all meetings, it treats the three arrays alike: each array is made from the other two, and those are
+// also the gradients. The array that is made is not read.
+@derive(Copy, std.Eq)
+priv enum Part { Images, Filters, Outputs }
+
+// The place of a part in a list of all three.
+priv fn part_index(p: Part) -> u64 {
+    match p {
+        .Images => 0,
+        .Filters => 1,
+        .Outputs => 2,
+    }
+}
+
+// `filters` and `outputs` are dense. `edge` is the value of the padding around the images.
+priv struct Parts<T> {
+    images: View<T>
+    filters: View<T>
+    outputs: View<T>
+    edge: f64
+}
+
+// Neighbours in one row of an image that meet the same weight at neighbouring places. They repeat for each channel.
+@derive(Copy)
+priv struct Run {
+    at: u64
+    row: u64
+    col: u64
+    count: u64
+}
+
+// The first place where `offset` of the window is at `edge` or behind it.
+priv fn first_place(edge: u64, offset: u64, stride: u64) -> u64 {
+    if edge > offset { (edge - offset - 1) / stride + 1 } else { 0 }
+}
+
+priv fn patch_runs(w: Window) -> Vec<Run> {
+    let out: Vec<Run> = []
+    for r in 0..w.rows {
+        for c in 0..w.cols {
+            let from = first_place(w.padding, c, w.stride)
+            let to = std.num.min(w.across, first_place(w.padding + w.width, c, w.stride))
+            if from >= to { continue }
+            for i in 0..w.down {
+                let row = i * w.stride + r
+                if row < w.padding || row >= w.padding + w.height { continue }
+                let at = ((r * w.cols + c) * w.down + i) * w.across + from
+                out.push(Run { at, row: row - w.padding, col: from * w.stride + c - w.padding, count: to - from })
+            }
+        }
+    }
+    out
+}
+
+// Copy the patches of image n into a matrix with a row for each weight and a column for each place. Padding is
+// already in the matrix, and in the same elements for every image.
+priv fn copy_patches<T: Element + Copy + std.Storable>(w: Window, runs: [Run], x: View<T>, n: u64, mut out: Vec<T>) {
+    let block = w.rows * w.cols * w.down * w.across
+    let steps = x.strides()
+    for c in 0..w.channels {
+        for r in runs {
+            let from = x.layout.base + n.to_i64() * steps[0] + c.to_i64() * steps[1] + r.row.to_i64() * steps[2] + r.col.to_i64() * steps[3]
+            let to = c * block + r.at
+            // With one element the stride may be too large to multiply.
+            let step = if r.count > 1 { w.stride.to_i64() * steps[3] } else { 1 }
+            if step == 1 {
+                let first = from.to_u64()
+                std.slice.copy_from(mut out[to..to + r.count], x.data[first..first + r.count])
+            } else {
+                for j in 0..r.count { out[to + j] = x.data[(from + step * j.to_i64()).to_u64()] }
+            }
+        }
+    }
+}
+
+// The reverse: add each element of the matrix to its pixel. Padding has no pixel.
+priv fn add_patches<T: Element + Copy + std.Storable>(w: Window, runs: [Run], patches: [T], mut out: Vec<f64>) {
+    let block = w.rows * w.cols * w.down * w.across
+    for c in 0..w.channels {
+        for r in runs {
+            let from = c * block + r.at
+            let to = (c * w.height + r.row) * w.width + r.col
+            let step = if r.count > 1 { w.stride } else { 1 }
+            for j in 0..r.count { out[to + step * j] += Element.wide<T>(patches[from + j]) }
+        }
+    }
+}
+
+// Make one of the three arrays from the other two, one image at a time, so that the patches of only one image are in
+// memory. With `live`, only pairs whose elements are both above zero there take part.
+priv fn convolve<T: Element + Copy + std.Storable>(w: Window, makes: Part, v: Parts<T>, live: Option<Parts<T>>) -> Tensor<T> needs { blas.Blas } fails { Error, blas.Error } {
+    let shape: [u64; 4] = match makes {
+        .Images => [w.images, w.channels, w.height, w.width],
+        .Filters => [w.outputs, w.channels, w.rows, w.cols],
+        .Outputs => [w.images, w.outputs, w.down, w.across],
+    }
+    let out = Tensor.zeros<T>(shape)?
+    let weights = w.channels * w.rows * w.cols
+    let size = w.down * w.across
+    if out.is_empty() || weights == 0 || w.images == 0 || w.outputs == 0 { return out }
+    let runs = patch_runs(w)
+    let patches = Vec.filled(weights * size, Element.narrow<T>(v.edge))
+    let marks: Vec<T> = []
+    if live is .Some(l) && makes != .Images { marks = Vec.filled(weights * size, Element.narrow<T>(l.edge)) }
+    let pixels = w.channels * w.height * w.width
+    let sums: Vec<f64> = Vec.filled(if makes is .Images { pixels } else { 0 }, 0.0)
+    let f = plain_matrix(w.outputs, weights)
+    let y = plain_matrix(w.outputs, size)
+    let p = plain_matrix(weights, size)
+    for n in 0..w.images {
+        let first = n * w.outputs * size
+        let last = first + w.outputs * size
+        if makes != .Images {
+            copy_patches(w, runs, v.images, n, mut patches)
+            if live is .Some(l) { copy_patches(w, runs, l.images, n, mut marks) }
+        }
+        match makes {
+            .Outputs => {
+                let own: Option<([T], [T])> = if live is .Some(l) { .Some((l.filters.data, marks.view_of())) } else { .None }
+                add_product(f, v.filters.data, p, patches, own, 0.0, mut out.data, first)?
+            },
+            .Filters => {
+                let own: Option<([T], [T])> = if live is .Some(l) { .Some((l.outputs.data[first..last], marks.view_of())) } else { .None }
+                add_product(y, v.outputs.data[first..last], turned(p), patches, own, 1.0, mut out.data, 0)?
+            },
+            .Images => {
+                let own: Option<([T], [T])> = if live is .Some(l) { .Some((l.filters.data, l.outputs.data[first..last])) } else { .None }
+                add_product(turned(f), v.filters.data, y, v.outputs.data[first..last], own, 0.0, mut patches, 0)?
+                std.slice.fill(mut sums, 0.0)
+                add_patches(w, runs, patches, mut sums)
+                for i in 0..pixels { out.data[n * pixels + i] = Element.narrow<T>(sums[i]) }
+            },
+        }
+    }
+    out
+}
+
+/// Slide filters over a batch of images. Images are `[batch, channels, height, width]`, filters are
+/// `[outputs, channels, rows, columns]` and are not flipped, and the result is `[batch, outputs, down, across]`.
+/// `stride` is the step between places on both axes, and `padding` adds that many zeros on all four sides.
+pub fn View.conv2d<T: Element + Copy + std.Storable>(x: View<T>, filters: View<T>, stride: u64 = 1, padding: u64 = 0) -> Tensor<T> needs { blas.Blas } fails { Error, blas.Error } {
+    let w = window(x.shape(), filters.shape(), stride, padding)?
+    let f = filters.to_tensor()
+    let images = View { data: x.data, layout: x.layout.clone() }
+    convolve(w, .Outputs, Parts { images, filters: f.view(), outputs: f.view(), edge: 0.0 }, .None)?
+}

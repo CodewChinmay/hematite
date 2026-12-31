@@ -1,0 +1,50 @@
+// Time a convolution of 32 images of 28 x 28 with 16 filters of 3 x 3, and its gradients.
+namespace benchmarks.images
+
+@derive(Copy, std.Eq)
+priv enum Job { Forward, Filters, Both, Layers }
+
+@inline(never)
+priv fn step<T: hematite.Element + Copy + std.Storable>(job: Job, x: hematite.View<T>, f: hematite.View<T>, h: hematite.View<T>) -> f64 needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    if job == .Forward { return hematite.Element.wide<T>(x.conv2d(f)?.as_slice()[0]).black_box() }
+    let g = hematite.Graph.new<T>()
+    let images = g.input(x)
+    let filters = g.input(f)
+    let y = g.conv2d(images, filters)?
+    let slopes = match job {
+        .Layers => {
+            let second = g.input(h)
+            let z = g.relu(g.conv2d(g.relu(y)?, second)?)?
+            g.gradient(g.sum(z)?, [filters, second])?
+        },
+        .Both => g.gradient(g.sum(y)?, [filters, images])?,
+        _ => g.gradient(g.sum(y)?, [filters])?,
+    }
+    hematite.Element.wide<T>(g.value(slopes[0])?.get([0, 0, 0, 0])?).black_box()
+}
+
+priv fn measure<T: hematite.Element + Copy + std.Storable>(job: Job) -> (u64, u64) needs { blas.Blas, std.sys.Host } fails { hematite.Error, blas.Error } {
+    let rng = std.rand.seeded(29)
+    let x = hematite.Tensor.normal<T>([32, 1, 28, 28], mut rng)?
+    let f = hematite.Tensor.normal<T>([16, 1, 3, 3], mut rng)?
+    let h = hematite.Tensor.normal<T>([16, 16, 3, 3], mut rng)?
+    let times: Vec<u64> = []
+    for _ in 0..60 {
+        let start = std.perf.now_ns()
+        let _ = step(job, x.view(), f.view(), h.view())?
+        times.push(std.perf.now_ns() - start)
+    }
+    std.slice.sort(mut times)
+    (times[0], times[times.len() / 2])
+}
+
+pub fn main() fails { std.sys.IoError, hematite.Error, blas.Error } {
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("best and median of 60 runs in microseconds\n")?
+        for (name, job) in [("forward", Job.Forward), ("forward and gradient for the filters", Job.Filters), ("forward and gradient for filters and images", Job.Both), ("two layers with relu, gradient for all filters", Job.Layers)] {
+            let (a, b) = provide { hematite.Portable } { measure<f64>(job)? }
+            let (c, d) = provide { hematite.Portable } { measure<f32>(job)? }
+            std.sys.Stdio.write_out("$name: f64 ${a / 1000} ${b / 1000}, f32 ${c / 1000} ${d / 1000}\n")?
+        }
+    }
+}
