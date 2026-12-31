@@ -1,0 +1,63 @@
+// Runs einsum on the cases that einsum.py sends, and writes an NPY array for each, preceded by its length as eight little-endian bytes.
+// A refused case has length zero.
+namespace validation.einsum
+
+struct Input<T> {
+    base: hematite.Tensor<T>
+    order: Vec<u64>
+    steps: Vec<i64>
+}
+
+fn view<T: hematite.Element + Copy + std.Storable>(x: Input<T>) -> hematite.View<T> fails { hematite.Error } {
+    let v = x.base.view().permute(x.order)?
+    for i in 0..x.steps.len() { v = v.slice(i.to_i64(), hematite.Slice { step: x.steps[i] })? }
+    v
+}
+
+// A count of inputs, then for each its rank, the order of its axes, a step plus 8 for each axis, and the length and bytes of an NPY array.
+fn run<T: hematite.Element + Copy + std.Storable>(text: str, bytes: [u8], mut at: u64, mut out: Vec<u8>) fails { hematite.Error, blas.Error } {
+    let count = bytes[at]
+    at += 1
+    let inputs: Vec<Input<T>> = []
+    for _ in 0..count {
+        let rank = bytes[at].to_u64()
+        let order: Vec<u64> = []
+        let steps: Vec<i64> = []
+        for i in 0..rank {
+            order.push(bytes[at + 1 + i].to_u64())
+            steps.push(bytes[at + 1 + rank + i].to_i64() - 8)
+        }
+        at += 1 + 2 * rank
+        let size = std.bytes.load_u64_le(bytes, at)
+        inputs.push(Input { base: hematite.Tensor.from_npy<T>(bytes[at + 8..at + 8 + size])?, order, steps })
+        at += 8 + size
+    }
+    let views: Vec<hematite.View<T>> = []
+    for x in inputs { views.push(view(x)?) }
+    provide { hematite.Portable } {
+        let npy: Vec<u8> = []
+        try { npy = hematite.einsum(text, views)?.view().to_npy()? } catch {
+            hematite.Error.EinsumText | hematite.Error.EinsumOutput | hematite.Error.EinsumInputs | hematite.Error.EinsumSize | hematite.Error.Rank => { npy = [] },
+            _ => ?,
+        }
+        out.push_u64_le(npy.len())
+        out.push_bytes(npy)
+    }
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, hematite.Error, blas.Error } {
+    provide { std.sys.Host } {
+        let bytes = std.sys.Stdio.read_all_bytes(256 * 1024 * 1024)?.into_vec()
+        let out: Vec<u8> = []
+        let at: u64 = 0
+        while at < bytes.len() {
+            // Four or eight bytes for each value, then the length of the text and the text.
+            let single = bytes[at] == 4
+            let end = at + 2 + bytes[at + 1].to_u64()
+            let text = bytes.view_of()[at + 2..end].to_str()?
+            at = end
+            if single { run<f32>(text, bytes, mut at, mut out)? } else { run<f64>(text, bytes, mut at, mut out)? }
+        }
+        std.sys.Stdio.write_out(out)?
+    }
+}

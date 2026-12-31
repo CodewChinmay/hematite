@@ -1,0 +1,337 @@
+namespace hematite
+
+// The letters of the text, each once, in the order in which the inputs use them.
+priv struct Subscripts {
+    letters: Vec<u8>
+    // For each input, the position in `letters` for each of its axes.
+    inputs: Vec<Vec<u64>>
+    output: Vec<u64>
+}
+
+priv fn letter_at(letters: [u8], letter: u8) -> Option<u64> {
+    for i in 0..letters.len() { if letters[i] == letter { return .Some(i) } }
+    .None
+}
+
+priv fn has_letter(xs: [u64], k: u64) -> bool {
+    for x in xs { if x == k { return true } }
+    false
+}
+
+priv fn read_subscripts(text: str) -> Subscripts fails { Error } {
+    let bytes = std.bytes.of_str(text)
+    let s = Subscripts { letters: [], inputs: [[]], output: [] }
+    let output = false
+    let i: u64 = 0
+    while i < bytes.len() {
+        let c = bytes[i]
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+            let known = letter_at(s.letters, c)
+            if output {
+                let .Some(k) = known else { fail .EinsumOutput { at: i } }
+                if s.output.contains(k) { fail .EinsumOutput { at: i } }
+                s.output.push(k)
+            } else {
+                let last = s.inputs.len() - 1
+                s.inputs[last].push(known ?? s.letters.len())
+                if known is .None { s.letters.push(c) }
+            }
+        } else if c == ',' && !output && s.inputs.len() == 1 {
+            s.inputs.push([])
+        } else if c == '-' && !output && i + 1 < bytes.len() && bytes[i + 1] == '>' {
+            output = true
+            i += 1
+        } else if c != ' ' {
+            fail .EinsumText { at: i }
+        }
+        i += 1
+    }
+    if !output { fail .EinsumText { at: bytes.len() } }
+    s
+}
+
+// One input, addressed by letter. A letter it does not have gets step zero, and a repeated letter walks its diagonal.
+priv struct Lettered<T> {
+    data: [T]
+    base: i64
+    steps: Vec<i64>
+    has: Vec<bool>
+}
+
+priv fn lettered<T: Element + Copy + std.Storable>(v: View<T>, axes: [u64], letters: u64) -> Lettered<T> {
+    let steps: Vec<i64> = Vec.filled(letters, 0)
+    let has = Vec.filled(letters, false)
+    for i in 0..axes.len() {
+        has[axes[i]] = true
+        steps[axes[i]] += v.strides()[i]
+    }
+    Lettered { data: v.data, base: v.layout.base, steps, has }
+}
+
+// A view whose axes are the given letters. The caller has checked that the result is not empty and not too large.
+priv fn along<T: Element + Copy + std.Storable>(x: Lettered<T>, sizes: [u64], order: [u64]) -> View<T> {
+    let dims = Axes.filled(0, 0u64)
+    let steps = Axes.filled(0, 0i64)
+    let count: u64 = 1
+    for k in order {
+        Axes.push(mut dims, sizes[k])
+        Axes.push(mut steps, x.steps[k])
+        count *= sizes[k]
+    }
+    View { data: x.data, layout: Layout { dims, steps, base: x.base, count } }
+}
+
+// Several axes seen as one, if their strides allow it.
+priv fn one_axis(shape: [u64], steps: [i64]) -> Option<(u64, i64)> {
+    let size: u64 = 1
+    let step: i64 = 0
+    let i = shape.len()
+    while i > 0 {
+        i -= 1
+        if shape[i] == 1 { continue }
+        if size == 1 {
+            step = steps[i]
+        } else if steps[i] != step * size.to_i64() {
+            return .None
+        }
+        size *= shape[i]
+    }
+    .Some((size, step))
+}
+
+// The view as [batch..., rows, columns], where `rows` axes and then `cols` axes become one each.
+priv fn as_matrices<T: Element + Copy + std.Storable>(v: View<T>, batch: u64, rows: u64) -> Option<View<T>> {
+    let split = batch + rows
+    let .Some((m, down)) = one_axis(v.shape()[batch..split], v.strides()[batch..split]) else { return .None }
+    let .Some((n, across)) = one_axis(v.shape()[split..], v.strides()[split..]) else { return .None }
+    let dims = Axes.from_slice(v.shape()[0..batch], 0u64)
+    let steps = Axes.from_slice(v.strides()[0..batch], 0i64)
+    Axes.push(mut dims, m)
+    Axes.push(mut dims, n)
+    Axes.push(mut steps, down)
+    Axes.push(mut steps, across)
+    .Some(View { data: v.data, layout: Layout { dims, steps, base: v.layout.base, count: v.len() } })
+}
+
+priv fn letters_of(a: [u64], b: [u64], c: [u64]) -> Vec<u64> {
+    let out = a.to_vec()
+    for k in b { out.push(k) }
+    for k in c { out.push(k) }
+    out
+}
+
+// Every letter of `batch` and `inner` is in both inputs, `rows` only in x and `cols` only in y.
+priv fn letter_product<T: Element + Copy + std.Storable>(x: Lettered<T>, y: Lettered<T>, sizes: [u64], batch: [u64], rows: [u64], inner: [u64], cols: [u64]) -> Tensor<T> needs { blas.Blas } fails { Error, blas.Error } {
+    let a = along(x, sizes, letters_of(batch, rows, inner))
+    let b = along(y, sizes, letters_of(batch, inner, cols))
+    // Axes that do not form one matrix axis are copied to dense storage, where they always do.
+    let left: Tensor<T> = Tensor { data: [], dims: [] }
+    let right: Tensor<T> = Tensor { data: [], dims: [] }
+    let p = as_matrices(a, batch.len(), rows.len())
+    if p is .None {
+        left = a.to_tensor()
+        p = as_matrices(left.view(), batch.len(), rows.len())
+    }
+    let q = as_matrices(b, batch.len(), inner.len())
+    if q is .None {
+        right = b.to_tensor()
+        q = as_matrices(right.view(), batch.len(), inner.len())
+    }
+    let (.Some(l), .Some(r)) = (p, q) else { fail .NonContiguous }
+    let out = l.matmul(r)?
+    out.dims = sizes_of(sizes, letters_of(batch, rows, cols))
+    out
+}
+
+// Move to the next position in row-major order. False after the last one.
+priv fn advance(mut index: [u64], sizes: [u64], order: [u64], a: [i64], b: [i64], mut at: (i64, i64)) -> bool {
+    let i = order.len()
+    while i > 0 {
+        i -= 1
+        let k = order[i]
+        if index[k] + 1 < sizes[k] {
+            index[k] += 1
+            at.0 += a[k]
+            at.1 += b[k]
+            return true
+        }
+        at.0 -= a[k] * index[k].to_i64()
+        at.1 -= b[k] * index[k].to_i64()
+        index[k] = 0
+    }
+    false
+}
+
+// A block of products for the lanes of a whole sum.
+@inline(always)
+priv fn add_products<T: Element + Copy + std.Storable>(mut s: LaneSums, xs: [f64]) {
+    for k in 0..4 { add_four<T>(mut s, k, std.simd.f64x4.load_slice(xs, 4 * k)) }
+}
+
+// The sum of the products over the summed letters, for one position of the output. The order of the additions is that of
+// View.sum over the products, so it depends on the logical position only.
+priv fn sum_products<T: Element + Copy + std.Storable>(x: Lettered<T>, y: Lettered<T>, sizes: [u64], summed: [u64], start: (i64, i64), lanes: bool, mut index: [u64]) -> f64 {
+    let last = summed[summed.len() - 1]
+    let outer = summed[0..summed.len() - 1]
+    let width = sizes[last]
+    let a = x.steps[last]
+    let b = y.steps[last]
+    let at = start
+    let ordered = initial(.Sum)
+    let sums = lane_sums()
+    let block = [0.0f64; 16]
+    let filled: u64 = 0
+    loop {
+        let i: u64 = 0
+        if lanes && filled == 0 && a == 1 && b == 1 {
+            let xs = x.data[at.0.to_u64()..at.0.to_u64() + width]
+            let ys = y.data[at.1.to_u64()..at.1.to_u64() + width]
+            while width - i >= LANES {
+                let p = xs[i..i + LANES]
+                let q = ys[i..i + LANES]
+                for k in 0..4 { add_four<T>(mut sums, k, Element.four<T>(p, 4 * k) * Element.four<T>(q, 4 * k)) }
+                i += LANES
+            }
+        }
+        while i < width {
+            let p = x.data[(at.0 + a * i.to_i64()).to_u64()]
+            let q = y.data[(at.1 + b * i.to_i64()).to_u64()]
+            let term = Element.wide<T>(p) * Element.wide<T>(q)
+            if lanes {
+                block[filled] = term
+                filled += 1
+                if filled == LANES {
+                    add_products<T>(mut sums, block)
+                    filled = 0
+                }
+            } else {
+                accumulate(mut ordered, .Sum, term)
+            }
+            i += 1
+        }
+        // After the last position this is back at the first one.
+        if !advance(mut index, sizes, outer, x.steps, y.steps, mut at) { break }
+    }
+    if !lanes { return finish(ordered, .Sum, 1) }
+    // A lane is never -0, so adding +0 to the unused ones changes nothing.
+    for k in filled..LANES { block[k] = 0.0 }
+    add_products<T>(mut sums, block)
+    let sum = finish(join_lanes(sums), .Sum, 1)
+    // As in View.sum, a lane can overflow where the sum in order does not.
+    if sum.is_finite() { sum } else { sum_products(x, y, sizes, summed, start, false, mut index) }
+}
+
+// Sums of products where both inputs have every summed letter. No letter has size zero.
+priv fn letter_sums<T: Element + Copy + std.Storable>(x: Lettered<T>, y: Lettered<T>, sizes: [u64], output: [u64], summed: [u64]) -> Tensor<T> {
+    let shape = sizes_of(sizes, output)
+    let data: Vec<T> = []
+    let index: Vec<u64> = Vec.filled(sizes.len(), 0)
+    let size: u64 = 1
+    for k in summed { size *= sizes[k] }
+    let at = (x.base, y.base)
+    loop {
+        data.push(Element.narrow<T>(sum_products(x, y, sizes, summed, at, size >= FEW, mut index)))
+        if !advance(mut index, sizes, output, x.steps, y.steps, mut at) { break }
+    }
+    Tensor { data, dims: shape }
+}
+
+// One input, summed over some of its letters. No letter has size zero.
+priv fn letter_totals<T: Element + Copy + std.Storable>(x: Lettered<T>, sizes: [u64], output: [u64], summed: [u64]) -> Tensor<T> fails { Error } {
+    if summed.is_empty() { return along(x, sizes, output).to_tensor() }
+    // The axis to add up comes first, because neighbouring columns are added side by side.
+    if summed.len() == 1 && !output.is_empty() { return along(x, sizes, letters_of(summed, output, [])).reduce_axis(0, .Sum)? }
+    let part = along(x, sizes, summed)
+    let data: Vec<T> = []
+    let index: Vec<u64> = Vec.filled(sizes.len(), 0)
+    let at = (x.base, 0i64)
+    loop {
+        part.layout.base = at.0
+        data.push(part.sum())
+        if !advance(mut index, sizes, output, x.steps, x.steps, mut at) { break }
+    }
+    Tensor { data, dims: sizes_of(sizes, output) }
+}
+
+priv fn sizes_of(sizes: [u64], order: [u64]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for k in order { out.push(sizes[k]) }
+    out
+}
+
+// Split the letters of x into those that take part in the product, and those to sum before it because y and the output
+// do not have them.
+priv fn own_letters<T: Element + Copy + std.Storable>(x: Lettered<T>, y: Lettered<T>, output: [u64]) -> (Vec<u64>, Vec<u64>) {
+    let kept: Vec<u64> = []
+    let lone: Vec<u64> = []
+    for k in 0..x.has.len() {
+        if !x.has[k] { continue }
+        if y.has[k] || has_letter(output, k) { kept.push(k) } else { lone.push(k) }
+    }
+    (kept, lone)
+}
+
+// Two inputs without letters to sum in only one of them. No letter has size zero.
+priv fn letter_pairs<T: Element + Copy + std.Storable>(x: Lettered<T>, y: Lettered<T>, sizes: [u64], output: [u64]) -> Tensor<T> needs { blas.Blas } fails { Error, blas.Error } {
+    let summed: Vec<u64> = []
+    for k in 0..sizes.len() { if x.has[k] && y.has[k] && !has_letter(output, k) { summed.push(k) } }
+    if summed.is_empty() { return along(x, sizes, output).mul(along(y, sizes, output))? }
+    let batch: Vec<u64> = []
+    let rows: Vec<u64> = []
+    let cols: Vec<u64> = []
+    for k in output {
+        if x.has[k] && y.has[k] { batch.push(k) } else if x.has[k] { rows.push(k) } else { cols.push(k) }
+    }
+    // Dot products. They would be matrix products of a row and a column, which BLAS does slowly.
+    if rows.is_empty() && cols.is_empty() { return letter_sums(x, y, sizes, output, summed) }
+    // With the letters of the second input first, compute the transposed product and save a copy.
+    if letters_of(batch, cols, rows) == output { return letter_product(y, x, sizes, batch, cols, summed, rows)? }
+    let out = letter_product(x, y, sizes, batch, rows, summed, cols)?
+    let made = letters_of(batch, rows, cols)
+    if made == output { return out }
+    let order: Vec<u64> = []
+    for k in output { for i in 0..made.len() { if made[i] == k { order.push(i) } } }
+    out.view().permute(order)?.to_tensor()
+}
+
+/// Name the axes of one or two arrays with letters, and those of the result after `->`. Letters missing from the result
+/// are summed, as in `einsum("ij,jk->ik", [a.view(), b.view()])?` for a matrix product. A letter used twice in one input
+/// takes the diagonal: `"ii->"` is the trace. Equal letters need equal sizes. No `...`, and `->` is required.
+pub fn einsum<T: Element + Copy + std.Storable>(subscripts: str, xs: [View<T>]) -> Tensor<T> needs { blas.Blas } fails { Error, blas.Error } {
+    let s = read_subscripts(subscripts)?
+    if xs.len() != s.inputs.len() { fail Error.EinsumInputs { expected: s.inputs.len(), actual: xs.len() } }
+    let letters = s.letters.len()
+    let sizes: Vec<u64> = Vec.filled(letters, 0)
+    let known = Vec.filled(letters, false)
+    for n in 0..xs.len() {
+        let axes = s.inputs[n].view_of()
+        if xs[n].rank() != axes.len() { fail Error.Rank { expected: axes.len(), actual: xs[n].rank() } }
+        for i in 0..axes.len() {
+            let size = xs[n].shape()[i]
+            let k = axes[i]
+            if known[k] && sizes[k] != size { fail Error.EinsumSize { input: n, axis: i, expected: sizes[k], actual: size } }
+            sizes[k] = size
+            known[k] = true
+        }
+    }
+    let shape = sizes_of(sizes, s.output)
+    // Before any product of sizes, which could overflow.
+    let _ = volume(shape)?
+    // An empty sum is +0. From here on, no letter has size zero.
+    if sizes.contains(0) { return Tensor.zeros<T>(shape)? }
+
+    let x = lettered(xs[0], s.inputs[0], letters)
+    if xs.len() == 1 {
+        let summed: Vec<u64> = []
+        for k in 0..letters { if !s.output.contains(k) { summed.push(k) } }
+        return letter_totals(x, sizes, s.output, summed)?
+    }
+    let y = lettered(xs[1], s.inputs[1], letters)
+    let (left, left_lone) = own_letters(x, y, s.output)
+    let (right, right_lone) = own_letters(y, x, s.output)
+    if left_lone.is_empty() && right_lone.is_empty() { return letter_pairs(x, y, sizes, s.output)? }
+    // Each of these sums is needed only once, however many products it would take part in.
+    let a = letter_totals(x, sizes, left, left_lone)?
+    let b = letter_totals(y, sizes, right, right_lone)?
+    letter_pairs(lettered(a.view(), left, letters), lettered(b.view(), right, letters), sizes, s.output)?
+}

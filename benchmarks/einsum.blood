@@ -1,0 +1,63 @@
+// Times einsum on f32 and f64 arrays. Prints the text, both shapes, the bits, and calls and nanoseconds of each sample, for einsum.py.
+namespace benchmarks.einsum
+
+// Values from 0.01 to 12.4. The rank of b is zero if there is only one input.
+fn filled<T: hematite.Element + Copy + std.Storable>(shape: [u64], seed: u64) -> hematite.Tensor<T> fails { hematite.Error } {
+    let n: u64 = 1
+    for d in shape { n *= d }
+    let a = Vec.with_capacity<T>(n)
+    for i in 0..n { a.push(hematite.Element.narrow<T>((1 + (i * 7919 + seed) % 1240).to_f64() / 100.0)) }
+    hematite.Tensor.from_vec<T>(shape, move a)?
+}
+
+@inline(never)
+fn once<T: hematite.Element + Copy + std.Storable>(text: str, x: hematite.Tensor<T>, y: hematite.Tensor<T>) -> f64 needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let z = if y.rank() == 0 { hematite.einsum(text, [x.view()])? } else { hematite.einsum(text, [x.view(), y.view()])? }
+    hematite.Element.wide<T>(z.as_slice()[0])
+}
+
+fn measure<T: hematite.Element + Copy + std.Storable>(text: str, a: [u64], b: [u64]) needs { std.sys.Host, blas.Blas } fails { hematite.Error, blas.Error, std.sys.IoError } {
+    let x = filled<T>(a, 0)?
+    let y = filled<T>(b, 611)?
+    let calls: u64 = 1
+    loop {
+        let start = std.perf.now_ns()
+        for _ in 0..calls { let _ = once(text, x, y)?.black_box() }
+        if std.perf.now_ns() - start >= 5000000 { break }
+        calls *= 2
+    }
+    for _ in 0..9 {
+        let start = std.perf.now_ns()
+        for _ in 0..calls { let _ = once(text, x, y)?.black_box() }
+        let ns = std.perf.now_ns() - start
+        std.sys.Stdio.write_out("$text|${a.to_vec()}|${b.to_vec()}|${8 * hematite.Element.size<T>()}|$calls|$ns\n")?
+    }
+}
+
+pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError } {
+    let jobs: Vec<(str, Vec<u64>, Vec<u64>)> = [
+        ("ij,jk->ik", [128, 128], [128, 128])
+        ("ij,jk->ik", [512, 512], [512, 512])
+        ("ij,jk->ki", [512, 512], [512, 512])
+        ("bij,bjk->bik", [64, 32, 32], [64, 32, 32])
+        ("bij,bjk->bik", [1000, 4, 4], [1000, 4, 4])
+        ("ijk,jkl->il", [64, 32, 32], [32, 32, 64])
+        ("i,i->", [1000000], [1000000])
+        ("bi,bi->b", [1024, 1024], [1024, 1024])
+        ("bi,bi->b", [100000, 3], [100000, 3])
+        ("ib,ib->b", [1024, 1024], [1024, 1024])
+        ("ij,ij->ij", [1024, 1024], [1024, 1024])
+        ("ij,jk->k", [128, 128], [128, 128])
+        ("ii->", [1024, 1024], [])
+        ("ij->ji", [1024, 1024], [])
+        ("ij->j", [1024, 1024], [])
+        ("ijk->j", [128, 64, 128], [])
+        ("ij,jk->ik", [2, 2], [2, 2])
+    ]
+    provide { std.sys.Host, blas.cblas.Sys, blas.cblas.Live } {
+        for (text, a, b) in jobs {
+            measure<f32>(text, a, b)?
+            measure<f64>(text, a, b)?
+        }
+    }
+}

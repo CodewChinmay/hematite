@@ -1,0 +1,341 @@
+namespace hematite
+
+// A letter of the test, as a position in "abcdE", with its size.
+priv const NAMES: [u8; 5] = ['a', 'b', 'c', 'd', 'E']
+
+// Buffer and layout of a view of `shape` with random strides: any order of the axes in memory, steps of 1 or 2 in either
+// direction, repeated values, and an offset. The gaps hold NaN, which must never be read.
+priv fn scattered<T: Element + Copy + std.Storable>(shape: [u64], special: bool, mut t: std.Tape) -> (Vec<T>, Layout) {
+    let order: Vec<u64> = []
+    for i in 0..shape.len() {
+        let at = t.pick(order.len() + 1)
+        order.insert(at, i) catch { _ => { assert false } }
+    }
+    let steps = Axes.filled(shape.len(), 0i64)
+    let base = t.pick(3).to_i64()
+    let room: u64 = 1
+    let count: u64 = 1
+    for i in order {
+        count *= shape[i]
+        if t.pick(8) == 0 { continue }
+        let step = (room * (1 + t.pick(2))).to_i64()
+        room = step.to_u64() * std.num.max(shape[i], 1)
+        if t.pick(2) == 0 {
+            Axes.set(mut steps, i, step)
+        } else {
+            Axes.set(mut steps, i, -step)
+            if shape[i] > 0 { base += step * (shape[i] - 1).to_i64() }
+        }
+    }
+    let data: Vec<T> = Vec.filled(room + 3, Element.narrow<T>(std.f64.NAN))
+    for i in 0..count {
+        let at = offset_at(base, shape, Axes.view_of(steps), i).to_u64()
+        let x = t.pick(9).to_f64() - 4.0
+        // Without zeros, because BLAS may skip zero times infinity.
+        if special {
+            x = match t.pick(12) { 0 => std.f64.INFINITY, 1 => std.f64.NEG_INFINITY, 2 => std.f64.NAN, _ => x + 5.0 }
+        }
+        data[at] = Element.narrow<T>(x)
+    }
+    if count == 0 { base = 0 }
+    (data, Layout { dims: Axes.from_slice(shape, 0u64), steps, base, count })
+}
+
+priv fn coordinates(axes: [u64], index: [u64]) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for k in axes { out.push(index[k].to_i64()) }
+    out
+}
+
+// Plain nested loops over every letter, with the position of each element computed from scratch.
+priv fn plain_einsum<T: Element + Copy + std.Storable>(xs: [View<T>], axes: [Vec<u64>], output: [u64], used: [bool], sizes: [u64], shape: [u64]) -> Vec<f64> fails { Error } {
+    let out = Tensor.zeros<f64>(shape)?
+    let all: Vec<u64> = []
+    for k in 0..sizes.len() { all.push(if used[k] { sizes[k] } else { 1 }) }
+    let total: u64 = 1
+    for d in all { total *= d }
+    for i in 0..total {
+        let index: Vec<u64> = Vec.filled(all.len(), 0)
+        let rest = i
+        for k in 0..all.len() {
+            index[k] = rest % all[k]
+            rest /= all[k]
+        }
+        let term = 1.0
+        for n in 0..xs.len() { term *= Element.wide<T>(xs[n].get(coordinates(axes[n], index))?) }
+        let to = coordinates(output, index)
+        out.set(to, out.get(to)? + term)?
+    }
+    out.into_vec()
+}
+
+priv fn random_einsum<T: Element + Copy + std.Storable>(special: bool, mut t: std.Tape) fails { Error, blas.Error } {
+    let sizes: Vec<u64> = []
+    for _ in 0..5 { sizes.push(if !special && t.pick(12) == 0 { 0 } else { 1 + t.pick(3) }) }
+    let letters = 1 + t.pick(5)
+    let text: Vec<u8> = []
+    let axes: Vec<Vec<u64>> = []
+    let used = Vec.filled(5, false)
+    let buffers: Vec<Vec<T>> = []
+    let layouts: Vec<Layout> = []
+    let inputs = 1 + t.pick(2)
+    for n in 0..inputs {
+        if n > 0 { text.push(',') }
+        let own: Vec<u64> = []
+        let shape: Vec<u64> = []
+        for _ in 0..t.pick(5) {
+            let k = t.pick(letters)
+            used[k] = true
+            own.push(k)
+            shape.push(sizes[k])
+            text.push(NAMES[k])
+            if t.pick(6) == 0 { text.push(' ') }
+        }
+        let (data, layout) = scattered<T>(shape, special, mut t)
+        buffers.push(data)
+        layouts.push(layout)
+        axes.push(own)
+    }
+    text.push('-')
+    text.push('>')
+    let output: Vec<u64> = []
+    for k in 0..5 {
+        if used[k] && t.pick(2) == 0 {
+            let at = t.pick(output.len() + 1)
+            output.insert(at, k) catch { _ => { assert false } }
+        }
+    }
+    let shape: Vec<u64> = []
+    for k in output {
+        text.push(NAMES[k])
+        shape.push(sizes[k])
+    }
+    let views: Vec<View<T>> = []
+    let again: Vec<View<T>> = []
+    for n in 0..inputs {
+        views.push(View { data: buffers[n].view_of(), layout: layouts[n].clone() })
+        again.push(View { data: buffers[n].view_of(), layout: layouts[n].clone() })
+    }
+    let want = plain_einsum(again, axes, output, used, sizes, shape)?
+    let got = provide { Portable } { einsum(text.view_of().to_str() ?? "", views)? }
+    // A letter that only one input has is summed first. Then an infinity can stay one where the loops give NaN.
+    let lone = false
+    for k in 0..5 {
+        if inputs == 2 && used[k] && !output.contains(k) && axes[0].contains(k) != axes[1].contains(k) { lone = true }
+    }
+    assert got.shape() == shape
+    assert got.len() == want.len()
+    for i in 0..want.len() {
+        let x = Element.wide<T>(got.as_slice()[i])
+        assert x == want[i] || (x.is_nan() && want[i].is_nan()) || (lone && !x.is_finite() && !want[i].is_finite())
+    }
+}
+
+test "einsum of random letters, sizes and layouts matches plain loops" (seed: u64, mut t: std.Tape) {
+    for _ in 0..8 {
+        random_einsum<f64>(false, mut t)?
+        random_einsum<f32>(false, mut t)?
+    }
+}
+
+test "einsum passes on NaN and infinities like plain loops" (seed: u64, mut t: std.Tape) {
+    for _ in 0..8 {
+        random_einsum<f64>(true, mut t)?
+        random_einsum<f32>(true, mut t)?
+    }
+}
+
+test "einsum names products, transposes, traces and batches" {
+    provide { blas.Ref } {
+        let a = Tensor.from_vec<f64>([2, 2], [1.0, 2.0, 3.0, 4.0])?
+        let b = Tensor.from_vec<f64>([2, 2], [5.0, 6.0, 7.0, 8.0])?
+        assert einsum("ij,jk->ik", [a.view(), b.view()])?.into_vec() == [19.0, 22.0, 43.0, 50.0]
+        assert einsum("ij,jk->ki", [a.view(), b.view()])?.into_vec() == [19.0, 43.0, 22.0, 50.0]
+        assert einsum(" i j -> j i ", [a.view()])?.into_vec() == [1.0, 3.0, 2.0, 4.0]
+        assert einsum("ii->", [a.view()])?.get([])? == 5.0
+        assert einsum("ii->i", [a.view()])?.into_vec() == [1.0, 4.0]
+        assert einsum("ij,ij->", [a.view(), b.view()])?.get([])? == 70.0
+        assert einsum("iI,I->i", [a.view(), a.view().select(0, 0)?])?.into_vec() == [5.0, 11.0]
+        let s = Tensor.scalar<f64>(3.0)
+        assert einsum("->", [s.view()])?.get([])? == 3.0
+        assert einsum(",ij->ij", [s.view(), a.view()])?.into_vec() == [3.0, 6.0, 9.0, 12.0]
+        let x = Tensor.iota<f64>([3, 2, 4])?
+        let y = Tensor.iota<f64>([3, 4, 5])?
+        let z = einsum("bij,bjk->bik", [x.view(), y.view()])?
+        assert z.shape() == [3, 2, 5]
+        assert z.into_vec() == x.view().matmul(y.view())?.into_vec()
+    }
+}
+
+test "einsum refuses a text that breaks the rules, and says where" {
+    provide { blas.Ref } {
+        let a = Tensor.ones<f64>([2, 2])?
+        let cases: Vec<(str, u64)> = [("", 0), ("ij", 2), ("ij-", 2), ("ij>ji", 2), ("i1->i", 1), ("...i->i", 0), ("ij->j->i", 5), ("ij->i,j", 5),
+            ("i,j,k->i", 3), ("ij- >ji", 2), ("ié->i", 1)]
+        for (text, at) in cases {
+            let seen = std.u64.MAX
+            let _ = einsum(text, [a.view()]) catch {
+                Error.EinsumText { at: i } => {
+                    seen = i
+                    Tensor.scalar<f64>(0.0)
+                },
+                _ => ?,
+            }
+            assert seen == at
+        }
+        let outputs: Vec<(str, u64)> = [("ij->ik", 5), ("ij->ii", 5), ("->i", 2)]
+        for (text, at) in outputs {
+            let seen = std.u64.MAX
+            let _ = einsum(text, [a.view()]) catch {
+                Error.EinsumOutput { at: i } => {
+                    seen = i
+                    Tensor.scalar<f64>(0.0)
+                },
+                _ => ?,
+            }
+            assert seen == at
+        }
+    }
+}
+
+priv fn einsum_error(text: str, xs: [View<f64>]) -> Option<Error> fails { Error, blas.Error } {
+    provide { blas.Ref } {
+        let _ = einsum(text, xs) catch {
+            Error.EinsumInputs { expected, actual } => { return .Some(.EinsumInputs { expected, actual }) },
+            Error.Rank { expected, actual } => { return .Some(.Rank { expected, actual }) },
+            Error.EinsumSize { input, axis, expected, actual } => { return .Some(.EinsumSize { input, axis, expected, actual }) },
+            Error.ShapeOverflow => { return .Some(.ShapeOverflow) },
+            _ => ?,
+        }
+    }
+    .None
+}
+
+test "einsum checks the number of inputs, their axes and their sizes" {
+    let a = Tensor.ones<f64>([2, 3])?
+    let v = Tensor.ones<f64>([1])?
+    assert einsum_error("ij->i", [])? == .Some(.EinsumInputs { expected: 1, actual: 0 })
+    assert einsum_error("ij->i", [a.view(), a.view()])? == .Some(.EinsumInputs { expected: 1, actual: 2 })
+    assert einsum_error("ij,jk->ik", [a.view()])? == .Some(.EinsumInputs { expected: 2, actual: 1 })
+    assert einsum_error("i->i", [a.view()])? == .Some(.Rank { expected: 1, actual: 2 })
+    assert einsum_error("ij,ijk->i", [a.view(), a.view()])? == .Some(.Rank { expected: 3, actual: 2 })
+    assert einsum_error("ii->i", [a.view()])? == .Some(.EinsumSize { input: 0, axis: 1, expected: 2, actual: 3 })
+    assert einsum_error("ij,jk->ik", [a.view(), a.view()])? == .Some(.EinsumSize { input: 1, axis: 0, expected: 3, actual: 2 })
+    // One does not expand.
+    assert einsum_error("ij,j->i", [a.view(), v.view()])? == .Some(.EinsumSize { input: 1, axis: 0, expected: 3, actual: 1 })
+    let long = v.view().broadcast_to([1 << 40])?
+    assert einsum_error("i,j->ij", [long, v.view().broadcast_to([1 << 40])?])? == .Some(.ShapeOverflow)
+}
+
+test "einsum of empty arrays gives zeros or nothing" {
+    provide { blas.Ref } {
+        let a = Tensor.zeros<f64>([2, 0])?
+        let b = Tensor.zeros<f64>([0, 3])?
+        let inf = Tensor.full<f64>([3], std.f64.INFINITY)?
+        assert einsum("ij,jk->ik", [a.view(), b.view()])?.into_vec() == Vec.filled(6, 0.0)
+        assert einsum("ij->i", [a.view()])?.into_vec() == [0.0, 0.0]
+        assert einsum("ij->j", [a.view()])?.shape() == [0]
+        assert einsum("ij->", [a.view()])?.get([])? == 0.0
+        // No product takes part, so the infinities do not matter.
+        assert einsum("ij,k->k", [a.view(), inf.view()])?.into_vec() == [0.0, 0.0, 0.0]
+        assert einsum("ij,k->jk", [a.view(), inf.view()])?.shape() == [0, 3]
+    }
+}
+
+test "einsum without BLAS has the bits of the reductions and of mul" (seed: u64, mut t: std.Tape) {
+    let m = 1 + t.pick(20)
+    let n = 1 + t.pick(20)
+    let rng = std.rand.seeded(seed)
+    let a = Tensor.normal<f64>([m, n], mut rng)?
+    let b = Tensor.normal<f64>([m, n], mut rng)?
+    let c = Tensor.normal<f32>([m, n], mut rng)?
+    provide { blas.Ref } {
+        assert einsum("ij->j", [a.view()])?.into_vec() == a.view().reduce_axis(0, .Sum)?.into_vec()
+        assert einsum("ij->i", [c.view()])?.into_vec() == c.view().reduce_axis(1, .Sum)?.into_vec()
+        assert einsum("ij,ij->", [c.view(), Tensor.ones<f32>([m, n])?.view()])?.get([])? == c.view().sum()
+        assert einsum("ij,ij->", [a.view(), b.view()])?.get([])? == a.view().mul(b.view())?.view().sum()
+        assert einsum("ij->", [a.view()])?.get([])? == a.view().sum()
+        assert einsum("ij,ij->ij", [a.view(), b.view()])?.into_vec() == a.view().mul(b.view())?.into_vec()
+        assert einsum("ij,kl->j", [a.view(), Tensor.ones<f64>([1, 1])?.view()])?.into_vec() == a.view().reduce_axis(0, .Sum)?.into_vec()
+        // f32 lanes are not compensated, so values that cancel show in which lane each product is.
+        let wild = Tensor.ones<f32>([m, n + 16])?
+        for i in 0..wild.len() {
+            let k = t.pick(4)
+            if k < 2 { wild.data[i] = if k == 0 { 1.0e30f32 } else { -1.0e30f32 } }
+        }
+        assert einsum("ij,ij->", [wild.view(), wild.view().ones_like().view()])?.get([])? == wild.view().sum()
+        // The large values cancel only in a compensated sum.
+        let d = Tensor.from_vec<f64>([1, 2, 2], [1.0e100, 1.0, -1.0e100, 1.0])?
+        assert einsum("ijk->i", [d.view()])?.into_vec() == [2.0]
+        let zero = Tensor.from_vec<f64>([1], [-0.0])?
+        assert einsum("i->i", [zero.view()])?.get([0])?.to_bits() == (-0.0f64).to_bits()
+        assert einsum("i->", [zero.view()])?.get([])?.to_bits() == 0
+    }
+}
+
+test "einsum multiplies many letters without a copy when their axes join" {
+    let a = Tensor.iota<f64>([2, 3, 4])?
+    let v = a.view()
+    let p = as_matrices(v, 0, 1)
+    assert p is .Some
+    // Axes in another order do not join.
+    assert as_matrices(v.permute([1, 0, 2])?, 0, 2) is .None
+    assert as_matrices(v.permute([1, 0, 2])?, 1, 1) is .Some
+    assert as_matrices(v.slice(2, Slice { step: -1 })?, 0, 2) is .Some
+    assert as_matrices(v.slice(2, Slice { step: -1 })?, 0, 1) is .None
+}
+
+// Dot products of one or several letters, with random strides, against the documented order of the additions.
+priv fn random_dot<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error, blas.Error } {
+    let m = 1 + t.pick(3)
+    let n = 1 + t.pick(5)
+    let k = 1 + t.pick(40)
+    let (a, left) = scattered<T>([m, n, k], false, mut t)
+    let (b, right) = scattered<T>([m, n, k], false, mut t)
+    // Values of many sizes and both signs, so that every change of the order shows.
+    for i in 0..a.len() { a[i] = Element.narrow<T>(Element.wide<T>(a[i]) * (1.0 + t.pick(1000).to_f64() / 997.0) * (1u64 << t.pick(40)).to_f64()) }
+    for i in 0..b.len() { b[i] = Element.narrow<T>(Element.wide<T>(b[i]) * (1.0 + t.pick(1000).to_f64() / 997.0)) }
+    let x = View { data: a.view_of(), layout: left }
+    let y = View { data: b.view_of(), layout: right }
+    let products = x.convert<T, f64>().view().mul(y.convert<T, f64>().view())?
+    let dense_x = x.to_tensor()
+    let dense_y = y.to_tensor()
+    provide { blas.Ref } {
+        let whole = einsum("mnk,mnk->", [dense_x.view(), dense_y.view()])?
+        let all = Element.wide<T>(whole.get([])?)
+        // f64 lanes are compensated and f32 lanes are not, so only f64 has the bits of a sum of f64 products.
+        if Element.size<T>() == 8 { assert all == products.view().sum() }
+        let strided = einsum("mnk,mnk->", [View { data: a.view_of(), layout: x.layout.clone() }, View { data: b.view_of(), layout: y.layout.clone() }])?
+        assert Element.wide<T>(strided.get([])?) == all
+        let each = einsum("mnk,mnk->nm", [x, y])?
+        for i in 0..m {
+            for j in 0..n {
+                let part = products.view().select(0, i.to_i64())?.select(0, j.to_i64())?
+                let got = Element.wide<T>(each.get([j.to_i64(), i.to_i64()])?)
+                if Element.size<T>() == 8 || k < FEW { assert got == Element.wide<T>(Element.narrow<T>(part.sum())) }
+            }
+        }
+    }
+}
+
+test "einsum adds dot products in the order of sum, for every layout" (seed: u64, mut t: std.Tape) {
+    for _ in 0..8 {
+        random_dot<f64>(mut t)?
+        random_dot<f32>(mut t)?
+    }
+}
+
+test "einsum of a long dot product overflows only if the sum in order does" {
+    let a = Tensor.zeros<f64>([64])?
+    // Lane 0 would add the largest value twice before it subtracts it.
+    a.set([0], 1.5e308)?
+    a.set([1], -1.5e308)?
+    a.set([16], 1.5e308)?
+    a.set([17], -1.5e308)?
+    let one = Tensor.ones<f64>([64])?
+    provide { blas.Ref } {
+        assert einsum("i,i->", [a.view(), one.view()])?.get([])? == 0.0
+        a.set([1], 1.5e308)?
+        assert einsum("i,i->", [a.view(), one.view()])?.get([])? == std.f64.INFINITY
+    }
+}
