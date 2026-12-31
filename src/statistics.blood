@@ -80,6 +80,29 @@ priv fn four_moments<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, j:
     ])
 }
 
+// The moments of a whole array with the lanes of sum(), so that every layout gives the same bits. The mean keeps its
+// lost digits, and the squares need no scaling. None if there are few values, or if they need the care of moments():
+// NaN, infinities, and squares that overflow or underflow.
+priv fn lane_moments<T: Element + Copy + std.Storable>(v: View<T>) -> Option<Moments> {
+    if v.len() < FEW { return .None }
+    let count = v.len().to_f64()
+    let sum = lane_sum(v, Plain {})
+    let mean = finish(sum, .Mean, v.len())
+    let low = (std.f64.fma(-mean, count, sum.value) + sum.correction) / count
+    let squares = finish(lane_sum(v, Squared { high: std.simd.f64x4.splat(mean), low: std.simd.f64x4.splat(low) }), .Sum, 0)
+    // Values that are all the same. A mean of this size leaves no other difference whose square is zero.
+    let same = squares == 0.0 && mean.abs() > 1e-100
+    // These comparisons are false for NaN.
+    if same || (squares <= std.f64.MAX && squares >= 1e-280) {
+        .Some(Moments { origin: mean, scale: 1.0, mean: low, squares })
+    } else { .None }
+}
+
+priv fn whole_spread<T: Element + Copy + std.Storable>(v: View<T>, ddof: u64, root: bool) -> f64 {
+    let m = lane_moments(v) ?? moments(v, whole(v))
+    spread_value(m, v.len() - ddof, root)
+}
+
 priv fn require_samples(count: u64, ddof: u64) fails { Error } {
     if count == 0 { fail .EmptyReduction }
     if ddof >= count { fail .DegreesOfFreedom { count, ddof } }
@@ -100,16 +123,16 @@ priv fn spread_value(m: Moments, divisor: u64, root: bool) -> f64 {
     if root { m.scale * q.sqrt() } else { rescale(q, m.scale, m.scale) }
 }
 
-/// Population variance by default. Set ddof to one for sample variance.
+/// Population variance of all values by default. Set ddof to one for sample variance. Every layout of the same values gives the same bits.
 pub fn View.variance<T: Element + Copy + std.Storable>(v: View<T>, ddof: u64 = 0) -> T fails { Error } {
     require_samples(v.len(), ddof)?
-    Element.narrow<T>(spread(v, whole(v), ddof, false))
+    Element.narrow<T>(whole_spread(v, ddof, false))
 }
 
-/// Population standard deviation by default. Set ddof to one for the sample version.
+/// Population standard deviation of all values by default. Set ddof to one for the sample version. Every layout of the same values gives the same bits.
 pub fn View.stddev<T: Element + Copy + std.Storable>(v: View<T>, ddof: u64 = 0) -> T fails { Error } {
     require_samples(v.len(), ddof)?
-    Element.narrow<T>(spread(v, whole(v), ddof, true))
+    Element.narrow<T>(whole_spread(v, ddof, true))
 }
 
 priv fn spread_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, ddof: u64, dims: Dimensions, root: bool) -> Tensor<T> fails { Error } {
