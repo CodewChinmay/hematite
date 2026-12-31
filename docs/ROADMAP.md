@@ -71,13 +71,13 @@ Already done:
 - Gradients of many slices of one array, without a full copy for each slice.
 - The full checks on Linux on ARM.
 - Large matrix products on several threads, with [a provider to copy](../examples/threads.blood).
+- Large reductions on several threads, with [a file to copy](../examples/reductions.blood). The program chooses the number of threads.
 - [Slowdowns shown in the pull request](../benchmarks/README.md#speed-of-a-pull-request) that causes them.
 
 Still to do:
 
 - Faster `concatenate`, `compare`, `where`, `maximum` and extremes. [34 of 55 everyday functions](../benchmarks/README.md#everyday-functions-against-numpy)
   still take more than twice NumPy's time.
-- Large reductions on several threads, chosen by the program and never by surprise.
 - A SIMD version of `tan` with a stated error limit.
 - Fewer allocations for small arrays.
 

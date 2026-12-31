@@ -97,6 +97,11 @@ examples: check-snippets | build
 	blood build --release --frozen examples.threads_timing.main -o build/threads
 	./build/threads 130 130 1
 	blood test --release --frozen examples.threads_tests
+	blood build --release --frozen examples.reductions.main -o build/reductions
+	./build/reductions
+	blood build --release --frozen examples.reductions_timing.main -o build/reductions-timing
+	./build/reductions-timing 1 520
+	blood test --release --frozen examples.reductions_tests
 	blood build --frozen native_example.main -o build/native
 	./build/native
 	blood build --frozen examples.sensors.main -o build/sensors
@@ -158,12 +163,13 @@ consumer:
 	sed 's/namespace examples/namespace consumer/' "$$root/examples/main.blood" > main.blood; \
 	blood run --release; \
 	blood pkg add csv; \
-	for app in xor table sensors decay heat views regression gaussian threads; do \
+	for app in xor table sensors decay heat views regression gaussian threads reductions; do \
 		sed 's/examples[.]/consumer./g' "$$root/examples/$$app.blood" > "$$app.blood"; \
 	done; \
 	blood run --release consumer.xor.main; \
 	blood run --release consumer.views.main; \
 	blood run --release consumer.threads.main; \
+	blood run --release consumer.reductions.main; \
 	blood run --release consumer.sensors.main < "$$root/examples/data/sensors.csv"; \
 	blood run --release consumer.decay.main < "$$root/examples/data/decay.csv"; \
 	blood run --release consumer.heat.main > heat.json; \
