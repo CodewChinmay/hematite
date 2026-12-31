@@ -1,0 +1,69 @@
+// Log-softmax, cross-entropy and relu with their slopes, for scores.py to check. Writes NPY arrays, each preceded by its
+// length as eight little-endian bytes.
+namespace validation.scores
+
+fn put<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, x: hematite.View<T>) fails { hematite.Error } {
+    let bytes = x.to_npy()?
+    out.push_u64_le(bytes.len())
+    out.push_bytes(bytes)
+}
+
+// Weights for y, the slope of sum(w y) for x, weights v for that slope, and the slope of sum(v slope).
+fn put_slopes<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, mut g: hematite.Graph<T>, x: hematite.Node, y: hematite.Node, mut rng: std.rand.Rng) needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let w = g.input(hematite.Tensor.normal<T>(g.value(y)?.shape().to_vec(), mut rng)?.view())
+    let slope = g.gradient(g.sum(g.mul(y, w)?)?, [x])?[0]
+    let v = g.input(hematite.Tensor.normal<T>(g.value(x)?.shape().to_vec(), mut rng)?.view())
+    let bend = g.gradient(g.sum(g.mul(slope, v)?)?, [x])?[0]
+    for n in [w, slope, v, bend] { put(mut out, g.value(n)?)? }
+}
+
+fn probe<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, shape: [u64], scale: f64, mut rng: std.rand.Rng) needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let size = hematite.Tensor.scalar<T>(hematite.Element.narrow<T>(scale))
+    let a = hematite.Tensor.normal<T>(shape, mut rng)?.view().mul(size.view())?
+    put(mut out, a.view())?
+    for axis in 0..shape.len() {
+        put(mut out, a.view().log_softmax(axis.to_i64())?.view())?
+        let g = hematite.Graph.new<T>()
+        let x = g.input(a.view())
+        let y = g.log_softmax(x, axis.to_i64())?
+        put_slopes(mut out, mut g, x, y, mut rng)?
+    }
+    let classes: Vec<i64> = []
+    let numbers: Vec<f64> = []
+    for _ in 0..shape[0] {
+        let c = rng.below(2 * shape[1]).to_i64() - shape[1].to_i64()
+        classes.push(c)
+        numbers.push(c.to_f64())
+    }
+    put(mut out, hematite.View.from_slice<f64>([shape[0]], numbers)?)?
+    put(mut out, hematite.Tensor.scalar<T>(a.view().cross_entropy(classes)?).view())?
+    let g = hematite.Graph.new<T>()
+    let x = g.input(a.view())
+    let y = g.cross_entropy(x, classes)?
+    put_slopes(mut out, mut g, x, y, mut rng)?
+    // Small whole numbers, so that many are zero.
+    let whole: Vec<T> = []
+    for _ in 0..a.len() { whole.push(hematite.Element.narrow<T>(rng.below(5).to_f64() - 2.0)) }
+    let r = hematite.Graph.new<T>()
+    let z = r.input(hematite.View.from_slice<T>(shape, whole)?)
+    let kept = r.relu(z)?
+    let square = r.mul(kept, kept)?
+    for n in [z, kept] { put(mut out, r.value(n)?)? }
+    put_slopes(mut out, mut r, z, kept, mut rng)?
+    put_slopes(mut out, mut r, z, square, mut rng)?
+}
+
+pub fn main() fails { std.sys.IoError, hematite.Error, blas.Error } {
+    provide { std.sys.Host, hematite.Portable } {
+        let rng = std.rand.seeded(20261234)
+        let out: Vec<u8> = []
+        let shapes: Vec<Vec<u64>> = [[1, 1], [5, 2], [4, 3], [6, 10], [3, 40]]
+        for scale in [0.1f64, 1.0, 10.0, 1000.0] {
+            for shape in shapes {
+                probe<f64>(mut out, shape, scale, mut rng)?
+                probe<f32>(mut out, shape, scale, mut rng)?
+            }
+        }
+        std.sys.Stdio.write_out(out)?
+    }
+}

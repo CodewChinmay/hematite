@@ -21,7 +21,7 @@ training data.
 
 [network.blood](network.blood) trains a network of the same size in f32. Every matrix step is a library call and
 products run on `hematite.Portable`, so it needs no native code. Each step builds a fresh `Graph` for the two layers,
-ReLU and mean cross-entropy. One call to `gradient` gives both weight and bias updates.
+`relu` and `cross_entropy`. One call to `gradient` gives both weight and bias updates.
 
 ```bash
 mkdir -p build/network-weights
