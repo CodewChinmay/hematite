@@ -611,3 +611,10 @@ The `cholesky` rule solves with triangular matrices too. If only some elements o
 unused element behind sqrt(0) can get NaN instead of zero. An independent review found this in 48 of 8,994 random selections.
 Whole gradients had no such case, and no used singular slope was hidden. A solve that knows its matrix is triangular would fix it.
 A new test covers the second derivatives of a good column of `solve` beside an infinite one, which no earlier test did.
+
+## 2026-12-31 · Faster CI
+
+A pull request waited 135 to 190 seconds for its checks. `make -j4 verify` on one hosted machine did not help: 89 s on Linux and
+128 s on macOS, against 79 to 121 s and 107 to 131 s for the serial run. Blood already uses every processor, so the parts
+slowed each other down. Two machines per system, one for `make check` and one for `make programs`, finished in 97 s.
+That is one run, and hosted machines vary. Every check still runs on both systems. Benchmarks have their own job.
