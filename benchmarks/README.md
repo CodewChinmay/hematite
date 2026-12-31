@@ -24,6 +24,38 @@ python3 benchmarks/pull_request.py --base origin/main --head HEAD
 
 This compares commits, so commit your work first. [The log](../docs/ENGINEERING.md) has the measurements behind the limit.
 
+## exp, log, sin and cos
+
+`main` after v0.5.0, on an Apple M4 with one thread, against NumPy 2.6.0. Median µs for one call on n × n values from 0.01 to 12.4,
+36 samples each. [Raw samples](results/apple-m4-functions.json).
+
+| Function | n | Type | v0.5.0 | New | NumPy | New / NumPy |
+|---|---:|---|---:|---:|---:|---:|
+| `exp` | 128 | f32 | 18.2 | 16.6 | 20.7 | 0.80 |
+| `exp` | 128 | f64 | 16.6 | 15.2 | 24.8 | 0.61 |
+| `log` | 128 | f32 | 69.7 | 27.3 | 24.7 | 1.10 |
+| `log` | 128 | f64 | 69.5 | 27.0 | 29.0 | 0.93 |
+| `sin` | 128 | f32 | 59.2 | 28.1 | 21.6 | 1.30 |
+| `sin` | 128 | f64 | 58.5 | 26.1 | 35.8 | 0.73 |
+| `cos` | 128 | f32 | 58.8 | 28.2 | 21.7 | 1.30 |
+| `cos` | 128 | f64 | 58.5 | 26.2 | 35.9 | 0.73 |
+| `exp` | 1024 | f32 | 1,131.5 | 1,032.5 | 1,310.9 | 0.79 |
+| `exp` | 1024 | f64 | 1,058.1 | 960.7 | 1,575.0 | 0.61 |
+| `log` | 1024 | f32 | 4,450.9 | 1,708.2 | 1,589.6 | 1.07 |
+| `log` | 1024 | f64 | 4,435.5 | 1,721.6 | 1,855.1 | 0.93 |
+| `sin` | 1024 | f32 | 3,780.8 | 1,772.4 | 1,373.7 | 1.29 |
+| `sin` | 1024 | f64 | 3,740.5 | 1,672.6 | 2,272.6 | 0.74 |
+| `cos` | 1024 | f32 | 3,744.8 | 1,774.4 | 1,375.4 | 1.29 |
+| `cos` | 1024 | f64 | 3,741.2 | 1,676.2 | 2,274.0 | 0.74 |
+
+Below 1.00, Hematite takes less time. That is the case for all four functions in f64. In f32 it is the case only for `exp`.
+We have not measured this on Linux or on an Intel or AMD processor. To repeat it and redraw the picture in the README:
+
+```sh
+python benchmarks/functions.py --base v0.5.0 --passes 4 --output benchmarks/results/apple-m4-functions.json
+python benchmarks/banner.py   # needs Chrome
+```
+
 ## v0.5.0
 
 Measured on an Apple M4 on 2026-12-31, one thread.

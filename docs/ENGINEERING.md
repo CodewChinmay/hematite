@@ -1519,3 +1519,9 @@ These faults made tests fail: keeping the largest score in the sum, a scalar tai
 missing the last special lane, and loading every block at the start of the row. At first the scalar tail passed. A test with fixed inputs now catches it.
 Two faults pass: adding the terms of a block backwards, and leaving out the last of equal largest scores instead of the first.
 In 300,000 random rows of nine scores neither changed a bit of the result, because the compensated sum hides the order.
+
+## A picture of the speed in the README
+
+`benchmarks/functions.py` times `exp`, `log`, `sin` and `cos` of two commits and of NumPy in alternating order and keeps every sample.
+`benchmarks/banner.py` draws the picture from that file, so no number is typed by hand. The picture shows f64 at 1024 × 1024,
+where all four are faster than NumPy. In f32 three of them are slower, and the text below the picture says so.

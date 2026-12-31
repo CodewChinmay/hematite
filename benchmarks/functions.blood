@@ -1,0 +1,35 @@
+// Time the allocating exp (0), log (1), sin (2) and cos (3) on n × n values from 0.01 to 12.4.
+// Each row gives the function, side length, element bytes and ns per call.
+namespace benchmarks.functions
+
+@inline(never)
+fn run<T: hematite.Element + Copy + std.Storable>(v: hematite.View<T>, job: u64, mut z: hematite.Tensor<T>) -> T {
+    z = if job == 0 { v.exp() } else if job == 1 { v.log() } else if job == 2 { v.sin() } else { v.cos() }
+    z.as_slice()[0]
+}
+
+fn measure<T: hematite.Element + Copy + std.Storable>(n: u64, job: u64) needs { std.sys.Host } fails { hematite.Error, std.sys.IoError } {
+    let a = Vec.with_capacity<T>(n * n)
+    for i in 0..n * n { a.push(hematite.Element.narrow<T>((1 + i % 1240).to_f64() / 100.0)) }
+    let x = hematite.Tensor.from_vec<T>([n, n], move a)?
+    let z = hematite.Tensor.zeros<T>([1])?
+    let rounds: u64 = if n == 128 { 128 } else { 8 }
+    for i in 0..4 { let _ = hematite.Element.wide<T>(run(x.view(), job, mut z)).black_box() }
+    for j in 0..9 {
+        let start = std.perf.now_ns()
+        for i in 0..rounds { let _ = hematite.Element.wide<T>(run(x.view(), job, mut z)).black_box() }
+        let ns = (std.perf.now_ns() - start) / rounds
+        std.sys.Stdio.write_out("$job $n ${hematite.Element.size<T>()} $ns\n")?
+    }
+}
+
+pub fn main() fails { hematite.Error, std.sys.IoError } {
+    provide { std.sys.Host } {
+        for n in [128u64, 1024] {
+            for job in 0..4 {
+                measure<f32>(n, job)?
+                measure<f64>(n, job)?
+            }
+        }
+    }
+}
