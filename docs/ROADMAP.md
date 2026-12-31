@@ -74,6 +74,8 @@ Already done:
 
 Still to do:
 
+- Faster `concatenate`, `compare`, `where`, `maximum` and extremes. [34 of 55 everyday functions](../benchmarks/README.md#everyday-functions-against-numpy)
+  still take more than twice NumPy's time.
 - Large reductions on several threads, chosen by the program and never by surprise.
 - A SIMD version of `tan` with a stated error limit.
 - Fewer allocations for small arrays.

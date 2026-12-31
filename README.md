@@ -230,6 +230,9 @@ and column statistics up to 2.6×. Default covariance took 21× as long at 128
 columns, or 1.7× with `covariance_blas`. Those numbers describe the measured
 cases. See the [raw samples](benchmarks/results) for sizes, spread and machine details.
 
+On large arrays, `concatenate`, `compare`, `where`, `maximum` and the largest value took 5 to 31× as long as NumPy. Making them faster is
+the goal of v0.6. See [55 functions against NumPy](benchmarks/README.md#everyday-functions-against-numpy).
+
 ## Help build it
 
 <a href="https://desboisgit.github.io/hematite/#tasks"><img src="site/tasks.png" width="838" alt="Send your agent: open tasks, with a prompt to copy for each."></a>

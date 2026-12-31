@@ -1546,3 +1546,13 @@ tiles the same GPU was 11 times as fast at 4096. Apple's MPS was another 3.5 tim
 
 Apple M4, macOS 27.3.1, Blood 0.0.28, on battery, load averages 4.13, 2.67 and 2.81.
 [Raw samples](../benchmarks/results/apple-m4-gpu.json).
+
+## 55 everyday functions against NumPy
+
+`benchmarks/survey.py` times 55 functions at 8 × 8, 128 × 128 and 1024 × 1024 in f32 and f64. On an Apple M4, 34 of them take more than twice NumPy's time
+on one of the two larger sizes. The v0.6 goal is that none does without a documented reason.
+
+- The largest gaps are in loops that read one value at a time through `flat`: `concatenate` (up to 31 times), `compare` (22) and `where` (17).
+- `maximum` (21), `max` (26) and `abs` (19) handle one value at a time. NumPy uses SIMD for them.
+- Sums and standard deviations (6 to 8) are compensated. NumPy's are not.
+- At 8 × 8 most functions are close to NumPy or faster, because a NumPy call has a fixed cost.
