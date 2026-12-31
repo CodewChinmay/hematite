@@ -4,11 +4,27 @@ PYTHON ?= python3
 SEEDS ?= 256
 ROUNDS ?= 128
 
-# CI runs these two halves on separate machines, because Blood already uses every processor.
 verify: check programs
 
 .PHONY: programs
 programs: examples compare consumer
+
+# CI runs these parts on separate machines, because Blood already uses every processor. Together they are `make verify`.
+# ci-guard-1 and ci-guard-2 are the two halves of ci-guard, for the machine where it takes longest.
+.PHONY: ci-tests ci-guard ci-guard-1 ci-guard-2 ci-examples ci-compare
+ci-tests: check-docs check-lint check-debug check-release check-seeds check-exp check-log check-sincos
+ci-guard: check-guard
+ci-examples: examples consumer
+ci-compare: compare
+
+TEST_FILES = $(wildcard src/*_tests.blood examples/*_tests.blood examples/*/*_tests.blood)
+SLOW_FILES = src/convolve_tests.blood src/pool_tests.blood examples/digits/digits_tests.blood examples/letters/letters_tests.blood
+ci-guard-1:
+	blood test --engine native --guard --frozen $(SLOW_FILES)
+
+ci-guard-2:
+	$(PYTHON) validation/test_files.py $(TEST_FILES)
+	blood test --engine native --guard --frozen $(filter-out $(SLOW_FILES),$(TEST_FILES))
 
 .PHONY: extended
 extended: | build
@@ -54,11 +70,15 @@ check-seeds:
 build:
 	mkdir -p build
 
-examples: | build
+# The code in the README and the skill must be copies of the example files.
+.PHONY: check-snippets
+check-snippets: | build
 	awk '/^```blood$$/{code=1; next} /^```$$/{code=0} code' README.md > build/readme.txt
 	cat examples/main.blood examples/xor.blood | diff -u - build/readme.txt
 	awk '/^```blood$$/{code=1; next} /^```$$/{code=0} code' skills/hematite/SKILL.md > build/skill.txt
 	cat examples/predict.blood examples/xor.blood | sed 's/^namespace examples[.].*/namespace demo/' | diff -u - build/skill.txt
+
+examples: check-snippets | build
 	blood build --frozen examples.predict.main -o build/predict
 	./build/predict
 	blood build --frozen examples.main -o build/center

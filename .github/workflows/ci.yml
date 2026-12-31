@@ -2,7 +2,10 @@ name: CI
 on:
   push:
     branches: [main, 'release/**']
+    # Documentation, pictures and the website have a workflow of their own, docs.yml. Keep the two lists equal.
+    paths-ignore: &docs ['**.md', 'site/**', index.html, llms.txt, LICENSE, 'examples/digits/*.html', 'examples/digits/*.js', 'benchmarks/results/**']
   pull_request:
+    paths-ignore: *docs
 permissions:
   contents: read
 
@@ -16,14 +19,13 @@ env:
   VECLIB_MAXIMUM_THREADS: "1"
 
 jobs:
-  # `make verify` is `make check` and `make programs`. Blood already uses every
-  # processor, so the halves run on separate machines and not side by side.
+  # The parts together are `make verify`. Blood already uses every processor, so each part has a machine of its own.
   verify:
     strategy:
       fail-fast: false
       matrix:
         platform: [linux-x86_64, linux-arm64, macos-arm64]
-        part: [check, programs]
+        part: [tests, guard, examples, compare]
         include:
           - platform: linux-x86_64
             os: ubuntu-24.04
@@ -31,6 +33,16 @@ jobs:
             os: ubuntu-24.04-arm
           - platform: macos-arm64
             os: macos-15
+          # The guarded tests take twice as long here as on the other two, so they run in two halves.
+          - platform: linux-x86_64
+            os: ubuntu-24.04
+            part: guard-1
+          - platform: linux-x86_64
+            os: ubuntu-24.04
+            part: guard-2
+        exclude:
+          - platform: linux-x86_64
+            part: guard
     name: ${{ matrix.part }} (${{ matrix.platform }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -42,7 +54,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           platform: ${{ matrix.platform }}
-      - run: make ${{ matrix.part }}
+      - run: make ci-${{ matrix.part }}
 
   # Timings get a machine of their own.
   benchmark:
