@@ -6,6 +6,8 @@
   `npz_names` lists them. Files from `np.savez` and `np.savez_compressed` can be read, in f32 and f64. See [the API](docs/API.md#several-arrays-in-one-file).
   `hematite.Error` has three new variants: `InvalidNpz`, `UnsupportedNpz` and `UnknownName`.
 - New: `a.allclose(b)?` compares two arrays with a relative and an absolute tolerance, like `np.allclose`. By [@CodewChinmay](https://github.com/CodewChinmay).
+- New: `floor`, `ceil`, `round` and `sign`, and `a.hypot(b)?` for pairs. `round` sends halfway values to the even number, like NumPy.
+  By [@CodewChinmay](https://github.com/CodewChinmay).
 - New: `median`, `quantile` and `quantile_axis`, like `np.median` and `np.quantile`. Infinities count as ordinary values.
   By [@Nitjsefnie](https://github.com/Nitjsefnie).
 - New: `hematite.einsum("bij,bjk->bik", [x.view(), y.view()])?` names axes with letters, like `np.einsum`, for one or two arrays: products, batches of
