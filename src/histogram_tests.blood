@@ -1,0 +1,177 @@
+namespace hematite
+
+// Look at every bin for every value, with nothing but the rule for edges.
+priv fn plain_counts<T: Element + Copy + std.Storable>(v: View<T>, edges: [T]) -> Vec<u64> {
+    let bins = edges.len() - 1
+    let out: Vec<u64> = Vec.filled(bins, 0)
+    for k in 0..v.len() {
+        let x = Element.wide<T>(flat(v, k))
+        for i in 0..bins {
+            let right = Element.wide<T>(edges[i + 1])
+            if x >= Element.wide<T>(edges[i]) && (x < right || (i == bins - 1 && x == right)) { out[i] += 1 }
+        }
+    }
+    out
+}
+
+priv fn agrees<T: Element + Copy + std.Storable>(v: View<T>, h: Histogram<T>) {
+    assert h.counts.shape().to_vec() == [h.edges.len() - 1]
+    assert h.counts.as_slice().to_vec() == plain_counts(v, h.edges.as_slice())
+}
+
+// The next number of the element type, up or down.
+priv fn beside<T: Element + Copy + std.Storable>(x: T, up: bool) -> T {
+    let wide = Element.wide<T>(x)
+    if wide == 0.0 { return x }
+    let away = up == (wide > 0.0)
+    if Element.size<T>() == 4 {
+        let bits = wide.to_f32().to_bits()
+        Element.narrow<T>(std.f32.from_bits(if away { bits + 1 } else { bits - 1 }).to_f64())
+    } else {
+        let bits = wide.to_bits()
+        Element.narrow<T>(std.f64.from_bits(if away { bits + 1 } else { bits - 1 }))
+    }
+}
+
+priv fn every_edge<T: Element + Copy + std.Storable>(low: f64, high: f64, bins: u64) fails { Error } {
+    let ends = (Element.narrow<T>(low), Element.narrow<T>(high))
+    let edges = Tensor.linspace<T>(ends.0, ends.1, bins + 1)?
+    let xs: Vec<T> = []
+    for e in edges.as_slice() {
+        xs.push(e)
+        xs.push(beside(e, true))
+        xs.push(beside(e, false))
+    }
+    let v = View.from_slice<T>([xs.len()], xs)?
+    let h = v.histogram(bins, .Some(ends))?
+    assert same_values(h.edges, edges.as_slice())
+    agrees(v, h)
+    // The same edges, given one by one, find their bins with a search.
+    assert v.histogram_edges(edges.as_slice())?.counts.as_slice().to_vec() == h.counts.as_slice().to_vec()
+}
+
+test "a value on an edge or beside it lands in the bin that the edges say" {
+    for bins in [1u64, 2, 3, 7, 10, 49, 100, 1000] {
+        for (low, high) in [(0.0f64, 1.0f64), (-0.3, 0.7), (0.1, 0.9), (-1e30, 3e30), (1e-30, 7e-30), (1000.0, 1001.0)] {
+            every_edge<f64>(low, high, bins)?
+            every_edge<f32>(low, high, bins)?
+        }
+    }
+}
+
+priv fn generated_histograms<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    let shape = [t.pick(8), t.pick(12)]
+    let a = Tensor.from_vec<T>(shape, tied<T>(shape[0] * shape[1], 1 + t.pick(40), mut t))?
+    let v = arranged(a, t.pick(6))?
+    // Values are quarters from -1, so many of them lie on an edge.
+    let low = t.pick(5).to_f64() / 4.0 - 1.0
+    let high = low + (1 + t.pick(20)).to_f64() / 4.0
+    agrees(v, v.histogram(1 + t.pick(20), .Some((Element.narrow<T>(low), Element.narrow<T>(high))))?)
+    let edges: Vec<T> = [Element.narrow<T>(if t.pick(4) == 0 { std.f64.NEG_INFINITY } else { low })]
+    let at = low
+    for _ in 0..1 + t.pick(9) {
+        // A step of zero repeats an edge.
+        at += t.pick(4).to_f64() / 4.0
+        edges.push(Element.narrow<T>(at))
+    }
+    if t.pick(4) == 0 { edges.push(Element.narrow<T>(std.f64.INFINITY)) }
+    let h = v.histogram_edges(edges)?
+    assert same_values(h.edges, edges)
+    agrees(v, h)
+}
+
+test "histograms agree with plain loops in every layout" (seed: u64, mut t: std.Tape) {
+    generated_histograms<f64>(mut t)?
+    generated_histograms<f32>(mut t)?
+}
+
+priv fn found_ends<T: Element + Copy + std.Storable>(n: u64, mut rng: std.rand.Rng) fails { Error } {
+    let a = Tensor.normal<T>([n, 3], mut rng)?
+    let v = a.view().slice(1, Slice { start: .Some(2), step: -1 })?.transpose()?
+    let h = v.histogram(13)?
+    assert Element.wide<T>(h.edges.get([0])?) == Element.wide<T>(v.reduce(.Min)?)
+    assert Element.wide<T>(h.edges.get([-1])?) == Element.wide<T>(v.reduce(.Max)?)
+    agrees(v, h)
+    let total: u64 = 0
+    for c in h.counts.as_slice() { total += c }
+    assert total == v.len()
+    // One bad value at any place is found.
+    for i in 0..v.len() {
+        for bad in [std.f64.NAN, std.f64.INFINITY, std.f64.NEG_INFINITY] {
+            let b = a.view().to_tensor()
+            b.data[i] = Element.narrow<T>(bad)
+            assert (try b.view().histogram()) is .Err(.NotFinite)
+        }
+    }
+}
+
+test "without a range the ends are the extremes at every length" {
+    let rng = std.rand.seeded(142)
+    for n in 1..9u64 {
+        found_ends<f64>(n, mut rng)?
+        found_ends<f32>(n, mut rng)?
+    }
+}
+
+priv fn extreme_ranges<T: Element + Copy + std.Storable>(most: f64, tiny: f64) fails { Error } {
+    let xs: Vec<T> = []
+    for x in [-most, -most * 0.6, -1.0, 0.0, 1.0, most * 0.6, most] { xs.push(Element.narrow<T>(x)) }
+    let v = View.from_slice<T>([7], xs)?
+    let h = v.histogram(4)?
+    assert h.edges.view().is_finite().all()
+    assert h.counts.as_slice().to_vec() == [2, 1, 2, 2]
+    agrees(v, h)
+    agrees(v, v.histogram(1000)?)
+    // The smallest numbers above zero, one for each edge.
+    let small: Vec<T> = []
+    for i in 0..5u64 { small.push(Element.narrow<T>(i.to_f64() * tiny)) }
+    let w = View.from_slice<T>([5], small)?
+    assert w.histogram(4)?.counts.as_slice().to_vec() == [1, 1, 1, 2]
+    assert (try w.histogram(5)) is .Err(.InvalidBounds)
+}
+
+test "the widest and the narrowest ranges work" {
+    extreme_ranges<f64>(std.f64.MAX, std.f64.from_bits(1))?
+    extreme_ranges<f32>(std.f32.MAX.to_f64(), std.f32.from_bits(1).to_f64())?
+}
+
+test "equal values, empty arrays and zeros of both signs have the bins of NumPy" {
+    let same = Tensor.full<f64>([3], 2.0)?
+    let h = same.view().histogram(4)?
+    assert h.edges.as_slice().to_vec() == [1.5, 1.75, 2.0, 2.25, 2.5]
+    assert h.counts.as_slice().to_vec() == [0, 0, 3, 0]
+    let none = Tensor.zeros<f32>([0, 2])?
+    let e = none.view().histogram(2)?
+    assert e.edges.as_slice().to_vec() == [0.0f32, 0.5, 1.0]
+    assert e.counts.as_slice().to_vec() == [0, 0]
+    let zeros = Tensor.from_vec<f64>([3], [-0.0, 0.0, 1.0])?
+    let z = zeros.view().histogram()?
+    assert z.counts.as_slice().to_vec() == [2, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+    assert z.edges.get([0])?.to_bits() == 0
+}
+
+test "wrong bins, ranges and edges are refused" {
+    let a = Tensor.iota<f64>([4])?
+    let v = a.view()
+    let nan = std.f64.NAN
+    let inf = std.f64.INFINITY
+    assert (try v.histogram(0)) is .Err(.Length { expected: 1, actual: 0 })
+    assert (try v.histogram(std.u64.MAX)) is .Err(.ShapeOverflow)
+    for range in [(1.0f64, 0.0f64), (nan, 1.0), (0.0, nan), (-inf, 0.0), (0.0, inf)] {
+        assert (try v.histogram(3, .Some(range))) is .Err(.InvalidBounds)
+    }
+    // No number lies between these ends.
+    assert (try v.histogram(2, .Some((1.0, 1.0 + std.f64.EPSILON)))) is .Err(.InvalidBounds)
+    let large = Tensor.full<f64>([2], 1e300)?
+    assert (try large.view().histogram()) is .Err(.InvalidBounds)
+    let none: Vec<f64> = []
+    assert (try v.histogram_edges(none)) is .Err(.Length { expected: 2, actual: 0 })
+    assert (try v.histogram_edges([1.0f64])) is .Err(.Length { expected: 2, actual: 1 })
+    assert (try v.histogram_edges([1.0f64, 0.0])) is .Err(.InvalidBounds)
+    assert (try v.histogram_edges([0.0f64, nan])) is .Err(.InvalidBounds)
+    assert (try v.histogram_edges([nan, 0.0f64])) is .Err(.InvalidBounds)
+    // NaN and infinity in the data are only a problem when the ends come from the data.
+    let odd = Tensor.from_vec<f64>([4], [nan, inf, 0.5, 1.0])?
+    assert odd.view().histogram(2, .Some((0.0, 1.0)))?.counts.as_slice().to_vec() == [0, 2]
+    assert odd.view().histogram_edges([0.0f64, inf])?.counts.as_slice().to_vec() == [3]
+}

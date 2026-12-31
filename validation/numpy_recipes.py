@@ -55,6 +55,11 @@ def references():
         np.log(a),
         np.abs(x),
         np.exp(a),
+        np.ceil(a),
+        np.round(a),
+        np.floor(a),
+        np.sign(x),
+        np.hypot(a, b),
         np.clip(a, 2., 3.),
         np.maximum(a, b),
         np.sin(a),
@@ -65,6 +70,7 @@ def references():
         np.log10(a),
         np.divide(a, b),
         np.square(a),
+        np.unique(x),
         np.any(m),
         np.isnan(z),
         np.all(m),
@@ -100,10 +106,15 @@ def references():
 def operators():
     a = np.array([[4., 1.], [1., 3.]])
     b = np.array([[2., 3.], [4., 5.]])
-    x = np.array([-2., 1.])
+    x, y = np.array([-2., 1.]), np.array([2., 5.])
     m = np.array([True, False])
     return {
         "a + b": a + b,
+        "np.isin(x, y)": np.isin(x, y),
+        "np.intersect1d(x, y)": np.intersect1d(x, y),
+        "np.union1d(x, y)": np.union1d(x, y),
+        "np.setdiff1d(x, y)": np.setdiff1d(x, y),
+        "np.histogram(a, 3)[1]": np.histogram(a, 3)[1],
         "a * 2.": a * 2.,
         "a + 2.": a + 2.,
         "-a": -a,

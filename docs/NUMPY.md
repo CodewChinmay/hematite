@@ -110,14 +110,14 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 | 39 | `np.sin(a)` | `a.sin()` | Radians. Computes in f64. |
 | 42 | `np.power(a, 3.)` | `a.pow(3.0)` | One scalar exponent for the array. |
 | 50 | `np.cos(a)` | `a.cos()` | Radians. Computes in f64. |
-| 56 | `np.ceil(a)` | [#105](https://github.com/desboisGIT/hematite/issues/105) | No elementwise ceiling. |
-| 73 | `np.round(a)` | [#105](https://github.com/desboisGIT/hematite/issues/105) | No array rounding to decimal places. |
-| 74 | `np.floor(a)` | [#105](https://github.com/desboisGIT/hematite/issues/105) | No elementwise floor. |
-| 76 | `np.sign(x)` | [#105](https://github.com/desboisGIT/hematite/issues/105) | No array sign function. |
+| 56 | `np.ceil(a)` | `a.ceil()` | Rounds toward positive infinity. |
+| 73 | `np.round(a)` | `a.round()` | Halfway values round to even. |
+| 74 | `np.floor(a)` | `a.floor()` | Rounds toward negative infinity. |
+| 76 | `np.sign(x)` | `x.sign()` | Returns -1, 0 or 1; NaN stays NaN. |
 | 79 | `np.deg2rad(a)` | `a.scale(std.f64.PI / 180.0)?` | Scale degrees by a scalar. Rounding can differ. |
 | 84 | `np.minimum(a, b)` | `a.minimum(b)?` | Propagates NaN. Prefers -0 over +0. |
 | 89 | `np.log10(a)` | `a.log().view().scale(1.0 / 10.0f64.ln())?` | Two passes. Rounding can differ. |
-| 90 | `np.hypot(a, b)` | [#105](https://github.com/desboisGIT/hematite/issues/105) | No scaled pairwise length. |
+| 90 | `np.hypot(a, b)` | `a.hypot(b)?` | Shapes broadcast. Uses scaled computation to avoid intermediate overflow. |
 | 97 | `np.divide(a, b)` | `a.div(b)?` | Same element type. Division by zero gives infinity or NaN without a warning. |
 | 99 | `np.square(a)` | `a.mul(a)?` | Multiplies in the input type. |
 
@@ -125,7 +125,11 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 
 | Rank | NumPy | Hematite | Differences and limits |
 |---:|---|---|---|
-| 16 | `np.unique(x)` | [Roadmap](ROADMAP.md#v07-more-kinds-of-data) | Distinct values are part of v0.7. |
+| 16 | `np.unique(x)` | `x.unique()` | Sorted. One NaN, at the end. Both zeros give +0. For counts, `x.unique_counts()`. |
+| – | `np.isin(x, y)` | `x.isin(y)` | Returns a Mask. NaN is never found. |
+| – | `np.intersect1d(x, y)` | `x.intersect1d(y)` | Sorted. Never holds NaN. |
+| – | `np.union1d(x, y)` | `x.union1d(y)` | Sorted. At most one NaN. |
+| – | `np.setdiff1d(x, y)` | `x.setdiff1d(y)` | Sorted. Keeps a NaN of `x`. |
 | 17 | `np.any(m)` | `m.any()` | Whole mask. False when empty. |
 | 22 | `np.isnan(z)` | `z.is_nan()` | Returns a Mask. |
 | 25 | `np.all(m)` | `m.all()` | Whole mask. True when empty. |
@@ -148,6 +152,7 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 | 8 | `np.sum(a)` | `a.sum()` | Compensated in f64. f32 adds in f64. Empty sum is +0. |
 | 20 | `np.max(a)` | `a.reduce(.Max)?` | NaN propagates. Prefers +0. Empty input gives an error. |
 | 21 | `np.mean(a)` | `a.reduce(.Mean)?` | As `sum`. Empty input gives an error instead of a warning and NaN. |
+| – | `np.histogram(a, 3)[1]` | `a.histogram(3)?.edges` | `.counts` holds the counts. With your own edges, `histogram_edges`. |
 | 27 | `np.diff(b)` | `b.diff()?` | First differences along the last axis. |
 | 29 | `np.cumsum(b, axis=-1)` | `b.cumsum()?` | Compensated. NumPy flattens by default. |
 | 36 | `np.min(a)` | `a.reduce(.Min)?` | NaN propagates. Prefers -0. Empty input gives an error. |

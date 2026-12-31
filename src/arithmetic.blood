@@ -170,6 +170,48 @@ priv fn extreme<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>, larges
     Tensor { dims, data }
 }
 
+priv fn hypot_row<T: Element + Copy + std.Storable>(x: Row<T>, y: Row<T>, mut dst: [T]) {
+    for i in 0..dst.len() {
+        let a = Element.wide<T>(scalar(x, i))
+        let b = Element.wide<T>(scalar(y, i))
+        dst[i] = Element.narrow<T>(std.f64.hypot(a, b))
+    }
+}
+
+priv fn hypot_impl<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } {
+    let dims = broadcast_shape(a.shape(), b.shape())?
+    let x = a.broadcast_to(dims)?
+    let y = b.broadcast_to(dims)?
+    let data = Vec.filled(x.len(), Element.narrow<T>(0.0))
+
+    if x.len() == 0 {
+        return Tensor { dims, data }
+    }
+
+    if x.is_contiguous() && y.is_contiguous() {
+        let p = Row { data: x.data, base: x.layout.base, step: 1 }
+        let q = Row { data: y.data, base: y.layout.base, step: 1 }
+        hypot_row(p, q, mut data.view_of_mut())
+    } else {
+        let width = dims[dims.len() - 1]
+        for r in 0..x.len() / width {
+            hypot_row(
+                logical_row(x, r),
+                logical_row(y, r),
+                mut data.slice_mut(r * width, r * width + width)
+            )
+        }
+    }
+
+    Tensor { dims, data }
+}
+
+/// Elementwise hypotenuse of a and b in a new tensor. Shapes broadcast.
+/// Uses a scaled calculation to avoid intermediate overflow when the result is representable.
+pub fn View.hypot<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } {
+    hypot_impl(a, b)?
+}
+
 /// Elementwise larger value in a new tensor. Shapes broadcast. NaN in either input gives NaN, and -0 counts as smaller than +0.
 pub fn View.maximum<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } { extreme(a, b, true)? }
 /// Elementwise smaller value in a new tensor. Shapes broadcast. NaN in either input gives NaN, and -0 counts as smaller than +0.

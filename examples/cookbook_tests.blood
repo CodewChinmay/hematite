@@ -122,6 +122,18 @@ test "exchange a NumPy file" {
     assert y.as_slice() == [1.0, 3.0, 2.0, 4.0]
 }
 
+// The same calls as in docs/API.md, under "Several arrays in one file".
+test "exchange several arrays in one NumPy file" {
+    let arrays: Vec<hematite.NamedTensor<f64>> = [
+        hematite.NamedTensor { name: "x", value: hematite.Tensor.ones<f64>([2, 3])? }
+        hematite.NamedTensor { name: "y", value: hematite.Tensor.zeros<f64>([2])? }
+    ]
+    let bytes = hematite.to_npz(arrays)?
+    assert hematite.npz_names(bytes)? == ["x", "y"]
+    assert hematite.from_npz<f64>(bytes)?[1].value.shape() == [2]
+    assert hematite.Tensor.from_npz<f64>(bytes, "x")?.shape() == [2, 3]
+}
+
 test "row probabilities" {
     let x = hematite.Tensor.from_vec<f64>([2, 2], [0.0, 0.0, 1000.0, 1000.0])?
     let p = x.view().log_softmax()?.view().exp()

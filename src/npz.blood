@@ -1,0 +1,304 @@
+namespace hematite
+
+// NumPy's archive of several arrays: a zip file with one `name.npy` for each array.
+// https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT
+
+priv const ZIP_LOCAL: u32 = 0x0403_4b50
+priv const ZIP_CENTRAL: u32 = 0x0201_4b50
+priv const ZIP_END: u32 = 0x0605_4b50
+priv const ZIP64_END: u32 = 0x0606_4b50
+priv const ZIP64_LOCATOR: u32 = 0x0706_4b50
+
+// In a 16-bit or 32-bit field, the largest value says that the real one is in a zip64 record.
+priv const LARGE_16: u64 = 0xffff
+priv const LARGE_32: u64 = 0xffff_ffff
+
+// The day 1980-01-01, the first that a zip file can hold. np.savez writes it too.
+priv const ZIP_DATE: u16 = 0x21
+
+// The longest NPY 1.0 header.
+priv const NPY_HEADER_LIMIT: u64 = 10 + 65535
+
+// One file of the archive. Its bytes are at `start..start + packed`, which is inside the archive.
+priv struct ZipEntry {
+    name: str
+    flags: u16
+    method: u16
+    crc: u32
+    packed: u64
+    size: u64
+    local: u64
+    start: u64
+}
+
+@derive(Copy)
+priv struct ZipDirectory {
+    start: u64
+    end: u64
+    count: u64
+}
+
+priv fn zip16(bytes: [u8], at: u64) -> u64 { std.bytes.load_u16_le(bytes, at).to_u64() }
+priv fn zip32(bytes: [u8], at: u64) -> u64 { std.bytes.load_u32_le(bytes, at).to_u64() }
+priv fn is_ascii(name: [u8]) -> bool { std.slice.all(name, |b| b < 128) }
+priv fn has_zero(name: [u8]) -> bool { std.slice.any(name, |b| b == 0) }
+
+// The end record is last. Only a comment may follow it, and it must reach the last byte exactly.
+priv fn find_zip_end(bytes: [u8]) -> u64 fails { Error } {
+    if bytes.len() < 22 { fail .InvalidNpz }
+    let last = bytes.len() - 22
+    for comment in 0..std.num.min(last, LARGE_16) + 1 {
+        let at = last - comment
+        if std.bytes.load_u32_le(bytes, at) == ZIP_END && zip16(bytes, at + 20) == comment { return at }
+    }
+    fail .InvalidNpz
+}
+
+priv fn find_zip_directory(bytes: [u8]) -> ZipDirectory fails { Error } {
+    let at = find_zip_end(bytes)?
+    if zip16(bytes, at + 4) != 0 || zip16(bytes, at + 6) != 0 { fail .UnsupportedNpz }
+    let d = ZipDirectory { start: zip32(bytes, at + 16), end: at, count: zip16(bytes, at + 10) }
+    let size = zip32(bytes, at + 12)
+    if zip16(bytes, at + 8) != d.count { fail .InvalidNpz }
+    if at >= 76 && std.bytes.load_u32_le(bytes, at - 20) == ZIP64_LOCATOR {
+        let record = std.bytes.load_u64_le(bytes, at - 12)
+        // Both records together, so the additions below cannot overflow.
+        if record > at - 76 || std.bytes.load_u32_le(bytes, record) != ZIP64_END { fail .InvalidNpz }
+        if std.bytes.load_u64_le(bytes, record + 4) != at - 20 - record - 12 { fail .InvalidNpz }
+        if zip32(bytes, record + 16) != 0 || zip32(bytes, record + 20) != 0 { fail .UnsupportedNpz }
+        let wide = ZipDirectory { start: std.bytes.load_u64_le(bytes, record + 48), end: record, count: std.bytes.load_u64_le(bytes, record + 32) }
+        let wide_size = std.bytes.load_u64_le(bytes, record + 40)
+        if std.bytes.load_u64_le(bytes, record + 24) != wide.count { fail .InvalidNpz }
+        // The short record repeats every number that fits.
+        if d.count != LARGE_16 && d.count != wide.count { fail .InvalidNpz }
+        if size != LARGE_32 && size != wide_size { fail .InvalidNpz }
+        if d.start != LARGE_32 && d.start != wide.start { fail .InvalidNpz }
+        d = wide
+        size = wide_size
+    }
+    if d.start > d.end || d.end - d.start != size { fail .InvalidNpz }
+    d
+}
+
+// The next number of the zip64 field, for an entry whose short field is full.
+priv fn wide_field(extra: [u8], mut at: u64, short: u64) -> u64 fails { Error } {
+    if short != LARGE_32 { return short }
+    if extra.len() - at < 8 { fail .InvalidNpz }
+    at += 8
+    std.bytes.load_u64_le(extra, at - 8)
+}
+
+// The extra field with the zip64 numbers, or nothing.
+priv fn zip64_extra(extra: [u8]) -> [u8] fails { Error } {
+    let at: u64 = 0
+    while extra.len() - at >= 4 {
+        let size = zip16(extra, at + 2)
+        if size > extra.len() - at - 4 { fail .InvalidNpz }
+        if zip16(extra, at) == 1 { return extra[at + 4..at + 4 + size] }
+        at += 4 + size
+    }
+    extra[0..0]
+}
+
+// The first header of a file repeats its name and says where its bytes start. np.savez leaves the sizes there empty or puts them
+// in a zip64 field, so all sizes come from the directory.
+priv fn check_local(bytes: [u8], directory: u64, name: [u8], mut e: ZipEntry) fails { Error } {
+    if e.local > directory || directory - e.local < 30 { fail .InvalidNpz }
+    let h = bytes[e.local..directory]
+    let from = 30 + zip16(h, 26)
+    let start = from + zip16(h, 28)
+    if std.bytes.load_u32_le(h, 0) != ZIP_LOCAL || start > h.len() || e.packed > h.len() - start { fail .InvalidNpz }
+    if !std.slice.eq(h[30..from], name) || std.bytes.load_u16_le(h, 8) != e.method { fail .InvalidNpz }
+    e.flags |= std.bytes.load_u16_le(h, 6)
+    e.start = e.local + start
+}
+
+// Check the whole structure of the archive. The list is not longer than the directory.
+priv fn zip_entries(bytes: [u8]) -> Vec<ZipEntry> fails { Error } {
+    let d = find_zip_directory(bytes)?
+    let entries: Vec<ZipEntry> = []
+    let at = d.start
+    while at < d.end {
+        if d.end - at < 46 || std.bytes.load_u32_le(bytes, at) != ZIP_CENTRAL { fail .InvalidNpz }
+        let from = at + 46
+        let middle = from + zip16(bytes, at + 28)
+        let to = middle + zip16(bytes, at + 30)
+        let next = to + zip16(bytes, at + 32)
+        if next > d.end { fail .InvalidNpz }
+        let name = bytes[from..middle]
+        let flags = std.bytes.load_u16_le(bytes, at + 8)
+        // Without this flag the name is in an old character set. Python cuts a name at a zero byte.
+        if flags & 0x800 == 0 && !is_ascii(name) { fail .UnsupportedNpz }
+        if has_zero(name) { fail .InvalidNpz }
+        let text = try { std.text.from_utf8_slice(name)? } catch { _ => fail .InvalidNpz }
+        let wide = zip64_extra(bytes[middle..to])?
+        let used: u64 = 0
+        let size = wide_field(wide, mut used, zip32(bytes, at + 24))?
+        let packed = wide_field(wide, mut used, zip32(bytes, at + 20))?
+        let local = wide_field(wide, mut used, zip32(bytes, at + 42))?
+        let e = ZipEntry { name: text, flags, method: std.bytes.load_u16_le(bytes, at + 10), crc: std.bytes.load_u32_le(bytes, at + 16), packed, size, local, start: 0 }
+        check_local(bytes, d.start, name, mut e)?
+        entries.push(move e)
+        at = next
+    }
+    if entries.len() != d.count { fail .InvalidNpz }
+    check_zip_entries(entries)?
+    entries
+}
+
+// No name twice, and no byte in two files. Without the second rule a small file could unpack to a huge one.
+priv fn check_zip_entries(entries: [ZipEntry]) fails { Error } {
+    let names: Vec<str> = []
+    let order: Vec<u64> = []
+    for i in 0..entries.len() {
+        names.push(entries[i].name.clone())
+        order.push(i)
+    }
+    if (try check_distinct(move names)) is .Err(_) { fail .InvalidNpz }
+    order.sort_by(|a, b| entries[a].local.cmp(entries[b].local))
+    let at: u64 = 0
+    for i in order {
+        if entries[i].local < at { fail .InvalidNpz }
+        at = entries[i].start + entries[i].packed
+    }
+}
+
+// The name of the array in a file, or nothing for a file that is not an array.
+priv fn array_name(e: ZipEntry) -> Option<str> {
+    if !e.name.ends_with(".npy") { return .None }
+    .Some(e.name[0..e.name.len() - 4].clone())
+}
+
+priv fn read_zip_array<T: Element + Copy + std.Storable>(bytes: [u8], e: ZipEntry) -> Tensor<T> fails { Error } {
+    // Bits 1 and 2 describe the compression, 3 a record after the bytes, and 11 the name. Others stand for encryption and patches.
+    if e.flags & ~0x80eu16 != 0 { fail .UnsupportedNpz }
+    let raw = bytes[e.start..e.start + e.packed]
+    if e.method == 0 {
+        if e.size != e.packed || std.hash.crc32(raw) != e.crc { fail .InvalidNpz }
+        return Tensor.from_npy<T>(raw)?
+    }
+    if e.method != 8 { fail .UnsupportedNpz }
+    // Two bits give at most 258 bytes.
+    if e.size / 1032 > e.packed { fail .InvalidNpz }
+    if e.size > NPY_HEADER_LIMIT {
+        // Read the header first. An array of another type or size is refused before the rest is unpacked.
+        let head = unpack(raw, NPY_HEADER_LIMIT, false)?
+        let _ = npy_layout<T>(head, e.size)?
+    }
+    let data = unpack(raw, e.size, true)?
+    if data.len() != e.size || std.hash.crc32(data) != e.crc { fail .InvalidNpz }
+    Tensor.from_npy<T>(data)?
+}
+
+// Unpack up to `limit` bytes. If `whole` is set, the compressed data must end there. The buffer grows with the bytes that are really there.
+priv fn unpack(raw: [u8], limit: u64, whole: bool) -> Vec<u8> fails { Error } {
+    let out: Vec<u8> = []
+    // A block takes more than one byte.
+    let options = std.compress.deflate.Options { max_out: limit, max_blocks: raw.len() }
+    let end = try { std.compress.deflate.inflate_prefix_into(raw, options, std.compress.deflate.WINDOW, mut out)? } catch { _ => fail .InvalidNpz }
+    match end {
+        .Complete { consumed, .. } => { if consumed != raw.len() { fail .InvalidNpz } },
+        .PrefixReached { .. } => { if whole { fail .InvalidNpz } },
+        .NeedInput { .. } => fail .InvalidNpz,
+    }
+    out
+}
+
+/// The names of the arrays in an NPZ file, in the order of its directory and without `.npy`. Files of other kinds are left out.
+/// The values are not read, so an array of a type that Hematite does not support is listed too.
+pub fn npz_names(bytes: [u8]) -> Vec<str> fails { Error } {
+    let names: Vec<str> = []
+    for e in zip_entries(bytes)? {
+        if array_name(e) is .Some(name) { names.push(name) }
+    }
+    names
+}
+
+/// Read all arrays of an NPZ file from its bytes, in the order of its directory. `np.savez` and `np.savez_compressed` write
+/// such files. Every array must have the element type that you ask for. For a file with several types use `Tensor.from_npz`.
+pub fn from_npz<T: Element + Copy + std.Storable>(bytes: [u8]) -> Vec<NamedTensor<T>> fails { Error } {
+    let out: Vec<NamedTensor<T>> = []
+    for e in zip_entries(bytes)? {
+        if array_name(e) is .Some(name) { out.push(NamedTensor { name, value: read_zip_array<T>(bytes, e)? }) }
+    }
+    out
+}
+
+/// Read the array with this name from the bytes of an NPZ file. The other arrays may have any type, and their values are not
+/// read. A name that the file does not have gives `.UnknownName`.
+pub fn Tensor.from_npz<T: Element + Copy + std.Storable>(bytes: [u8], name: str) -> Tensor<T> fails { Error } {
+    for e in zip_entries(bytes)? {
+        if array_name(e) is .Some(found) {
+            if found == name { return read_zip_array<T>(bytes, e)? }
+        }
+    }
+    fail .UnknownName
+}
+
+/// Write tensors to the bytes of an NPZ file, in the order of the list, preserving all bits. `np.load` reads it. The file is not
+/// compressed, and the same tensors always give the same bytes. The names must differ and hold no zero character.
+pub fn to_npz<T: Element + Copy + std.Storable>(tensors: [NamedTensor<T>]) -> Vec<u8> fails { Error } {
+    let names: Vec<str> = []
+    // With zip64 records a file could be larger. We do not write them.
+    let room = LARGE_32 - 1
+    for t in tensors {
+        if has_zero(t.name) { fail .InvalidNpz }
+        if t.name.len() > LARGE_16 - 4 { fail .UnsupportedNpz }
+        names.push(t.name.clone())
+        // The longest header has 64 axes, but then no values. This is a close estimate, and the exact limit is checked below.
+        let need = t.value.data.len() * Element.size<T>() + 2 * t.name.len() + 256
+        if need > room { fail .UnsupportedNpz }
+        room -= need
+    }
+    if tensors.len() >= LARGE_16 { fail .UnsupportedNpz }
+    if (try check_distinct(move names)) is .Err(_) { fail .InvalidNpz }
+    let out = Vec.with_capacity<u8>(LARGE_32 - 1 - room)
+    let directory: Vec<u8> = []
+    for t in tensors {
+        let local = out.len()
+        out.push_u32_le(ZIP_LOCAL)
+        zip_fields(t.name, mut out)
+        out.push_u16_le(0)
+        out.push_str(t.name)
+        out.push_str(".npy")
+        let start = out.len()
+        append_npy(t.value.view(), mut out)?
+        if out.len() >= LARGE_32 { fail .UnsupportedNpz }
+        let size = (out.len() - start).to_u32()
+        out.put_u32_le(local + 14, std.hash.crc32(out.view_of()[start..]))
+        out.put_u32_le(local + 18, size)
+        out.put_u32_le(local + 22, size)
+        directory.push_u32_le(ZIP_CENTRAL)
+        directory.push_u16_le(20)
+        // The same fields as in the first header, now with their values.
+        directory.push_bytes(out.view_of()[local + 4..local + 30])
+        // No comment, first disk, no attributes.
+        for _ in 0..10 { directory.push(0) }
+        directory.push_u32_le(local.to_u32())
+        directory.push_str(t.name)
+        directory.push_str(".npy")
+    }
+    let start = out.len()
+    if start + directory.len() >= LARGE_32 { fail .UnsupportedNpz }
+    let count = tensors.len().to_u16()
+    out.push_bytes(directory)
+    out.push_u32_le(ZIP_END)
+    out.push_u32_le(0)
+    out.push_u16_le(count)
+    out.push_u16_le(count)
+    out.push_u32_le(directory.len().to_u32())
+    out.push_u32_le(start.to_u32())
+    out.push_u16_le(0)
+    out
+}
+
+// From the version to the length of the name. The checksum and both sizes are filled in later.
+priv fn zip_fields(name: str, mut out: Vec<u8>) {
+    out.push_u16_le(20)
+    out.push_u16_le(if is_ascii(name) { 0 } else { 0x800 })
+    out.push_u16_le(0)
+    out.push_u16_le(0)
+    out.push_u16_le(ZIP_DATE)
+    for _ in 0..12 { out.push(0) }
+    out.push_u16_le((name.len() + 4).to_u16())
+}

@@ -1,0 +1,158 @@
+namespace hematite
+
+// The same shape and bits, except that any NaN equals any other.
+priv fn same_values<T: Element + Copy + std.Storable>(a: Tensor<T>, b: [T]) -> bool {
+    if a.rank() != 1 || a.len() != b.len() { return false }
+    for i in 0..b.len() {
+        let x = Element.wide<T>(a.data[i])
+        let y = Element.wide<T>(b[i])
+        if x.to_bits() != y.to_bits() && !(x.is_nan() && y.is_nan()) { return false }
+    }
+    true
+}
+
+// Distinct values with counts, by looking at every earlier value and then sorting by insertion.
+priv fn plain_unique<T: Element + Copy + std.Storable>(xs: [T]) -> (Vec<T>, Vec<u64>) {
+    let values: Vec<T> = []
+    let counts: Vec<u64> = []
+    for raw in xs {
+        let x = Element.wide<T>(raw)
+        let found = false
+        for i in 0..values.len() {
+            let y = Element.wide<T>(values[i])
+            if x == y || (x.is_nan() && y.is_nan()) {
+                counts[i] += 1
+                found = true
+            }
+        }
+        if !found {
+            values.push(if x == 0.0 { Element.narrow<T>(0.0) } else { raw })
+            counts.push(1)
+            let i = values.len() - 1
+            while i > 0 && !x.is_nan() && !(Element.wide<T>(values[i - 1]) < x) {
+                values.swap(i, i - 1)
+                counts.swap(i, i - 1)
+                i -= 1
+            }
+        }
+    }
+    (values, counts)
+}
+
+priv fn plain_isin<T: Element + Copy + std.Storable>(x: T, ys: [T]) -> bool {
+    for y in ys { if Element.wide<T>(x) == Element.wide<T>(y) { return true } }
+    false
+}
+
+// Often equal, with both zeros, infinities, NaNs of both signs, and the largest and smallest numbers.
+priv fn tied<T: Element + Copy + std.Storable>(n: u64, kinds: u64, mut t: std.Tape) -> Vec<T> {
+    let tiny = if Element.size<T>() == 4 { std.f32.from_bits(1).to_f64() } else { std.f64.from_bits(1) }
+    let big = if Element.size<T>() == 4 { std.f32.MAX.to_f64() } else { std.f64.MAX }
+    let odd = [0.0f64, -0.0, std.f64.NAN, -std.f64.NAN, std.f64.INFINITY, std.f64.NEG_INFINITY, tiny, -tiny, big, -big]
+    let out: Vec<T> = []
+    for _ in 0..n {
+        let k = t.pick(kinds + 10)
+        out.push(Element.narrow<T>(if k < 10 { odd[k] } else { (k - 10).to_f64() / 4.0 - 1.0 }))
+    }
+    out
+}
+
+// One of six layouts over a buffer with other values around and between those of the view.
+priv fn arranged<T: Element + Copy + std.Storable>(whole: Tensor<T>, layout: u64) -> View<T> from { whole } fails { Error } {
+    let v = whole.view()
+    match layout {
+        0 => v,
+        1 => v.slice(0, Slice { start: .Some(1) })?.slice(1, Slice { start: .Some(1), step: 2 })?,
+        2 => v.slice(1, Slice { step: -1 })?,
+        3 => v.transpose()?,
+        4 => v.slice(0, Slice { step: -2 })?.transpose()?,
+        _ => v.expand_dims(0)?.broadcast_to([2, v.shape()[0], v.shape()[1]])?,
+    }
+}
+
+priv fn listed<T: Element + Copy + std.Storable>(v: View<T>) -> Vec<T> {
+    let out: Vec<T> = []
+    for i in 0..v.len() { out.push(flat(v, i)) }
+    out
+}
+
+priv fn check_sets<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) {
+    let xs = listed(a)
+    let ys = listed(b)
+    let (values, counts) = plain_unique(xs)
+    assert same_values(a.unique(), values)
+    let u = a.unique_counts()
+    assert same_values(u.values, values)
+    assert u.counts.shape().to_vec() == [values.len()]
+    assert u.counts.as_slice().to_vec() == counts
+    let both: Vec<T> = []
+    let only: Vec<T> = []
+    let mask = a.isin(b)
+    assert mask.shape().to_vec() == a.shape().to_vec()
+    for i in 0..xs.len() {
+        let found = plain_isin(xs[i], ys)
+        assert mask.as_slice()[i] == found
+        if found { both.push(xs[i]) } else { only.push(xs[i]) }
+    }
+    let (shared, _) = plain_unique(both)
+    assert same_values(a.intersect1d(b), shared)
+    let (left, _) = plain_unique(only)
+    assert same_values(a.setdiff1d(b), left)
+    for y in ys { xs.push(y) }
+    let (joined, _) = plain_unique(xs)
+    assert same_values(a.union1d(b), joined)
+}
+
+priv fn generated_sets<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    let shape = [t.pick(8), t.pick(10)]
+    let other = [t.pick(6), t.pick(6)]
+    let kinds = 1 + t.pick(40)
+    let a = Tensor.from_vec<T>(shape, tied<T>(shape[0] * shape[1], kinds, mut t))?
+    let b = Tensor.from_vec<T>(other, tied<T>(other[0] * other[1], kinds, mut t))?
+    check_sets(arranged(a, t.pick(6))?, arranged(b, t.pick(6))?)
+}
+
+test "unique values and set operations agree with plain loops in every layout" (seed: u64, mut t: std.Tape) {
+    generated_sets<f64>(mut t)?
+    generated_sets<f32>(mut t)?
+}
+
+priv fn long_sets<T: Element + Copy + std.Storable>(kinds: u64, mut t: std.Tape) fails { Error } {
+    let a = Tensor.from_vec<T>([50, 20], tied<T>(1000, kinds, mut t))?
+    let b = Tensor.from_vec<T>([400], tied<T>(400, kinds, mut t))?
+    check_sets(a.view().transpose()?, b.view().slice(0, Slice { step: -1 })?)
+}
+
+// Blood sorts longer lists in another way than short ones.
+test "unique values and set operations agree with plain loops for longer arrays" (seed: u64, mut t: std.Tape) {
+    long_sets<f64>(2000, mut t)?
+    long_sets<f32>(30, mut t)?
+}
+
+test "NaN is one value of its own, and equals none in another array" {
+    let nan = std.f64.NAN
+    let a = Tensor.from_vec<f64>([5], [nan, 1.0, -nan, -0.0, 0.0])?
+    let b = Tensor.from_vec<f64>([3], [nan, 0.0, 2.0])?
+    let u = a.view().unique_counts()
+    assert same_values(u.values, [0.0, 1.0, nan])
+    assert u.counts.as_slice().to_vec() == [2, 1, 2]
+    assert same_values(a.view().intersect1d(b.view()), [0.0])
+    assert same_values(a.view().union1d(b.view()), [0.0, 1.0, 2.0, nan])
+    assert same_values(a.view().setdiff1d(b.view()), [1.0, nan])
+    assert a.view().isin(b.view()).as_slice().to_vec() == [false, false, false, true, true]
+}
+
+test "empty arrays and scalars have sets too" {
+    let none = Tensor.zeros<f64>([2, 0])?
+    let one = Tensor.scalar<f64>(3.0)
+    assert none.view().unique().shape().to_vec() == [0]
+    assert none.view().unique_counts().counts.shape().to_vec() == [0]
+    assert none.view().isin(one.view()).shape().to_vec() == [2, 0]
+    assert same_values(one.view().unique(), [3.0])
+    assert same_values(one.view().union1d(none.view()), [3.0])
+    assert same_values(one.view().setdiff1d(none.view()), [3.0])
+    assert one.view().intersect1d(none.view()).is_empty()
+    let mask = one.view().isin(one.view())
+    assert mask.shape().is_empty() && mask.all()
+    assert !one.view().isin(none.view()).any()
+}
