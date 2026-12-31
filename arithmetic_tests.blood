@@ -369,3 +369,25 @@ test "scale and shift keep empty and strided shapes" {
     let turned = square.view().transpose()?
     assert turned.scale(-1.0)?.into_vec() == [-1.0, -3.0, -2.0, -4.0]
 }
+
+test "scale and shift round the number to f32 before the arithmetic" {
+    // Distinguishing cases: computing in f64 and rounding once at the end
+    // would give 0.8999999761581421 for the scale and a small negative
+    // number for the shift, so these pin the narrow-first order.
+    let nine = Tensor.from_vec<f32>([1], [9.0])?
+    let scaled = nine.view().scale(0.1)?
+    assert Element.wide<f32>(scaled.get([0])?) == 0.9000000357627869
+    let negative = Tensor.from_vec<f32>([1], [-0.1])?
+    let shifted = negative.view().shift(0.1)?
+    assert shifted.get([0])?.to_bits() == 0
+}
+
+test "scale and shift keep reversed and negative-stride order" {
+    let base = Tensor.from_vec<f64>([5], [1.0, 2.0, 3.0, 4.0, 5.0])?
+    let backwards = base.view().slice(0, Slice { step: -1 })?
+    assert backwards.scale(10.0)?.into_vec() == [50.0, 40.0, 30.0, 20.0, 10.0]
+    assert backwards.shift(0.5)?.into_vec() == [5.5, 4.5, 3.5, 2.5, 1.5]
+    let every_other = base.view().slice(0, Slice { step: -2 })?
+    assert every_other.scale(-1.0)?.into_vec() == [-5.0, -3.0, -1.0]
+    assert every_other.shift(1.0)?.into_vec() == [6.0, 4.0, 2.0]
+}
