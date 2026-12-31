@@ -312,7 +312,7 @@ test "the largest value is the first of its size" (seed: u64, mut t: std.Tape) {
 }
 
 test "mirrors and lengths survive very small and very large numbers" {
-    for power in [0i64, -500, -900, -1020, 500, 900] {
+    for power in [0i64, -500, -900, -1020, -1060, 500, 900] {
         let unit = std.f64.pow(2.0, power.to_f64())
         let x = [3.0 * unit, 4.0 * unit, 0.0, 12.0 * unit]
         assert (length_of(x) / unit - 13.0).abs() < 1.0e-14
