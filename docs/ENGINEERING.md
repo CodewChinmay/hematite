@@ -674,3 +674,9 @@ gradient descent, with a loss that uses `cholesky` and `solve`. The data is synt
 - **Old programs.** Seven v0.3.0 examples compile without edits and print the same bytes as under v0.3.0.
 - **Search words.** The registry at blood.supply searches the package description. v0.3.0 was not found for numpy, tensor or machine
   learning, so the description now starts with those words.
+
+## 2026-12-31 · v0.5 planning
+
+- Wrote the [v0.5 criteria](ACCEPTANCE-v0.5.md) before any code. A model is a list of named tensors that the graph, the optimizer and the file share.
+- `.npz` moves from v0.5 to v0.7, where the roadmap already lists it. Safetensors is enough to exchange weights with Python.
+- Batch normalization waits. It is the only planned layer with hidden state between steps.

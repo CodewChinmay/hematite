@@ -51,10 +51,11 @@ what you need today. Hematite's part is gradients for general arrays, statistics
 
 ### v0.5 Neural networks
 
-- Layers: dense, convolution, pooling, normalization, dropout and embedding.
+- Layers: dense, convolution, pooling, layer normalization, dropout and embedding.
 - Losses, weight initialization, and the SGD, momentum and Adam optimizers.
-- Saving and loading weights as `.npz` and safetensors, so that they move to and from Python.
+- Saving and loading weights as safetensors, so that they move to and from Python.
 - Published accuracy and training time, compared with the same network in PyTorch.
+- The exact criteria are in [the v0.5 contract](ACCEPTANCE-v0.5.md).
 
 ### v0.6 Speed and memory
 
