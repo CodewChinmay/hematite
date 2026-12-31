@@ -939,11 +939,55 @@ test "numpy np.nanstd(w)" {
     assert (got - 1.5).abs() < 1.0e-11
 }
 
+test "numpy np.nanmedian(w)" {
+    let gaps = hematite.Tensor.from_vec<f64>([3], [2.0, std.f64.NAN, 5.0])?
+    let w = gaps.view()
+    let got = w.nan_median()?
+    assert (got - 3.5).abs() < 1.0e-11
+}
+
+test "numpy np.nanquantile(w, 0.25)" {
+    let gaps = hematite.Tensor.from_vec<f64>([3], [2.0, std.f64.NAN, 5.0])?
+    let w = gaps.view()
+    let got = w.nan_quantile(0.25)?
+    assert (got - 2.75).abs() < 1.0e-11
+}
+
 test "numpy percentile" {
     let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
     let a = t.view()
     let got = a.quantile(0.25)?
     assert (got - 1.0).abs() < 1.0e-11
+}
+
+test "numpy np.fft.rfft(a).real" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let a = t.view()
+    let got = a.rfft()?.re
+    assert got.shape() == [2, 2]
+    close(got.as_slice(), [5.0, 3.0, 4.0, -2.0])
+}
+
+test "numpy np.fft.irfft(np.fft.rfft(a), 2)" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let a = t.view()
+    let got = a.rfft()?.irfft(2)?
+    assert got.shape() == [2, 2]
+    close(got.as_slice(), [4.0, 1.0, 1.0, 3.0])
+}
+
+test "numpy np.fft.fft(a + 1j * b).imag" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let u = hematite.Tensor.from_vec<f64>([2, 2], [2.0, 3.0, 4.0, 5.0])?
+    let got = hematite.Complex { re: t, im: u }.fft()?.im
+    assert got.shape() == [2, 2]
+    close(got.as_slice(), [5.0, -1.0, 9.0, -1.0])
+}
+
+test "numpy np.fft.rfftfreq(8, 0.5)" {
+    let got = hematite.Tensor.rfftfreq<f64>(8, 0.5)?
+    assert got.shape() == [5]
+    close(got.as_slice(), [0.0, 0.25, 0.5, 0.75, 1.0])
 }
 
 test "numpy dot" {

@@ -2563,6 +2563,155 @@ other builds of NumPy may differ.
 We planted 26 faults, and the first tests missed five. Two now have a test: equal infinite values around a point, and a correction that overflows. One was a second check for a
 total weight of zero, which we removed. The other two changed no result.
 
+## Quantiles that skip NaN, and faster products of columns (#162)
+
+For [#162](https://github.com/desboisGIT/hematite/issues/162). New on `View`: `nan_median`, `nan_quantile` and `nan_quantile_axis`. `product_axis` takes less time.
+**No existing result changed.**
+
+### Decisions
+
+- **The rule of #153.** `nan_` before the existing name, the same arguments, and NaN for a group of only NaN. A group without places still fails.
+- **One path for both forms.** `quantile` and `nan_quantile` copy a group, sort it and interpolate with the same code. With `nan_`, a NaN is not copied.
+  So without NaN the bits are equal, and with NaN they are those of `quantile` for the numbers that remain.
+- **Products are split only when needed.** Before, all products were split after 6 rows of f32 or 32 rows of f64. Now they are only tested there, and
+  split if one is below 2^-128 or above 2^255. From inside these limits, six f32 values cannot leave the range of f64. A split product starts again at
+  2^64, in the middle.
+- **Fewer tests per step in f64.** An overflow stays infinite or turns into NaN, so the end of the 32 rows shows it. Only an underflow can hide behind a later
+  factor. So we keep the smallest size, but no longer the largest.
+- **Only the column that failed is multiplied again,** not its three neighbours. This helps arrays with NaN.
+
+### Times
+
+Median µs of `product_axis(0)` on 1024 × 1024 normal values, on an Apple M4 with Blood 0.0.28 and NumPy 2.6.0, on one thread. Each number is the median of
+six runs with 9 calls each, old, new and NumPy in turn. Another program was running on the computer.
+
+| Type | NaN | Before | After | NumPy | After / NumPy |
+|---|---|---:|---:|---:|---:|
+| f32 | none | 187 | 136 | 69 | 1.97 |
+| f32 | 1% | 187 | 125 | 68 | 1.83 |
+| f64 | none | 309 | 176 | 138 | 1.28 |
+| f64 | 1% | 463 | 231 | 135 | 1.71 |
+
+- **The aim of at most twice NumPy's time is met,** in f32 without NaN only just. A single run can be above it.
+- **Slower for tiny f32 values.** If every value is near 1e-10, each test leads to a split, and a call takes about 260 µs instead of 183. In f64 such an array
+  takes 1.7 ms, as before, because every 32 rows underflow.
+
+[nan.py](../benchmarks/nan.py) now also times medians. One run, in ms:
+
+| Call | Over | NaN | f32 | NumPy f32 | f64 | NumPy f64 |
+|---|---|---|---:|---:|---:|---:|
+| `nan_median` | all | none | 11.9 | 7.8 | 11.8 | 8.3 |
+| `nan_median` | all | 1% | 11.2 | 8.6 | 11.6 | 8.1 |
+| `nan_quantile_axis(0, 0.5)` | axis 0 | none | 13.5 | 15.0 | 14.0 | 14.3 |
+| `nan_quantile_axis(0, 0.5)` | axis 0 | 1% | 13.4 | 15.8 | 13.9 | 16.2 |
+| `nan_quantile_axis(1, 0.5)` | axis 1 | none | 13.5 | 13.4 | 13.7 | 12.9 |
+| `nan_quantile_axis(1, 0.5)` | axis 1 | 1% | 13.1 | 14.5 | 13.6 | 14.3 |
+
+### What did not work
+
+Fastest of 400 calls in f32 without NaN, where NumPy takes 68 µs. Without any test the loop takes about 90 µs, but then it can overflow.
+
+- **A test for each vector, with a mask for zeros and NaN,** took 191 µs. Taking the smallest and the largest size of all 16 products took 164.
+- **The f32 loop in a function of its own** keeps the products in registers. Alone it gained little (157 µs). With two comparisons per vector in place of
+  the smallest and largest size it took 138, and with the limits of zeros and NaN opened instead of a mask 134.
+- **A fixed count of six rows,** to let the compiler unroll the loop, gained nothing.
+
+### Tests
+
+Quantiles are compared with the existing functions on the numbers that remain, in six layouts, with ties, infinities, both zeros and few or many NaNs.
+`validation/nan.py` compares them with NumPy, and leaves out quantiles where NumPy gives NaN because of an infinity. Products are compared with a loop that splits every factor, for
+sizes from the whole range. The old and the new kernel gave the same bits, NaN included, for 8,192 generated arrays of each type. We planted fourteen faults. At first
+the tests missed the limits for f32 and the count of six rows. They now have a test of their own, and all fourteen faults are found.
+
+## Fourier transforms (#159)
+
+New: `View.rfft`, `Complex.irfft`, `Complex.fft`, `Complex.ifft`, `Tensor.rfftfreq` and `Tensor.fftfreq`. **No existing result changed.** An early note in this log
+left Fourier transforms out. NumPy users expect them, so issue #159 changed that. The `fourier` package of
+[blood-numerics](https://github.com/gamenerds/blood-numerics) also has cosine, sine and Hankel transforms.
+
+### Decisions
+
+- **A struct of two tensors for complex numbers.** We compared three ways:
+  - A last axis of length 2 keeps everything in one array. But then the axis numbers of the data shift by one, `x.mul(y)` silently does something other than a
+    complex product, and each use of the real parts starts with `select(-1, 0)`.
+  - Methods on two views, such as `re.fft(im, axis)`, take any layout. But every step of a chain has to name both results of the step before.
+  - With `Complex { re, im }`, `x.rfft(1)?.fft(0)?` is a transform over two axes, and `z.re.view()` offers every method of a view. A view with steps has to be copied first.
+- **`irfft` always needs n**, and refuses a wrong number of numbers. NumPy guesses an even n, which returns 8 values for a signal of 9.
+- **Passes of Stockham's method** for the factors 4, 2, 3 and 5, and one pass for any other prime up to 97. Its results need no sorting, and s lines side by side look like
+  the later passes of one line. So four lines are transformed at once with the same steps, and the same bits, as one line alone.
+- **Bluestein's method** for longer primes. It makes a convolution of the shortest length of the form 2^a, 3 × 2^a, 5 × 2^a, 9 × 2^a or 15 × 2^a that is long enough.
+- **Real values of even length** use a complex transform of half the length. Odd lengths use a full one, which costs up to twice as much.
+- **Roots.** j / n is reduced with whole numbers to an eighth of a turn. The angle is kept in two f64 and goes to the series of `sin` and `cos`. No root is a product of
+  others, so long tables are as exact as short ones: every root that we checked is within one unit in the last place. k² in Bluestein's method is reduced modulo 2n in whole numbers.
+- **f64 for f32 input.** One kernel is enough, and each result is an accurate f64 number that is rounded once.
+- **NaN and infinity fill their line.** What NumPy returns depends on its algorithm. Every value reaches the first sum, so a line is searched only if that sum is not finite.
+- **`@overflow(wrap)`** on the passes and copies saves the overflow check of each index. Every access is still checked against the bounds.
+
+### Accuracy
+
+Largest error of one number, in units of 2^-53 or 2^-24 times the root of the summed squares of the line. The reference sums whole numbers of 200 bits. For n from 7919 on, 40 numbers
+of each result are checked.
+
+| n | Type | `fft` | NumPy | `ifft` | NumPy |
+|---:|---|---:|---:|---:|---:|
+| 1009 | f64 | 9.1 | 11.9 | 8.6 | 13.3 |
+| 1024 | f64 | 5.7 | 5.5 | 5.7 | 6.0 |
+| 1155 | f64 | 6.8 | 8.4 | 5.7 | 8.9 |
+| 10007 | f64 | 7.3 | 9.4 | 9.6 | 7.9 |
+| 65536 | f64 | 5.6 | 8.6 | 4.0 | 7.6 |
+| 1009 | f32 | 1.6 | 1.6 | 1.7 | 11.8 |
+| 1024 | f32 | 1.4 | 1.4 | 1.4 | 4.7 |
+| 1155 | f32 | 1.6 | 1.6 | 1.6 | 7.0 |
+| 10007 | f32 | 0.8 | 0.8 | 1.2 | 10.8 |
+| 65536 | f32 | 1.4 | 1.4 | 1.0 | 4.9 |
+
+In f32, NumPy's `fft` has our error and its `ifft` a much larger one. We think that it computes only the inverse in f32.
+
+### Time
+
+Median microseconds of 15 samples on an Apple M4 with Blood 0.0.28 and NumPy 2.6.0, on normal values and one thread. Each call also computes the roots.
+[fourier.py](../benchmarks/fourier.py) prints these numbers.
+
+| Shape | Axis | Type | `rfft` | NumPy | `irfft` | NumPy | `fft` | NumPy | `ifft` | NumPy |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1024 | 0 | f32 | 3.0 | 4.4 | 2.9 | 4.0 | 4.3 | 5.8 | 4.3 | 5.6 |
+| 4096 | 0 | f32 | 13.2 | 12.0 | 13.1 | 10.6 | 19.4 | 20.6 | 19.4 | 17.8 |
+| 1000 | 0 | f32 | 3.0 | 4.4 | 3.0 | 4.1 | 4.8 | 6.1 | 4.9 | 5.9 |
+| 1009 | 0 | f32 | 26.8 | 29.4 | 27.0 | 27.9 | 26.8 | 29.3 | 26.8 | 27.9 |
+| 1048576 | 0 | f32 | 5,852.9 | 4,765.5 | 5,687.9 | 3,438.6 | 11,170.3 | 13,955.0 | 11,079.8 | 10,907.0 |
+| 1024 × 1024 | 1 | f32 | 1,485.0 | 1,322.9 | 1,423.2 | 990.8 | 2,559.4 | 2,927.5 | 2,573.2 | 1,175.4 |
+| 1024 × 1024 | 0 | f32 | 2,049.5 | 3,574.0 | 2,011.6 | 2,298.0 | 3,929.2 | 6,383.3 | 3,991.8 | 3,177.6 |
+| 1024 | 0 | f64 | 3.1 | 3.7 | 3.0 | 3.9 | 4.4 | 5.0 | 4.4 | 5.6 |
+| 4096 | 0 | f64 | 13.4 | 10.6 | 13.5 | 11.3 | 19.8 | 18.7 | 19.8 | 20.7 |
+| 1000 | 0 | f64 | 3.0 | 3.9 | 3.0 | 4.1 | 5.0 | 5.2 | 5.0 | 5.9 |
+| 1009 | 0 | f64 | 26.4 | 28.9 | 26.8 | 29.2 | 26.5 | 28.5 | 26.6 | 28.9 |
+| 1048576 | 0 | f64 | 5,858.9 | 4,114.6 | 5,865.2 | 5,349.7 | 11,254.3 | 13,641.1 | 11,205.0 | 12,487.4 |
+| 1024 × 1024 | 1 | f64 | 1,458.2 | 1,100.5 | 1,423.9 | 1,616.2 | 2,896.2 | 2,389.2 | 2,888.8 | 2,560.2 |
+| 1024 × 1024 | 0 | f64 | 2,638.2 | 2,889.6 | 2,616.2 | 3,872.0 | 5,423.3 | 5,575.6 | 5,411.0 | 5,775.8 |
+
+- **The aim of at most twice NumPy's time** is met in 55 of these 56 cases. The f32 `ifft` of 1024 × 1024 values along the last axis takes 2.1 to 2.2 times as long.
+  A kernel in f32 could change that, at the cost of the accuracy above.
+- **Other lengths** in f64, one line: 60 values take a third of NumPy's time or less, and 999, 2310 and 8191 at most 1.5 times. **Missed for real values of odd length:** 3.2 to 3.4
+  times for 2187 = 3^7 and 3125 = 5^5, 2.2 for 9409 = 97², and 3.9 for 9797 = 97 × 101. For complex values these four take 1.2 to 1.9 times as long as in NumPy.
+
+### What did not work
+
+- **Passes of eight** instead of four made 4,096 values 1.4 times slower and 2^20 values up to 1.6 times. We think that eight complex values and their roots need more registers than there are.
+- **One general pass for all factors** took 1.3 times as long for 1024 × 1024 values as the pass written out for four, because it copied small arrays for each group.
+- **Bluestein's method from 37 on** took 38 microseconds for 999 = 27 × 37. A direct pass for 37 takes 9.
+
+### Tests
+
+All four transforms of every length from 1 to 200 are compared with direct sums, in f64 and f32, and so are 211, 422, 961, 1009, 1024, 1155 and 1369. Generated tests cover round trips, linearity,
+Parseval's theorem, and views with steps in both directions and in another order of the axes, against each line alone. NaN and both infinities are tried at every position of 13 lengths.
+`validation/fourier.py` compares 336 arrays with NumPy, and one line of every length to 128 with exact sums.
+Its first limit was too tight and stopped the check on Linux, where NumPy's own errors are larger. It was also wrong in principle: it compared the error with
+the input. In a pure tone one number holds everything and is root(n) times larger, and so is its rounding error. The stated limit now uses the size of the
+results, and 12 pure tones and constants test it.
+We planted 23 faults. At first the tests missed four that matter: a square that is a multiple of 2n, first at n = 20402, which would have read outside of a list; a lost second half of the angle;
+and imaginary parts that do not count but made an overflowing line NaN, at either end. Each now has a test. One more fault changes nothing: it compared `>` instead of `>=` with a prime that is
+never reached.
+
 ## Random orders, picks and distributions (#164)
 
 New functions `permutation`, `choice` and `weighted_choice`, and new constructors `Tensor.integers`, `exponential`, `gamma`, `poisson` and `binomial`.
@@ -2594,11 +2743,12 @@ New functions `permutation`, `choice` and `weighted_choice`, and new constructor
 
 ### The published Poisson method is not quite exact
 
-A rejection method is right only if its bound holds everywhere. We computed the bounds of both methods on a fine grid of settings. BTRS holds. PTRS, with the constants of the paper that
-NumPy also has, does not: at many means between 10 and about 930, some tries should be accepted with a chance of up to 1.0057, and at some means between 20 and 50 the
-quick test accepts up to 0.4 percentage points too often. The error in the results is much smaller than that, so tests with draws do not show it. We use 1.1309 and 1.1428 instead of 1.1239 and 1.1328, and 0.9177 instead of 0.9277. Then both bounds hold for all
-means that we tried, up to 1e15, for less than 1% more tries. `validation/draws.py` reads the constants from the source and repeats a smaller grid.
-The bounds are checked with numbers, not proved.
+A rejection method is right only if its bound holds everywhere. We computed the bounds of both methods on a fine grid of settings. BTRS holds. PTRS, with the
+constants of the paper that NumPy also has, does not: at many means between 10 and about 930, some tries should be accepted with a chance of up to 1.0057, and
+at some means between 20 and 50 the quick test accepts up to 0.4 percentage points too often. The error in the results is much smaller than that, so tests
+with draws do not show it. We use 1.1309 and 1.1428 instead of 1.1239 and 1.1328, and 0.9177 instead of 0.9277. Then both bounds hold for all means that we
+tried, up to 1e15, for less than 1% more tries. `validation/draws.py` reads the constants from the source and repeats a smaller grid. The bounds are checked
+with numbers, not proved.
 
 ### Times
 

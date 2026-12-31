@@ -33,8 +33,10 @@ passing test with the same name in
 | rows of several arrays pushed into one | `hematite.concatenate([t.view(), u.view()])?` for tensors `t` and `u` | join rows |
 | parsing or writing `.npy` bytes | `Tensor.from_npy(bytes)?`, `x.to_npy()?` | exchange a NumPy file |
 | unpacking an `.npz` file of several arrays | `Tensor.from_npz(bytes, "x")?` for one, `hematite.from_npz(bytes)?` for all, `hematite.to_npz(arrays)?` | exchange several arrays in one NumPy file |
+| `re[k] += x[j] * cos(2.0 * PI * j * k / n)`, and the same with `sin` | `x.rfft()?`, then `z.re.view().hypot(z.im.view())?` for the strength of each frequency | strongest frequency in a signal |
+| smoothing a signal by removing its fast changes | `x.rfft()?`, `z.re.fill([high], 0.0)?` and the same for `z.im`, then `z.irfft(n)?` | remove high frequencies |
 | splitting lines of a CSV file and parsing each number | `Tensor.from_text<f64>(text, ',', 1)?` skips one header line, `x.to_text()?` writes | read and write a table as text |
-| a median or percentile that skips NaN | `x.select_where(x.is_finite())?.view().median()?`, also without infinities. For one column, start from `x.select(1, j)?` | median without missing values |
+| a median or percentile that skips NaN | `x.nan_median()?`, `x.nan_quantile(0.9)?`. For each column, `x.nan_quantile_axis(0, 0.5)?` | median without missing values |
 | softmax over each row | `x.log_softmax()?.view().exp()`. For a loss use `x.cross_entropy(classes)?`, not the logarithm of a softmax | row probabilities |
 | filling an array from a random generator | `Tensor.normal(shape, mut rng)?` | repeatable random start |
 | a shuffled list of row numbers, cut into batches | `order = hematite.permutation(rows, mut rng)?`, then `x.take(0, order[at..end])?`. [Example](#shuffled-batches) | shuffled batches for training |

@@ -1,0 +1,51 @@
+// Time the Fourier transforms, for fourier.py. Each row gives the job, the shape, the axis, the element bytes and the median ns per call.
+// Job 0 is rfft, 1 irfft, 2 fft and 3 ifft.
+namespace benchmarks.fourier
+
+@inline(never)
+fn run<T: hematite.Element + Copy + std.Storable>(x: hematite.View<T>, half: hematite.Complex<T>, full: hematite.Complex<T>, axis: i64, job: u64) -> T fails { hematite.Error } {
+    match job {
+        0 => x.rfft(axis)?.re.as_slice()[0],
+        1 => half.irfft(x.shape()[axis.to_u64()], axis)?.as_slice()[0],
+        2 => full.fft(axis)?.re.as_slice()[0],
+        _ => full.ifft(axis)?.re.as_slice()[0],
+    }
+}
+
+fn measure<T: hematite.Element + Copy + std.Storable>(shape: [u64], axis: i64, bytes: u64, mut rng: std.rand.Rng) needs { std.sys.Host } fails { std.sys.IoError, hematite.Error } {
+    let x = hematite.Tensor.normal<T>(shape, mut rng)?
+    let half = x.view().rfft(axis)?
+    let full = hematite.Complex { re: hematite.Tensor.normal<T>(shape, mut rng)?, im: hematite.Tensor.normal<T>(shape, mut rng)? }
+    for job in 0..4u64 {
+        let start = std.perf.now_ns()
+        let _ = seen(run(x.view(), half, full, axis, job)?)
+        // Each sample takes about two milliseconds, or one call.
+        let calls = std.num.max(1u64, 2000000 / std.num.max(1u64, std.perf.now_ns() - start))
+        let times: Vec<u64> = []
+        for _ in 0..15 {
+            let from = std.perf.now_ns()
+            for _ in 0..calls { let _ = seen(run(x.view(), half, full, axis, job)?) }
+            times.push((std.perf.now_ns() - from) / calls)
+        }
+        times.sort()
+        let name = ""
+        for d in shape { name.push(if name.is_empty() { "$d" } else { "x$d" }) }
+        std.sys.Stdio.write_out("$job $name $axis $bytes ${times[7]}\n")?
+    }
+}
+
+fn seen<T: hematite.Element + Copy + std.Storable>(x: T) -> f64 { hematite.Element.wide<T>(x).black_box() }
+
+fn all<T: hematite.Element + Copy + std.Storable>(bytes: u64) needs { std.sys.Host } fails { std.sys.IoError, hematite.Error } {
+    let rng = std.rand.seeded(159)
+    for n in [1024u64, 4096, 1000, 1009, 1048576] { measure<T>([n], 0, bytes, mut rng)? }
+    measure<T>([1024, 1024], 1, bytes, mut rng)?
+    measure<T>([1024, 1024], 0, bytes, mut rng)?
+}
+
+pub fn main() fails { std.sys.IoError, hematite.Error } {
+    provide { std.sys.Host } {
+        all<f32>(4)?
+        all<f64>(8)?
+    }
+}

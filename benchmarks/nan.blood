@@ -1,4 +1,4 @@
-// Time reductions that skip NaN, products and masks along an axis on 1024 × 1024 values, for nan.py. Values are normal, and
+// Time reductions and medians that skip NaN, products and masks along an axis on 1024 × 1024 values, for nan.py. Values are normal, and
 // input 1 has a NaN in about one place of a hundred. Axis 2 is the whole array.
 // Each row gives the job, input, axis, element bytes and the median ns per call.
 namespace benchmarks.nan
@@ -16,7 +16,8 @@ fn run<T: hematite.Element + Copy + std.Storable>(v: hematite.View<T>, m: hemati
             4 => v.product(),
             5 => hematite.Element.narrow<T>(if m.any() { 1.0 } else { 0.0 }),
             6 => hematite.Element.narrow<T>(if m.all() { 1.0 } else { 0.0 }),
-            _ => hematite.Element.narrow<T>(m.count_true().to_f64()),
+            7 => hematite.Element.narrow<T>(m.count_true().to_f64()),
+            _ => v.nan_median()?,
         })
     }
     match job {
@@ -27,7 +28,8 @@ fn run<T: hematite.Element + Copy + std.Storable>(v: hematite.View<T>, m: hemati
         4 => first(v.product_axis(axis)?),
         5 => if m.any_axis(axis)?.as_slice()[0] { 1.0 } else { 0.0 },
         6 => if m.all_axis(axis)?.as_slice()[0] { 1.0 } else { 0.0 },
-        _ => m.count_true_axis(axis)?.as_slice()[0].to_f64(),
+        7 => m.count_true_axis(axis)?.as_slice()[0].to_f64(),
+        _ => first(v.nan_quantile_axis(axis, 0.5)?),
     }
 }
 
@@ -45,7 +47,7 @@ fn measure<T: hematite.Element + Copy + std.Storable>(bytes: u64) needs { std.sy
             a = hematite.Tensor.from_vec([1024, 1024], values)?
         }
         let m = a.view().compare(.Gt, zero.view())?
-        for job in 0..8u64 {
+        for job in 0..9u64 {
             for axis in [2i64, 0, 1] {
                 let times: Vec<u64> = []
                 for _ in 0..9 {

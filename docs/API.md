@@ -363,8 +363,10 @@ Put `nan_` before the name to leave NaN out. The arguments stay the same.
 | `v.nan_reduce(op)?`, `v.nan_reduce_axis(axis, op, dims)?` | `reduce`, `reduce_axis` |
 | `v.nan_variance(ddof)?`, `v.nan_stddev(ddof)?` | `variance`, `stddev` |
 | `v.nan_variance_axis(axis, ddof, dims)?`, `v.nan_stddev_axis(axis, ddof, dims)?` | `variance_axis`, `stddev_axis` |
+| `v.nan_median()?`, `v.nan_quantile(q)?` | `median`, `quantile` |
+| `v.nan_quantile_axis(axis, q, dims)?` | `quantile_axis` |
 
-- **Nothing but NaN.** A sum is +0. A mean, minimum, maximum, variance or standard deviation is NaN. This is not an error, so one empty column does not
+- **Nothing but NaN.** A sum is +0. A mean, minimum, maximum, variance, standard deviation or quantile is NaN. This is not an error, so one empty column does not
   hide the results of the others. NumPy gives the same numbers, with a warning for all but the sum.
 - **Empty groups** follow the function without `nan_`: a sum is +0, and the others return `.EmptyReduction`.
 - **The divisor** is the count of numbers in the group minus `ddof`. If that is zero or less, the result is NaN. If `ddof` is not smaller than the group itself,
@@ -373,7 +375,7 @@ Put `nan_` before the name to leave NaN out. The arguments stay the same.
 - **Bits.** Without a NaN in the array, every result has the bits of the function without `nan_`. With NaN, each group along an axis has the bits that
   `reduce_axis`, `variance_axis` or `stddev_axis` give for the numbers that remain, in both types. Over a whole array a NaN keeps its place in the lanes, so
   `nan_sum()` has the bits of `sum()` after each NaN became zero. This can differ in the last digit from `sum()` over the numbers that remain. The same
-  holds for the whole mean, variance and standard deviation.
+  holds for the whole mean, variance and standard deviation. A quantile always has the bits that `quantile` gives for the numbers that remain.
 
 ### Products
 
@@ -452,7 +454,7 @@ and from `variance_axis` or `stddev_axis` over the same values. If the squares o
 
 A quantile between two values is interpolated, with the default method of `np.quantile`. For n values, `q` stands for position
 q × (n − 1) in sorted order. Groups are copied and sorted in f64, so the input never changes and an f32 result is rounded once. A group with a NaN gives
-NaN. Infinities are ordinary values: a point
+NaN, unless you use the functions [without NaN](#without-nan). Infinities are ordinary values: a point
 between a number and an infinity gives that infinity, and one between −∞ and +∞ gives NaN. A `q` outside 0 to 1, or NaN, returns `.InvalidBounds`, and no
 values at all is `.EmptyReduction`.
 
@@ -568,6 +570,45 @@ let own = v.histogram_edges([0.0, 1.0, 10.0, 100.0])?
 - Your own edges may repeat and may be infinite.
 - `.Length`: zero bins, or fewer than two edges. `.NotFinite`: no range, and NaN or infinity among the values. `.InvalidBounds`: a reversed or
   nonfinite range, edges that decrease or are NaN, or so many bins that two edges would be the same number.
+
+## Fourier transforms
+
+A Fourier transform says how much of each frequency a signal holds. For n values x[j], number k of the result is the sum of
+x[j] × exp(-2πi j k / n). An inverse uses exp(+2πi j k / n) and divides by n. These are the default rules of `np.fft`.
+
+Blood has no complex numbers, so they come as two tensors of the same shape in a `hematite.Complex`: `re` holds the real parts and `im` the imaginary parts.
+
+```blood
+let z = x.rfft()?
+let strength = z.re.view().hypot(z.im.view())?
+let hertz = Tensor.rfftfreq<f64>(n, 0.01)?
+let back = z.irfft(n)?
+```
+
+| Call | Result |
+|---|---|
+| `x.rfft(axis)?` | The transform of real values, a `Complex`. The axis gets n / 2 + 1 numbers, rounded down. The others would only repeat these. |
+| `z.irfft(n, axis)?` | Real values again, a tensor with n values along the axis |
+| `z.fft(axis)?`, `z.ifft(axis)?` | The transform of complex values and its inverse, each a `Complex` of the same shape |
+| `Tensor.rfftfreq(n, spacing)?` | The frequency of each number from `rfft`. With the seconds between two values as `spacing`, these are hertz. |
+| `Tensor.fftfreq(n, spacing)?` | The same for `fft`. The second half holds the negative frequencies. |
+
+- The axis is the last unless you give it. `spacing` is 1 unless you give it.
+- **Your own complex values.** Write `Complex { re, im }` with two tensors. For a view, call `to_tensor()` first.
+- **`irfft` needs n**, because the numbers for 8 and for 9 values have the same shape. The axis must have exactly n / 2 + 1 numbers. NumPy cuts off
+  or fills up with zeros instead. The imaginary part of the first number, and for even n of the last, does not count, as in NumPy.
+- **Several axes.** Call one after the other: `x.rfft(1)?.fft(0)?` is `np.fft.rfft2(x)` for a matrix, and `z.ifft(0)?.irfft(n, 1)?` goes back.
+- **Any length** takes time proportional to n log n. Lengths with only small prime factors, such as 1000 or 1024, are the fastest. A prime factor above
+  100 makes a transform several times slower.
+- **Precision.** Everything is computed in f64 and rounded once, also for f32. In our tests, the error of each number of `fft` was at most (2 + log2(n)) × 2^-53 times
+  the root of the summed squares of all n results in f64, and 2 × 2^-24 times that root in f32. NumPy's errors are about as large. Small numbers next to
+  large ones therefore have fewer correct digits.
+- **Layouts.** Every layout of the same values gives the same bits, and a line gives the same bits alone and among others.
+- **NaN and infinity.** One of them makes every number of its own line NaN, and changes no other line. A line of one value is returned as it is.
+  If the values are finite but a sum overflows, the result is infinite or NaN there.
+- **Memory.** Besides the result, a call needs a few buffers of the length of a line, for up to four lines at once.
+- `.EmptyInput`: no values along the axis, or n is 0. If another axis is empty, so is the result. `.Length`: `irfft` with a wrong number of numbers.
+  `.Rank` or `.Broadcast`: `re` and `im` have different shapes. `.InvalidBounds`: a `spacing` that is 0, NaN or infinite. `.Axis` and `.ShapeOverflow` as elsewhere.
 
 ## NumPy files
 
@@ -1005,12 +1046,12 @@ A project that also uses its `linalg` package directly must pick the same versio
 | `hematite.Error` variant | Check |
 |---|---|
 | `.ShapeOverflow` | Capacity of the requested shape, including nonzero dimensions of empty shapes |
-| `.Length` | Expected and actual element counts for a shape, no bins or fewer than two edges for a histogram, numbers of weights or positions along an axis or of known points for `interp`, numbers of weights or gradients for an optimizer, or more picks without repeats than positions or positive weights |
-| `.Rank` | Number of indices, minimum matrix rank, target broadcast rank, axes of `layer_norm`, or an input that must be a vector |
+| `.Length` | Expected and actual element counts for a shape, no bins or fewer than two edges for a histogram, numbers of weights or positions along an axis or of known points for `interp`, or numbers of weights or gradients for an optimizer; also more picks without repeats than positions or positive weights, or a number of frequencies that does not fit `irfft` |
+| `.Rank` | Number of indices, minimum matrix rank, target broadcast rank, axes of `layer_norm`, or an input that must be a vector; also real and imaginary parts with different ranks |
 | `.Axis`, `.Index` | Signed axis or coordinate outside its domain |
 | `.Permutation`, `.ZeroStep` | Repeated, missing or invalid axis, a zero slice step, or a zero stride in `conv2d`, `max_pool2d` or `mean_pool2d` |
 | `.NonContiguous` | A reshape would require an element copy |
-| `.Broadcast` | Incompatible extents and their aligned output axis, also between values and their weights or positions |
+| `.Broadcast` | Incompatible extents and their aligned output axis, also between values and their weights or positions; also real and imaginary parts with different shapes |
 | `.OutputShape` | Incorrect reused destination, even when element counts match, or a weight or gradient whose shape the optimizer does not expect |
 | `.EmptyReduction` | At least one empty group lacks an identity, or `cross_entropy` got no rows |
 | `.ZeroWeight` | Weights of an average that add up to zero, or weights for `weighted_choice` that are all zero |
@@ -1021,9 +1062,9 @@ A project that also uses its `linalg` package directly must pick the same versio
 | `.NotFinite` | NaN or infinity given to a solver, to `histogram` without a range, among the weights of `weighted_choice`, in the input or loss of `check_gradient`, or in a gradient given to an optimizer |
 | `.Singular`, `.NotPositiveDefinite`, `.NotConverged` | No unique solution, an unsuitable Cholesky input, or an iteration that did not settle |
 | `.UnknownNode`, `.NotOneValue` | A node that the graph does not have, or a loss that holds more or less than one value |
-| `.EmptyInput`, `.JoinShape` | Joining no arrays, an empty input of `convolve` or `correlate`, no known points for `interp`, picks from nothing, or checking a gradient at an empty input, or joining arrays whose other axes differ |
+| `.EmptyInput`, `.JoinShape` | Joining no arrays, an empty input of `convolve` or `correlate`, no known points for `interp`, or checking a gradient at an empty input, or joining arrays whose other axes differ; also picks from nothing, or a Fourier transform of no values |
 | `.NotSingleton` | Squeezing an axis whose size is not one |
-| `.InvalidBounds` | NaN or reversed bounds in `clip`, a nonfinite end in `linspace`, a range or edges that a histogram cannot use, positions for `interp` that do not increase, a negative or NaN tolerance, a setting or range of a [random draw](#random-numbers), an optimizer setting outside its range, or a setting of `layer_norm` or `dropout` outside its range |
+| `.InvalidBounds` | NaN or reversed bounds in `clip`, a nonfinite end in `linspace`, a range or edges that a histogram cannot use, positions for `interp` that do not increase, a negative or NaN tolerance, an optimizer setting outside its range, or a setting of `layer_norm` or `dropout` outside its range; also a setting or range of a [random draw](#random-numbers), or a `spacing` of frequencies that is 0, NaN or infinite |
 | `.DegreesOfFreedom` | Too few samples for the requested `ddof` |
 | `.InvalidNpy`, `.UnsupportedNpy` | Damaged NumPy data, or a valid format this version does not read |
 | `.TextNumber`, `.TextColumns`, `.TextSeparator` | A text that is no number, a line with another number of columns, or a separator that cannot be used in [a table](#tables-as-text) |

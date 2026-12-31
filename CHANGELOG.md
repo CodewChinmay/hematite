@@ -55,8 +55,13 @@
 - New: `nan_sum`, `nan_reduce`, `nan_variance` and `nan_stddev` leave NaN out, like `np.nansum`, `np.nanmean`, `np.nanmin`, `np.nanmax`, `np.nanvar` and `np.nanstd`.
   The last three also work along an axis, as `nan_reduce_axis`, `nan_variance_axis` and `nan_stddev_axis`. Without NaN they give the bits of the functions
   without `nan_`. See [the API](docs/API.md#without-nan).
+- New: `nan_median`, `nan_quantile` and `nan_quantile_axis`, like `np.nanmedian` and `np.nanquantile`. Infinities count as ordinary values.
 - New: `product` and `product_axis`, like `np.prod`. Only the result can overflow or underflow, not a step before it.
+  On an Apple M4, products of the columns of 1024 × 1024 values take at most twice NumPy's time.
 - New: `any_axis`, `all_axis` and `count_true_axis` for masks.
+- New: Fourier transforms of any length and along any axis, like `np.fft`. `x.rfft()?` takes real values and `z.irfft(n)?` returns them. `fft` and `ifft` take complex values,
+  as a `hematite.Complex` with one tensor of real and one of imaginary parts. `Tensor.rfftfreq` and `Tensor.fftfreq` give the frequencies. On an Apple M4 most
+  measured lengths take between three fifths and one and a half times NumPy's time. See [the API](docs/API.md#fourier-transforms).
 
 ## v0.5.1 · Faster math
 

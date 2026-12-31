@@ -121,11 +121,35 @@ test "read and write a table as text" {
     assert x.view().to_text()? == "1.5,60\n1.8,75.5\n"
 }
 
+test "strongest frequency in a signal" {
+    // Two seconds of a wave with 5 Hz, on top of a slower and weaker one with 1 Hz, at 50 values per second.
+    let time = hematite.Tensor.linspace<f64>(0.0, 2.0, 100, false)?
+    let fast = time.view().scale(10.0 * std.f64.PI)?.view().sin()
+    let slow = time.view().scale(2.0 * std.f64.PI)?.view().sin()
+    let x = slow.view().scale(0.5)?.view().add(fast.view())?
+    let z = x.view().rfft()?
+    let strength = z.re.view().hypot(z.im.view())?
+    let frequencies = hematite.Tensor.rfftfreq<f64>(100, 0.02)?
+    assert frequencies.as_slice()[strength.view().argmax()?] == 5.0
+}
+
+test "remove high frequencies" {
+    let time = hematite.Tensor.linspace<f64>(0.0, 2.0, 100, false)?
+    let fast = time.view().scale(10.0 * std.f64.PI)?.view().sin()
+    let slow = time.view().scale(2.0 * std.f64.PI)?.view().sin()
+    let x = slow.view().add(fast.view())?
+    let z = x.view().rfft()?
+    // Number k stands for k / 2 Hz here. Keep everything below 3 Hz.
+    let high = hematite.Slice { start: .Some(6) }
+    z.re.fill([high], 0.0)?
+    z.im.fill([high], 0.0)?
+    assert z.irfft(100)?.view().allclose(slow.view(), 0.0, 1.0e-12)?
+}
+
 test "median without missing values" {
     let x = hematite.Tensor.from_vec<f64>([2, 2], [3.0, std.f64.NAN, 1.0, 8.0])?
-    assert x.view().select_where(x.view().is_finite())?.view().median()? == 3.0
-    let column = x.view().select(1, 1)?
-    assert column.select_where(column.is_finite())?.view().median()? == 8.0
+    assert x.view().nan_median()? == 3.0
+    assert x.view().nan_quantile_axis(0, 0.5)?.as_slice() == [2.0, 8.0]
 }
 
 test "exchange a NumPy file" {
