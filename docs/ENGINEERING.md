@@ -1654,7 +1654,7 @@ lane i mod 16, where i is the logical position. Reductions along an axis, `cumsu
 
 ### Times
 
-Median time in ns per call, 15 samples, `benchmarks/totals.blood` built against both versions. Two runs agreed within 10% from 6 × 6 up.
+Median time in ns per call, 15 samples, `benchmarks/totals.blood` built against both versions. A second pair of runs gave the same ratios within 0.05 from 6 × 6 to 128 × 128.
 
 | Values | Type | v0.5.1 | New | Transposed, v0.5.1 | Transposed, new |
 |---|---|---:|---:|---:|---:|
@@ -1671,7 +1671,9 @@ Median time in ns per call, 15 samples, `benchmarks/totals.blood` built against 
 
 A sum of up to 16 values takes up to 1 ns longer, and a transposed 8 × 8 sum in f64 about 4 ns longer. NumPy 2.6.0 took 109 µs in f32 and 119 µs in f64
 for 1024 × 1024 values, and 1.8 and 2.1 µs for 128 × 128. So f64 takes 1.6 to 1.9 times NumPy's time, with compensation. Apple M4, Blood 0.0.28,
-load averages 2.4 to 2.8. An f64 array with a NaN or an infinity is read twice, so it should take about a third longer than before. That case was not timed.
+load averages 2.4 to 2.8. 
+An array with a NaN or an infinity is read twice. With one NaN in 1024 × 1024 values, f64 took 883 µs instead of 651 and f32 745 instead of 672.
+Transposed, f64 took 1,829 µs instead of 977 and f32 1,621 instead of 799. The load average was 4.4 during these four.
 
 ### Accuracy
 

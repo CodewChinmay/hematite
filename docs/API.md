@@ -276,7 +276,7 @@ With fewer than 64 values they add in order with compensation.
 - **Same bits for every layout.** The lane of a value depends only on its position in the view. A transposed, reversed or sliced view gives
   the same bits as a dense copy of it. The last bit can differ from `reduce_axis` or `cumsum` over the same values, and from Hematite v0.5.1 or older.
 - **f64.** Each lane is compensated, and so is the step that joins the lanes. If the result is not finite, the values are added again in
-  order. So a sum overflows only if it also overflows in order. An array with NaN or infinities takes about a third longer than in v0.5.1.
+  order. So a sum overflows only if it also overflows in order. An array with NaN or infinities takes about a third longer than in v0.5.1, and a transposed one up to twice as long.
 - **f32.** The lanes add in f64 without compensation and the result is rounded once. For n values the error before rounding is at most
   about n / 16 × 2^-53 times the sum of the absolute values. That is far below the last digit of an f32, unless the values cancel almost
   completely: with a million values, the absolute sum must be several thousand times the result before this error can reach half a unit in
