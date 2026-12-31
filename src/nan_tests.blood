@@ -1,0 +1,235 @@
+namespace hematite
+
+priv fn alike<T: Element + Copy + std.Storable>(a: T, b: T) -> bool {
+    let x = Element.wide<T>(a)
+    let y = Element.wide<T>(b)
+    x.to_bits() == y.to_bits() || (x.is_nan() && y.is_nan())
+}
+
+// Ordinary values, ties and zeros of both signs, or numbers of any size. `odd` adds infinities, and `holes` NaN.
+priv fn wild_values<T: Element + Copy + std.Storable>(n: u64, mut t: std.Tape, holes: bool) -> Vec<T> {
+    let special: Vec<f64> = [0.0, -0.0, 1e300, -1e300, std.f64.MAX, 1e-310, 3e38, 1e-40, std.f64.INFINITY, std.f64.NEG_INFINITY]
+    let kind = t.pick(4)
+    let odd = t.pick(4) == 0
+    let every = 1 + t.pick(8)
+    let out = Vec.with_capacity<T>(n)
+    for _ in 0..n {
+        let x = if kind == 0 { t.pick(5).to_f64() - 2.0 } else { (t.pick(2001).to_f64() - 1000.0) / 7.0 }
+        if kind == 1 && t.pick(3) == 0 { x = -0.0 }
+        if kind == 2 { x += 1e9 }
+        if odd && t.pick(20) == 0 { x = special[t.pick(special.len())] }
+        if holes && t.pick(every) == 0 { x = std.f64.NAN }
+        out.push(Element.narrow<T>(x))
+    }
+    out
+}
+
+// A view of three axes over `t`, whose shape is [a, b, c]: dense, reversed, with steps and an offset, or permuted.
+priv fn bent<T: Element + Copy + std.Storable>(a: Tensor<T>, layout: u64) -> View<T> fails { Error } {
+    let v = a.view()
+    match layout {
+        0 => v,
+        1 => v.slice(0, Slice { step: -1 })?.slice(2, Slice { step: -1 })?,
+        2 => v.slice(1, Slice { start: .Some(1), step: 2 })?,
+        3 => v.permute([2, 0, 1])?,
+        4 => v.transpose()?,
+        _ => v.slice(2, Slice { start: .Some(1), step: 3 })?.permute([1, 2, 0])?,
+    }
+}
+
+priv fn small_shape(mut t: std.Tape) -> [u64; 3] {
+    if t.pick(12) == 0 { return [t.pick(3), t.pick(3), t.pick(3)] }
+    [1 + t.pick(3), 1 + t.pick(20), 1 + t.pick(40)]
+}
+
+// One group along the axis, by plain indexing. The other two coordinates come from its position in the result.
+priv fn plain_group<T: Element + Copy + std.Storable>(v: View<T>, axis: u64, index: u64) -> Vec<T> fails { Error } {
+    let out: Vec<T> = []
+    let rest: Vec<u64> = []
+    for i in 0..3u64 { if i != axis { rest.push(i) } }
+    let at = [0i64; 3]
+    at[rest[0]] = (index / v.shape()[rest[1]]).to_i64()
+    at[rest[1]] = (index % v.shape()[rest[1]]).to_i64()
+    for i in 0..v.shape()[axis] {
+        at[axis] = i.to_i64()
+        out.push(v.get(at)?)
+    }
+    out
+}
+
+priv fn numbers<T: Element + Copy + std.Storable>(xs: [T]) -> Tensor<T> {
+    let out: Vec<T> = []
+    for x in xs { if !Element.wide<T>(x).is_nan() { out.push(x) } }
+    let n = out.len()
+    Tensor { data: out, dims: [n] }
+}
+
+priv fn plain_extreme<T: Element + Copy + std.Storable>(xs: [T], op: Reduction) -> T {
+    let best = std.f64.NAN
+    for y in xs {
+        let x = Element.wide<T>(y)
+        if x.is_nan() { continue }
+        if best.is_nan() { best = x }
+        best = if op == .Max { best.maximum(x) } else { best.minimum(x) }
+    }
+    Element.narrow<T>(best)
+}
+
+priv fn check_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: u64, ddof: u64) fails { Error } {
+    let i = axis.to_i64()
+    let size = v.shape()[axis]
+    let count = v.shape()[0] * v.shape()[1] * v.shape()[2]
+    let sums = v.nan_reduce_axis(i, .Sum)?
+    let kept = v.nan_reduce_axis(i - 3, .Sum, .Keep)?
+    assert kept.shape()[axis] == 1 && kept.len() == sums.len()
+    if size == 0 {
+        for x in sums.as_slice() { assert Element.wide<T>(x).to_bits() == 0 }
+        if sums.len() != 0 {
+            assert (try v.nan_reduce_axis(i, .Mean)) is .Err(.EmptyReduction)
+            assert (try v.nan_reduce_axis(i, .Min)) is .Err(.EmptyReduction)
+            assert (try v.nan_variance_axis(i)) is .Err(.EmptyReduction)
+        }
+        return
+    }
+    let means = v.nan_reduce_axis(i, .Mean)?
+    let least = v.nan_reduce_axis(i, .Min)?
+    let most = v.nan_reduce_axis(i, .Max)?
+    if ddof >= size && count != 0 {
+        assert (try v.nan_variance_axis(i, ddof)) is .Err(.DegreesOfFreedom)
+        assert (try v.nan_stddev_axis(i, ddof)) is .Err(.DegreesOfFreedom)
+        return
+    }
+    let variances = v.nan_variance_axis(i, ddof)?
+    let deviations = v.nan_stddev_axis(i, ddof, .Keep)?
+    for j in 0..sums.len() {
+        let xs = plain_group(v, axis, j)?
+        let rest = numbers<T>(xs)
+        let r = rest.view()
+        assert alike(least.as_slice()[j], plain_extreme<T>(xs, .Min))
+        assert alike(most.as_slice()[j], plain_extreme<T>(xs, .Max))
+        assert alike(sums.as_slice()[j], r.reduce_axis(0, .Sum)?.as_slice()[0])
+        assert alike(sums.as_slice()[j], kept.as_slice()[j])
+        if rest.is_empty() {
+            assert Element.wide<T>(means.as_slice()[j]).is_nan()
+        } else {
+            assert alike(means.as_slice()[j], r.reduce_axis(0, .Mean)?.as_slice()[0])
+        }
+        if rest.len() <= ddof {
+            assert Element.wide<T>(variances.as_slice()[j]).is_nan() && Element.wide<T>(deviations.as_slice()[j]).is_nan()
+        } else {
+            assert alike(variances.as_slice()[j], r.variance_axis(0, ddof)?.as_slice()[0])
+            assert alike(deviations.as_slice()[j], r.stddev_axis(0, ddof)?.as_slice()[0])
+        }
+    }
+}
+
+priv fn check_groups<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    let shape = small_shape(mut t)
+    let a = Tensor.from_vec<T>(shape, wild_values<T>(shape[0] * shape[1] * shape[2], mut t, true))?
+    check_axis(bent(a, t.pick(6))?, t.pick(3), t.pick(4))?
+}
+
+test "groups without their NaN match the existing reductions of the values that remain" (seed: u64, mut t: std.Tape) {
+    check_groups<f64>(mut t)?
+    check_groups<f32>(mut t)?
+}
+
+priv fn close(x: f64, y: f64, scale: f64) -> bool { alike(x, y) || (x - y).abs() <= 1e-13 * scale }
+
+priv fn check_whole(mut t: std.Tape) fails { Error } {
+    let shape = small_shape(mut t)
+    let a = Tensor.from_vec<f64>(shape, wild_values<f64>(shape[0] * shape[1] * shape[2], mut t, true))?
+    let v = bent(a, t.pick(6))?
+    let filled = v.to_tensor().into_vec()
+    let rest = numbers<f64>(filled)
+    for i in 0..filled.len() { if filled[i].is_nan() { filled[i] = 0.0 } }
+    let zeros = Tensor.from_vec<f64>([filled.len()], move filled)?
+    assert alike(v.nan_sum(), zeros.view().sum())
+    if v.is_empty() {
+        assert (try v.nan_reduce(.Max)) is .Err(.EmptyReduction)
+        assert (try v.nan_stddev()) is .Err(.EmptyReduction)
+        return
+    }
+    assert alike(v.nan_reduce(.Sum)?, v.nan_sum())
+    assert alike(v.nan_reduce(.Min)?, plain_extreme<f64>(v.to_tensor().as_slice(), .Min))
+    assert alike(v.nan_reduce(.Max)?, plain_extreme<f64>(v.to_tensor().as_slice(), .Max))
+    if rest.is_empty() {
+        assert v.nan_reduce(.Mean)?.is_nan() && v.nan_variance()?.is_nan()
+        return
+    }
+    assert alike(v.nan_reduce(.Mean)?, v.nan_sum() / rest.len().to_f64())
+    let variance = rest.view().variance()?
+    assert close(v.nan_variance()?, variance, variance)
+    let deviation = rest.view().stddev()?
+    assert close(v.nan_stddev()?, deviation, deviation)
+}
+
+test "whole arrays skip NaN in every layout" (seed: u64, mut t: std.Tape) { check_whole(mut t)? }
+
+priv fn check_unchanged<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    let shape = [1 + t.pick(3), 1 + t.pick(20), 1 + t.pick(40)]
+    let a = Tensor.from_vec<T>(shape, wild_values<T>(shape[0] * shape[1] * shape[2], mut t, false))?
+    let v = bent(a, t.pick(6))?
+    if v.is_empty() { return }
+    assert alike(v.nan_sum(), v.sum())
+    for op in [Reduction.Sum, Reduction.Mean, Reduction.Min, Reduction.Max] { assert alike(v.nan_reduce(op)?, v.reduce(op)?) }
+    assert alike(v.nan_variance()?, v.variance()?)
+    assert alike(v.nan_stddev()?, v.stddev()?)
+    for axis in 0..3i64 {
+        for op in [Reduction.Sum, Reduction.Mean, Reduction.Min, Reduction.Max] {
+            let want = v.reduce_axis(axis, op)?
+            let got = v.nan_reduce_axis(axis, op)?
+            assert got.shape().to_vec() == want.shape().to_vec()
+            for i in 0..want.len() { assert alike(got.as_slice()[i], want.as_slice()[i]) }
+        }
+        let want = v.variance_axis(axis)?
+        let got = v.nan_variance_axis(axis)?
+        for i in 0..want.len() { assert alike(got.as_slice()[i], want.as_slice()[i]) }
+    }
+}
+
+test "without NaN every bit is that of the existing function" (seed: u64, mut t: std.Tape) {
+    check_unchanged<f64>(mut t)?
+    check_unchanged<f32>(mut t)?
+}
+
+test "nothing but NaN, ddof and infinities" {
+    let nan = std.f64.NAN
+    let inf = std.f64.INFINITY
+    let x = Tensor.from_vec<f64>([3, 4], [nan, 1.0, inf, -0.0, nan, nan, 2.0, nan, nan, 4.0, nan, 0.0])?
+    let v = x.view()
+    assert v.nan_reduce_axis(0, .Sum)?.into_vec() == [0.0, 5.0, inf, 0.0]
+    let means = v.nan_reduce_axis(0, .Mean)?
+    assert means.as_slice()[0].is_nan() && means.as_slice()[1] == 2.5 && means.as_slice()[2] == inf
+    let least = v.nan_reduce_axis(0, .Min)?
+    assert least.as_slice()[0].is_nan() && least.as_slice()[2] == 2.0
+    assert least.as_slice()[3].to_bits() == (-0.0f64).to_bits()
+    let spread = v.nan_variance_axis(0)?
+    assert spread.as_slice()[0].is_nan() && spread.as_slice()[1] == 2.25 && spread.as_slice()[2].is_nan()
+    // Two numbers leave nothing to divide by, but the axis has three places.
+    assert v.nan_variance_axis(0, 2)?.as_slice()[1].is_nan()
+    assert (try v.nan_variance_axis(0, 3)) is .Err(.DegreesOfFreedom { count: 3, ddof: 3 })
+    let none = Tensor.full<f64>([70], nan)?
+    assert none.view().nan_sum().to_bits() == 0
+    assert none.view().nan_reduce(.Min)?.is_nan() && none.view().nan_reduce(.Max)?.is_nan() && none.view().nan_stddev()?.is_nan()
+    let ends = Tensor.from_vec<f64>([3], [inf, nan, inf])?
+    assert ends.view().nan_reduce(.Min)? == inf && ends.view().nan_reduce_axis(0, .Min)?.as_slice()[0] == inf
+    assert Tensor.scalar<f64>(nan).view().nan_sum() == 0.0
+    assert (try v.nan_reduce_axis(2, .Sum)) is .Err(.Axis)
+}
+
+test "sums and spreads next to the largest number skip NaN" {
+    let nan = std.f64.NAN
+    let m = std.f64.MAX
+    // The quick rounding error of the last step is NaN here, although the sum is finite.
+    let x = Tensor.from_vec<f64>([4], [1.4968802321510399e292, 1.4968802321510399e292, nan, -m])?
+    let rest = numbers<f64>(x.as_slice())
+    let want = rest.view().sum()
+    assert want.is_finite()
+    assert x.view().nan_reduce_axis(0, .Sum)?.as_slice()[0].to_bits() == want.to_bits()
+    assert x.view().nan_sum().to_bits() == want.to_bits()
+    // The difference of the numbers overflows, but not their deviation.
+    let ends = Tensor.from_vec<f64>([3], [m, nan, -m])?
+    assert ends.view().nan_stddev_axis(0)?.as_slice()[0] == m && ends.view().nan_stddev()? == m
+    assert ends.view().nan_variance_axis(0)?.as_slice()[0] == std.f64.INFINITY
+}

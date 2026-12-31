@@ -257,6 +257,8 @@ Build a mask from your own booleans with
 |---|---|
 | `m.where(yes, no)?` | A tensor that takes `yes` where the mask is true and `no` elsewhere. All three broadcast. The value not chosen has no effect, even if it is NaN. |
 | `m.any()`, `m.all()`, `m.count_true()` | Summaries over all entries. For an empty mask `any` is false and `all` is true. |
+| `m.any_axis(axis, dims)?`, `m.all_axis(axis, dims)?` | A mask with one entry per group. Pass `.Keep` to retain the axis. For an empty group `any_axis` is false and `all_axis` is true. |
+| `m.count_true_axis(axis, dims)?` | The number of true entries in each group, as `Indices`. |
 | `m.shape()`, `m.get(indices)?`, `m.as_slice()` | Read the shape, one entry or all entries in row-major order. |
 
 ## Selecting and writing
@@ -290,7 +292,7 @@ there are zero groups. Over axis 1 there are two empty groups.
 Compensation reduces lost low-order terms. It cannot guarantee correct
 rounding, prevent overflow of an intermediate sum, or recover from it.
 A finite mean can overflow if its numerator overflows. Opposite
-infinities produce NaN. No operation silently omits NaNs.
+infinities produce NaN. Only the functions whose names start with `nan_` leave NaN out.
 
 `v.sum()`, `v.reduce(.Sum)?` and `v.reduce(.Mean)?` add the values in 16 separate lanes, which is much faster than one after the other.
 With fewer than 64 values they add in order with compensation.
@@ -304,6 +306,39 @@ With fewer than 64 values they add in order with compensation.
   completely: with a million values, the absolute sum must be several thousand times the result before this error can reach half a unit in
   the last digit of an f32.
   For such data, use `v.convert<f32, f64>().view().sum()`, which is compensated.
+
+### Without NaN
+
+Put `nan_` before the name to leave NaN out. The arguments stay the same.
+
+| Operation | As |
+|---|---|
+| `v.nan_sum()` | `sum` |
+| `v.nan_reduce(op)?`, `v.nan_reduce_axis(axis, op, dims)?` | `reduce`, `reduce_axis` |
+| `v.nan_variance(ddof)?`, `v.nan_stddev(ddof)?` | `variance`, `stddev` |
+| `v.nan_variance_axis(axis, ddof, dims)?`, `v.nan_stddev_axis(axis, ddof, dims)?` | `variance_axis`, `stddev_axis` |
+
+- **Nothing but NaN.** A sum is +0. A mean, minimum, maximum, variance or standard deviation is NaN. This is not an error, so one empty column does not
+  hide the results of the others. NumPy gives the same numbers, with a warning for all but the sum.
+- **Empty groups** follow the function without `nan_`: a sum is +0, and the others return `.EmptyReduction`.
+- **The divisor** is the count of numbers in the group minus `ddof`. If that is zero or less, the result is NaN. If `ddof` is not smaller than the group itself,
+  NaN included, the call returns `.DegreesOfFreedom`, as `variance` does.
+- **Infinities** are not left out. A variance with an infinity is NaN, and so is a sum of opposite infinities.
+- **Bits.** Without a NaN in the array, every result has the bits of the function without `nan_`. With NaN, each group along an axis has the bits that
+  `reduce_axis`, `variance_axis` or `stddev_axis` give for the numbers that remain, in both types. Over a whole array a NaN keeps its place in the lanes, so
+  `nan_sum()` has the bits of `sum()` after each NaN became zero. This can differ in the last digit from `sum()` over the numbers that remain. The same
+  holds for the whole mean, variance and standard deviation.
+
+### Products
+
+`v.product()` multiplies all values, and `v.product_axis(axis, dims)?` those of each group. An empty product is 1.
+
+- **Order and rounding.** Values are multiplied one after the other in logical order, in f64 for both types, and an f32 result is rounded once at the end.
+  Each step rounds once, so for n values the relative error is at most about n × 1.1e-16, plus the rounding to f32. Both functions give the same bits for the
+  same values.
+- **Range.** Only the finished product can overflow or underflow, not a step before it. The product of 1e200, 1e200 and 1e-300 is 1e100, where NumPy gives
+  infinity. If no step leaves the range of f64, the result has the bits of a plain loop.
+- **Special values.** NaN propagates, and zero times infinity is NaN. A zero makes any finite product zero, with the sign that the factors give it.
 
 ### Reductions on several threads
 

@@ -108,7 +108,20 @@ def operators():
     b = np.array([[2., 3.], [4., 5.]])
     x, y = np.array([-2., 1.]), np.array([2., 5.])
     m = np.array([True, False])
+    w = np.array([2., np.nan, 5.])
+    n = np.array([[True, False], [True, True]])
     return {
+        "np.nansum(w)": np.nansum(w),
+        "np.nanmean(w)": np.nanmean(w),
+        "np.nanmin(w)": np.nanmin(w),
+        "np.nanmax(w)": np.nanmax(w),
+        "np.nanvar(w)": np.nanvar(w),
+        "np.nanstd(w)": np.nanstd(w),
+        "np.prod(a)": np.prod(a),
+        "np.prod(a, axis=0)": np.prod(a, axis=0),
+        "np.any(n, axis=0)": np.any(n, axis=0),
+        "np.all(n, axis=0)": np.all(n, axis=0),
+        "np.count_nonzero(n, axis=0)": np.count_nonzero(n, axis=0),
         "a + b": a + b,
         "np.isin(x, y)": np.isin(x, y),
         "np.intersect1d(x, y)": np.intersect1d(x, y),
@@ -143,6 +156,8 @@ BINDINGS = {
     "a": "t.view()", "b": "u.view()", "x": "p.view()", "y": "q.view()",
     "c": "p.view().expand_dims(1)?", "s": "scalar.view()", "z": "special.view()",
     "m": "hematite.Mask.from_vec([2], [true, false])?",
+    "gaps": "hematite.Tensor.from_vec<f64>([3], [2.0, std.f64.NAN, 5.0])?", "w": "gaps.view()",
+    "n": "hematite.Mask.from_vec([2, 2], [true, false, true, true])?",
     "values": "[-2.0f64, 1.0f64]",
     "rng": "std.rand.seeded(7)",
 }
@@ -164,7 +179,7 @@ def assertions(name, expected):
     checks = [f"assert got.shape() == {list(expected.shape)}"]
     if name.startswith("random."):
         checks.append(f"assert got.view().is_finite().all() == {str(np.isfinite(expected).all()).lower()}")
-    elif expected.dtype == bool:
+    elif expected.dtype == bool or "count" in name:
         checks.append(f"assert got.as_slice() == {str(expected.ravel().tolist()).lower()}")
     else:
         source = "got.to_tensor()" if name in VIEWS else "got"

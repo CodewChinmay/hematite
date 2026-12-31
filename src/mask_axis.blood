@@ -1,0 +1,94 @@
+namespace hematite
+
+// A mask is dense: `outer` blocks of `size` rows, and each row holds one entry of `inner` neighbouring groups.
+priv struct MaskGroups {
+    shape: Vec<u64>
+    outer: u64
+    size: u64
+    inner: u64
+}
+
+priv fn mask_groups(m: Mask, axis: i64, dims: Dimensions) -> MaskGroups fails { Error } {
+    let i = axis_index(axis, m.dims.len())?
+    let outer = volume(m.dims[0..i])?
+    let inner = volume(m.dims[i + 1..])?
+    let shape = m.dims.clone()
+    let size = shape[i]
+    if dims == .Keep { shape[i] = 1 } else { let _ = shape.remove(i) ?? 0 }
+    let _ = volume(shape)?
+    MaskGroups { shape, outer, size, inner }
+}
+
+priv fn holds(xs: [bool], wanted: bool) -> bool {
+    for x in xs { if x == wanted { return true } }
+    false
+}
+
+priv fn mark(mut to: [u8], row: [bool], wanted: bool) {
+    for k in 0..row.len() { to[k] = to[k] | (if row[k] == wanted { 1 } else { 0 }) }
+}
+
+priv fn add_bools(mut to: [u8], row: [bool]) {
+    for k in 0..row.len() { to[k] = to[k].wrapping_add(if row[k] { 1 } else { 0 }) }
+}
+
+// True where a group holds `wanted`, or the opposite of that.
+priv fn search_axis(m: Mask, axis: i64, dims: Dimensions, wanted: bool) -> Mask fails { Error } {
+    let g = mask_groups(m, axis, dims)?
+    let groups = g.outer * g.inner
+    let out = Vec.with_capacity<bool>(groups)
+    // Without groups, `size` can be any number.
+    if groups == 0 { return Mask { dims: g.shape, data: out } }
+    let xs = m.data.view_of()
+    if g.inner == 1 {
+        for i in 0..g.outer { out.push(holds(xs[i * g.size..(i + 1) * g.size], wanted) == wanted) }
+        return Mask { dims: g.shape, data: out }
+    }
+    // The compiler turns loops over bytes into vectors, but not those over bool.
+    let found = Vec.filled(groups, 0u8)
+    for i in 0..g.outer {
+        for j in 0..g.size {
+            let from = (i * g.size + j) * g.inner
+            mark(mut found.slice_mut(i * g.inner, (i + 1) * g.inner), xs[from..from + g.inner], wanted)
+        }
+    }
+    for x in found { out.push((x != 0) == wanted) }
+    Mask { dims: g.shape, data: out }
+}
+
+/// True for each group along a signed axis with at least one true entry. False for an empty group.
+pub fn Mask.any_axis(m: Mask, axis: i64, dims: Dimensions = .Drop) -> Mask fails { Error } { search_axis(m, axis, dims, true)? }
+
+/// True for each group along a signed axis without a false entry. True for an empty group.
+pub fn Mask.all_axis(m: Mask, axis: i64, dims: Dimensions = .Drop) -> Mask fails { Error } { search_axis(m, axis, dims, false)? }
+
+/// Number of true entries in each group along a signed axis.
+pub fn Mask.count_true_axis(m: Mask, axis: i64, dims: Dimensions = .Drop) -> Indices fails { Error } {
+    let g = mask_groups(m, axis, dims)?
+    let out = Vec.filled(g.outer * g.inner, 0u64)
+    if out.is_empty() { return Indices { data: out, dims: g.shape } }
+    let xs = m.data.view_of()
+    let few = Vec.filled(g.inner, 0u8)
+    for i in 0..g.outer {
+        let block = i * g.size * g.inner
+        if g.inner == 1 {
+            out[i] = count_bools(xs[block..block + g.size])
+            continue
+        }
+        let j: u64 = 0
+        while j < g.size {
+            // At most 255 rows at a time, so that the compiler can count in single bytes.
+            let stop = std.num.min(j + 255, g.size)
+            while j < stop {
+                let from = block + j * g.inner
+                add_bools(mut few.view_of_mut(), xs[from..from + g.inner])
+                j += 1
+            }
+            for k in 0..g.inner {
+                out[i * g.inner + k] += few[k].to_u64()
+                few[k] = 0
+            }
+        }
+    }
+    Indices { data: out, dims: g.shape }
+}

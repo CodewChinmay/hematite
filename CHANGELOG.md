@@ -39,6 +39,11 @@
 - New: `unique`, `unique_counts`, `intersect1d`, `union1d`, `setdiff1d` and `isin`, with the rules of NumPy for NaN. New: `histogram` with a number of bins and
   an optional range, and `histogram_edges` with your own edges. On an Apple M4 with 1,048,576 values they take less time than NumPy 2.6.0, except `isin` with ten
   values to find or fewer. See [the API](docs/API.md#unique-values-and-sets).
+- New: `nan_sum`, `nan_reduce`, `nan_variance` and `nan_stddev` leave NaN out, like `np.nansum`, `np.nanmean`, `np.nanmin`, `np.nanmax`, `np.nanvar` and `np.nanstd`.
+  The last three also work along an axis, as `nan_reduce_axis`, `nan_variance_axis` and `nan_stddev_axis`. Without NaN they give the bits of the functions
+  without `nan_`. See [the API](docs/API.md#without-nan).
+- New: `product` and `product_axis`, like `np.prod`. Only the result can overflow or underflow, not a step before it.
+- New: `any_axis`, `all_axis` and `count_true_axis` for masks.
 
 ## v0.5.1 · Faster math
 

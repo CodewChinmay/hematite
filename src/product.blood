@@ -1,0 +1,177 @@
+namespace hematite
+
+// A product is mantissa * 2^exponent. The mantissa is a product of factors from 1 to 2 in size and is split again
+// before it can overflow, so only the finished result can overflow or underflow. A factor 0, infinity or NaN stays
+// as it is and follows the usual rules. Powers of two are exact, so in range these are the bits of a plain product.
+@derive(Copy)
+priv struct Scaled {
+    mantissa: f64
+    exponent: i64
+}
+
+// Fewer than 1024 factors below 2.
+const SPLIT: u64 = 512
+
+@inline(always)
+priv fn exponent_bits(x: f64) -> u64 { (x.to_bits() >> 52) & 2047 }
+
+@inline(always)
+priv fn split(x: f64) -> Scaled {
+    let e = exponent_bits(x)
+    if e == 0 && x != 0.0 {
+        // Subnormal. 2^64 makes it normal.
+        let y = x * 18446744073709551616.0
+        return Scaled { mantissa: unit_mantissa(y), exponent: exponent_bits(y).to_i64() - 1087 }
+    }
+    if e == 0 || e == 2047 { return Scaled { mantissa: x, exponent: 0 } }
+    Scaled { mantissa: unit_mantissa(x), exponent: e.to_i64() - 1023 }
+}
+
+@inline(always)
+priv fn unit_mantissa(x: f64) -> f64 { std.f64.from_bits((x.to_bits() & 0x800FFFFFFFFFFFFF) | 0x3FF0000000000000) }
+
+priv fn unscaled(p: Scaled) -> f64 {
+    let s = split(p.mantissa)
+    let e = s.exponent + p.exponent
+    if s.mantissa == 0.0 || !s.mantissa.is_finite() { return s.mantissa }
+    if e > 1023 { return s.mantissa * std.f64.INFINITY }
+    if e < -1100 { return s.mantissa * 0.0 }
+    // The first power is exact, so a subnormal result is rounded once.
+    if e < -1022 { return s.mantissa * std.f64.from_bits(1 << 52) * std.f64.from_bits((e + 1022 + 1023).to_u64() << 52) }
+    s.mantissa * std.f64.from_bits((e + 1023).to_u64() << 52)
+}
+
+@inline(always)
+priv fn multiply_by(mut p: Scaled, x: f64) {
+    let s = split(x)
+    p.mantissa *= s.mantissa
+    p.exponent += s.exponent
+}
+
+@inline(always)
+priv fn resplit(p: Scaled) -> Scaled {
+    let s = split(p.mantissa)
+    Scaled { mantissa: s.mantissa, exponent: s.exponent + p.exponent }
+}
+
+priv fn row_product<T: Element + Copy + std.Storable>(r: Row<T>, size: u64, start: Scaled) -> Scaled {
+    let p = start
+    let i: u64 = 0
+    while i < size {
+        p = resplit(p)
+        let stop = std.num.min(i + SPLIT, size)
+        while i < stop {
+            multiply_by(mut p, Element.wide<T>(scalar(r, i)))
+            i += 1
+        }
+    }
+    p
+}
+
+// split for four products that are normal, zero, infinite or NaN.
+@inline(always)
+priv fn split_four(p: simd<f64, 4>) -> (simd<f64, 4>, simd<u64, 4>) {
+    let a = p.to_array()
+    let m = std.simd.f64x4.from_array([unit_mantissa(a[0]), unit_mantissa(a[1]), unit_mantissa(a[2]), unit_mantissa(a[3])])
+    let e = std.simd.u64x4.from_array([exponent_bits(a[0]), exponent_bits(a[1]), exponent_bits(a[2]), exponent_bits(a[3])])
+    let normal = is_normal(p)
+    (std.simd.f64x4.select(normal, m, p), std.simd.u64x4.select(normal, e, std.simd.u64x4.splat(1023)))
+}
+
+@inline(always)
+priv fn is_normal(p: simd<f64, 4>) -> simd<bool, 4> {
+    let size = std.simd.f64x4.abs(p)
+    (size >= std.simd.f64x4.splat(std.f64.from_bits(1 << 52))) & (size <= std.simd.f64x4.splat(std.f64.MAX))
+}
+
+// The same product for 16 groups. A few rows at a time are multiplied as they are, and then the products are split.
+// Six f32 values between 2^-149 and 2^128 cannot leave the range of f64. For f64 the sizes are checked, and rows
+// that did leave it are multiplied again with every factor split.
+priv fn sixteen_products<T: Element + Copy + std.Storable>(v: View<T>, s: Sixteen) -> [f64; 16] {
+    let double = Element.size<T>() == 8
+    let rows: u64 = if double { 32 } else { 6 }
+    let one = std.simd.f64x4.splat(1.0)
+    let zero = std.simd.f64x4.splat(0.0)
+    let p = [one; 4]
+    let bits = [std.simd.u64x4.splat(0); 4]
+    let total = [0i64; 16]
+    let parts: i64 = 0
+    let i: u64 = 0
+    while i < s.size {
+        let stop = std.num.min(i + rows, s.size)
+        let q = p
+        let least = [one; 4]
+        let most = [one; 4]
+        for r in i..stop {
+            let xs = across(v, s, r)
+            for k in 0..4 {
+                q[k] = q[k] * xs[k]
+                if double {
+                    let size = std.simd.f64x4.abs(q[k])
+                    least[k] = std.simd.f64x4.min(size, least[k])
+                    most[k] = std.simd.f64x4.max(size, most[k])
+                }
+            }
+        }
+        if double {
+            for k in 0..4 {
+                // A product that is already zero, infinite or NaN has no digits to lose. A new NaN fails the last test.
+                let fine = (is_normal(least[k]) & is_normal(most[k]) & (q[k] == q[k])) | (p[k] == zero) | (p[k] - p[k] != zero)
+                if std.simd.boolx4.all(fine) { continue }
+                let a = p[k].to_array()
+                for l in 0..4 {
+                    let c = 4 * k + l
+                    let r = Row { data: v.data, base: s.at[c] + s.stride * i.to_i64(), step: s.stride }
+                    let part = row_product(r, stop - i, Scaled { mantissa: a[l], exponent: 0 })
+                    a[l] = part.mantissa
+                    total[c] += part.exponent
+                }
+                q[k] = std.simd.f64x4.from_array(a)
+            }
+        }
+        for k in 0..4 {
+            let (m, e) = split_four(q[k])
+            p[k] = m
+            bits[k] = std.simd.u64x4.wrapping_add(bits[k], e)
+        }
+        parts += 1
+        i = stop
+    }
+    let out = [0.0f64; 16]
+    for c in 0..16 {
+        let e = std.simd.u64x4.to_array(bits[c / 4])[c % 4].to_i64() - 1023 * parts
+        out[c] = unscaled(Scaled { mantissa: lane(p, c), exponent: total[c] + e })
+    }
+    out
+}
+
+/// Product of all values in logical order, in f64 and rounded once to the element type. Only the result can overflow or
+/// underflow, not a step before it. NaN propagates, and an empty array gives 1.
+pub fn View.product<T: Element + Copy + std.Storable>(v: View<T>) -> T {
+    let p = Scaled { mantissa: 1.0, exponent: 0 }
+    if v.is_empty() { return Element.narrow<T>(1.0) }
+    if v.is_contiguous() {
+        p = row_product(Row { data: v.data, base: v.layout.base, step: 1 }, v.len(), p)
+    } else {
+        let width = v.shape()[v.rank() - 1]
+        for i in 0..v.len() / width { p = row_product(row_in_order(v, i), width, p) }
+    }
+    Element.narrow<T>(unscaled(p))
+}
+
+/// Product of each group along a signed axis, with the bits of product() on the group. An empty group gives 1.
+pub fn View.product_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, dims: Dimensions = .Drop) -> Tensor<T> fails { Error } {
+    let g = groups(v, axis, dims)?
+    let data = Vec.with_capacity<T>(g.count)
+    while data.len() < g.count {
+        let first = data.len()
+        let count = std.num.min(16, g.count - first)
+        if count >= 4 {
+            for x in sixteen_products(v, sixteen_groups(v, g, first))[0..count] { data.push(Element.narrow<T>(x)) }
+        } else {
+            let r = Row { data: v.data, base: group_at(g, v, first).base, step: g.stride }
+            data.push(Element.narrow<T>(unscaled(row_product(r, g.size, Scaled { mantissa: 1.0, exponent: 0 }))))
+        }
+    }
+    Tensor { data, dims: g.shape }
+}

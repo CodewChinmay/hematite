@@ -131,6 +131,9 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 | – | `np.union1d(x, y)` | `x.union1d(y)` | Sorted. At most one NaN. |
 | – | `np.setdiff1d(x, y)` | `x.setdiff1d(y)` | Sorted. Keeps a NaN of `x`. |
 | 17 | `np.any(m)` | `m.any()` | Whole mask. False when empty. |
+| – | `np.any(n, axis=0)` | `n.any_axis(0)?` | Returns a Mask. False for an empty group. |
+| – | `np.all(n, axis=0)` | `n.all_axis(0)?` | Returns a Mask. True for an empty group. |
+| – | `np.count_nonzero(n, axis=0)` | `n.count_true_axis(0)?` | Masks only. Returns `Indices`, whole numbers. |
 | 22 | `np.isnan(z)` | `z.is_nan()` | Returns a Mask. |
 | 25 | `np.all(m)` | `m.all()` | Whole mask. True when empty. |
 | 31 | `np.where(m, x, y)` | `m.where(x, y)?` | Three inputs only. All broadcast. |
@@ -150,6 +153,8 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 | Rank | NumPy | Hematite | Differences and limits |
 |---:|---|---|---|
 | 8 | `np.sum(a)` | `a.sum()` | Compensated in f64. f32 adds in f64. Empty sum is +0. |
+| – | `np.prod(a)` | `a.product()` | In logical order, in f64. Only the result can overflow or underflow. Empty product is 1. |
+| – | `np.prod(a, axis=0)` | `a.product_axis(0)?` | As `product`. |
 | 20 | `np.max(a)` | `a.reduce(.Max)?` | NaN propagates. Prefers +0. Empty input gives an error. |
 | 21 | `np.mean(a)` | `a.reduce(.Mean)?` | As `sum`. Empty input gives an error instead of a warning and NaN. |
 | – | `np.histogram(a, 3)[1]` | `a.histogram(3)?.edges` | `.counts` holds the counts. With your own edges, `histogram_edges`. |
@@ -161,6 +166,12 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 | 83 | `np.median(a)` | `a.median()?` | Whole array. Use `quantile_axis(axis, 0.5)` for one axis. NaN propagates. Empty input gives an error. |
 | 87 | `np.cov(b, rowvar=False)` | `b.covariance()?` | Variables are columns. NumPy defaults to rows. Both divide by n minus one. |
 | 92 | `np.var(a)` | `a.variance()?` | Divides by n. Pass 1 for n minus one. NaNs propagate. |
+| – | `np.nansum(w)` | `w.nan_sum()` | Only NaN gives +0. For one axis, `nan_reduce_axis(axis, .Sum)`. |
+| – | `np.nanmean(w)` | `w.nan_reduce(.Mean)?` | Only NaN gives NaN, without a warning. Empty input gives an error. |
+| – | `np.nanmin(w)` | `w.nan_reduce(.Min)?` | As `nanmean`. Prefers -0. |
+| – | `np.nanmax(w)` | `w.nan_reduce(.Max)?` | As `nanmean`. Prefers +0. |
+| – | `np.nanvar(w)` | `w.nan_variance()?` | Divides by the count of numbers. Pass 1 for one less. For one axis, `nan_variance_axis`. |
+| – | `np.nanstd(w)` | `w.nan_stddev()?` | As `nanvar`. For one axis, `nan_stddev_axis`. |
 | 96 | `np.percentile(a, 25)` | `a.quantile(0.25)?` | Fractions from 0 to 1, as `np.quantile`. The default linear method only. |
 
 ## Products and linear algebra
