@@ -241,7 +241,7 @@ pub impl Element for f32 {
         } else {
             let text = ""
             std.text.push_f32_shortest(mut text, x)
-            out.push(std.text.strip_suffix(text, ".0") catch { _ => text })
+            out.push(if text.ends_with(".0") { text[0..text.len() - 2] } else { text })
         }
     }
     fn values(xs: [f32]) -> Values { .Single(xs) }

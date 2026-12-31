@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- New: `Tensor.from_text<f64>(text)?` reads a table of numbers such as a CSV file into a matrix, like `np.loadtxt`, and `v.to_text()?` writes one, like
+  `np.savetxt`. You choose the separator and the number of lines to skip. Written numbers read back to the same bits. Errors name the line and the
+  column. On an Apple M4, reading takes between a fifth and a third of NumPy's time. See [the API](docs/API.md#tables-as-text). `hematite.Error`
+  has three new variants: `TextNumber`, `TextColumns` and `TextSeparator`.
+- New: `.npz` files, NumPy's archive of several arrays. `to_npz` writes one that `np.load` opens. `from_npz` reads all arrays, `Tensor.from_npz` reads one by name, and
+  `npz_names` lists them. Files from `np.savez` and `np.savez_compressed` can be read, in f32 and f64. See [the API](docs/API.md#several-arrays-in-one-file).
+  `hematite.Error` has three new variants: `InvalidNpz`, `UnsupportedNpz` and `UnknownName`.
 - New: `a.allclose(b)?` compares two arrays with a relative and an absolute tolerance, like `np.allclose`. By [@CodewChinmay](https://github.com/CodewChinmay).
 - New: `median`, `quantile` and `quantile_axis`, like `np.median` and `np.quantile`. Infinities count as ordinary values.
   By [@Nitjsefnie](https://github.com/Nitjsefnie).

@@ -2207,3 +2207,82 @@ rounds each product. Dot products in f32 add in f64, which costs time and keeps 
 Generated tests compare random texts, sizes from 0 to 3 and layouts with plain loops over every letter, in both types: transposed, reversed, spaced and repeated
 values, offsets, NaN and infinities. Dot products are compared with `sum()` of the products, bit for bit. 4,096 seeds passed. `validation/einsum.py` compares 3,000 cases
 with NumPy, half of them exactly, and 16 refused texts. We planted eleven faults, and each made a test fail. Four of them did not at first, and got a test of their own.
+
+## NPZ files (#144)
+
+`to_npz`, `from_npz`, `Tensor.from_npz` and `npz_names` read and write the bytes of NumPy's archive of several arrays. **No existing result changed.**
+
+### Decisions
+
+- **Blood's standard library unpacks.** It has inflate and CRC-32, so files from `np.savez_compressed` can be read without a new dependency. We write files
+  without compression, as `np.savez` does.
+- **Sizes come from the directory at the end.** NumPy 2.6.0 sets both sizes in front of a file to `0xffffffff` and puts the real ones in a zip64 field. When it writes
+  to a stream they are zero, and the real ones follow the data. The directory has them in every case. The header in front of a file must repeat its name and compression.
+- **zip64 is read but not written.** Python writes these records for large files and for more than 65,535 files. `to_npz` refuses such a file.
+- **One array by name.** The structure of the whole archive is checked, but only the values of that array are read. An array of integers beside it does no harm.
+- **Stricter than Python.** We refuse bytes in front of or behind the archive, repeated names, and files that share bytes. Shared bytes would let a small file
+  unpack to a huge one.
+- **Memory for compressed arrays.** Two bits give at most 258 bytes, so a claimed size above 1,032 times the data is refused. Then the first 65,545 bytes are unpacked,
+  and the shape in them must fit the claimed size. The buffer grows with the bytes that are there, and never starts at the claimed size.
+
+### Memory
+
+Peak memory of the test program, on an Apple M4:
+
+| File | Bytes | Result | Peak |
+|---|---:|---|---:|
+| An array of two values | 182 | read | 4 MB |
+| 200 MB of zeros behind the header of two values | 194,598 | refused | 4 MB |
+| A header for 200 MB, but data for 1 MB | 1,177 | refused | 4 MB |
+| The same with random data, so that the claimed size is possible | 300,309 | refused | 5 MB |
+| An honest array of 200 MB of zeros | 194,594 | read | 672 MB |
+
+The last row holds the unpacked bytes and the array at the same time, and the buffer doubles while it grows. We did not try to lower it.
+
+### Tests
+
+The library tests cut three files at every byte, and change every byte of three files in five ways. A changed file gives an error or the same array. Other tests build
+archives with wrong sizes, offsets, checksums, flags and shared bytes, and damage files at random. `validation/files.py` exchanges files with NumPy 2.6.0 both ways: stored,
+compressed, written to a stream, and with zip64 records. We planted 17 faults. The first tests missed two: a wrong number of files, and a wrong name in front of a file.
+Both now have a test.
+
+## Tables as text (#149)
+
+`Tensor.from_text` and `to_text` read and write tables of numbers in memory. **No existing result changed.** There is no new dependency.
+
+### Decisions
+
+- **Blood's standard library parses and prints the numbers.** `parse_f32_bytes` rounds the decimal text once. NumPy 2.6.0 parses f64 and then converts, which
+  gives the wrong neighbour for `1.000000059604644775390625000001`. `validation/files.py` checks 1,500 decimals around the middle of two f32 values with exact arithmetic.
+- **`#` starts a comment**, as in `np.loadtxt`. `np.savetxt` writes its header that way, so those files can be read without `skip_rows`.
+- **An empty text gives `[0, 0]`** and no error. NumPy warns and gives `(0, 1)` with `ndmin=2`. A log without entries is no mistake, and no number of columns is known.
+- **A space as separator means any run of blanks**, like the default of `np.loadtxt`. With `delimiter=" "` NumPy refuses two spaces in a row, which aligned columns have.
+- **More lenient than NumPy in two places.** Lines with only spaces count as blank, and a byte order mark is skipped. NumPy refuses both. A lone CR is no line end, so
+  such a file gives an error instead of wrong rows.
+- **`to_text` returns a `str`**, which can be printed and is accepted wherever bytes are read.
+- **The array grows with the values that were read.** Rows times columns is never guessed: one line of a million columns before a million blank lines would ask for 10^12 values.
+
+### Time
+
+100,000 rows of 10 normal numbers. Median milliseconds of 9 samples on an Apple M4 with Blood 0.0.28 and NumPy 2.6.0, both from and to memory. NumPy reads from a
+`StringIO` or a list of lines, whichever is faster, and writes with the 9 or 17 digits that keep every bit. Run
+`blood build --release benchmarks.text.main -o build/text`, then `python benchmarks/text.py`.
+
+| Text | Type | Read | `np.loadtxt` | Write | `np.savetxt` |
+|---|---|---:|---:|---:|---:|
+| All digits of f64 | f32 | 24.9 | 131.2 | 28.8 | 184.1 |
+| All digits of f64 | f64 | 24.0 | 132.5 | 25.9 | 309.4 |
+| 4 decimals | f32 | 13.0 | 39.3 | 26.6 | 184.1 |
+| 4 decimals | f64 | 12.3 | 39.4 | 26.0 | 280.9 |
+
+### Hostile input
+
+Texts of 10 MB took at most 0.15 s in a debug build: one number of 10 million digits, a long tie in f32 and f64, only separators, only spaces, only line ends, and
+a second line with 10 million fields. Memory stayed at three times the text, which the test program reads whole. Five million values took 211 MB with the array,
+its NPY bytes and its text at the same time.
+
+### Tests
+
+Generated arrays of random bits, whole numbers and short decimals go through text and back, with five separators, both line ends, and transposed or reversed views.
+Random bytes give an array or an error whose position lies in the text. All 256 separators are tried. `validation/files.py` reads 200 files of `np.savetxt`, lets NumPy read
+what we write, checks that no shorter digits exist, and compares 20,000 random texts with `np.loadtxt`: the same values, or a refusal from both.

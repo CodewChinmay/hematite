@@ -114,12 +114,31 @@ test "join rows" {
     assert c.as_slice() == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
 }
 
+test "read and write a table as text" {
+    let x = hematite.Tensor.from_text<f64>("height,weight\n1.5,60\n1.8,75.5\n", ',', 1)?
+    assert x.shape() == [2, 2]
+    assert x.as_slice() == [1.5, 60.0, 1.8, 75.5]
+    assert x.view().to_text()? == "1.5,60\n1.8,75.5\n"
+}
+
 test "exchange a NumPy file" {
     let x = hematite.Tensor.from_vec<f64>([2, 2], [1.0, 2.0, 3.0, 4.0])?
     let bytes = x.view().transpose()?.to_npy()?
     let y = hematite.Tensor.from_npy<f64>(bytes)?
     assert y.shape() == [2, 2]
     assert y.as_slice() == [1.0, 3.0, 2.0, 4.0]
+}
+
+// The same calls as in docs/API.md, under "Several arrays in one file".
+test "exchange several arrays in one NumPy file" {
+    let arrays: Vec<hematite.NamedTensor<f64>> = [
+        hematite.NamedTensor { name: "x", value: hematite.Tensor.ones<f64>([2, 3])? }
+        hematite.NamedTensor { name: "y", value: hematite.Tensor.zeros<f64>([2])? }
+    ]
+    let bytes = hematite.to_npz(arrays)?
+    assert hematite.npz_names(bytes)? == ["x", "y"]
+    assert hematite.from_npz<f64>(bytes)?[1].value.shape() == [2]
+    assert hematite.Tensor.from_npz<f64>(bytes, "x")?.shape() == [2, 3]
 }
 
 test "row probabilities" {
