@@ -12,13 +12,27 @@ priv fn log_mantissa(t: u64) -> f64 {
     std.f64.from_bits((t & 0x000fffffffffffff) + 0x3fe6000000000000)
 }
 
+// x = 2^n * m for a positive normal x.
+@derive(Copy)
+priv struct LogParts {
+    n: simd<f64, 4>
+    m: simd<f64, 4>
+}
+
 @inline(always)
-priv fn log_four<T: Element>(x: simd<f64, 4>) -> simd<f64, 4> {
+priv fn log_parts(x: simd<f64, 4>) -> LogParts {
     let a = x.to_array()
     let t = [log_shift(a[0]), log_shift(a[1]), log_shift(a[2]), log_shift(a[3])]
     let m = std.simd.f64x4.from_array([log_mantissa(t[0]), log_mantissa(t[1]), log_mantissa(t[2]), log_mantissa(t[3])])
     let n = std.simd.f64x4.from_array([(t[0] >> 52).to_f64(), (t[1] >> 52).to_f64(),
         (t[2] >> 52).to_f64(), (t[3] >> 52).to_f64()]) - wide_constant(1023.0)
+    LogParts { n, m }
+}
+
+// log(x) + extra, for a small extra.
+@inline(always)
+priv fn log_core(x: simd<f64, 4>, extra: simd<f64, 4>) -> simd<f64, 4> {
+    let LogParts { n, m } = log_parts(x)
     let r = m - wide_constant(1.0)
     let z = r * r
 
@@ -48,38 +62,55 @@ priv fn log_four<T: Element>(x: simd<f64, 4>) -> simd<f64, 4> {
     // n times the high part is exact. Recover the rounding error of its sum with r.
     let large = n * wide_constant(0.6931471803691238)
     let hi = large + r
-    let lo = (large - hi) + r
+    let lo = ((large - hi) + r) + extra
     let residual = std.simd.f64x4.fma(n, wide_constant(1.9082149292705877e-10), lo)
     let cubic = std.simd.f64x4.fma(z * r, q, residual)
-    let y = hi + std.simd.f64x4.fma(wide_constant(-0.5) * r, r, cubic)
-    let minimum = if Element.size<T>() == 4 { 1.1754943508222875e-38f64 } else { 2.2250738585072014e-308 }
-    if std.simd.boolx4.all(x >= wide_constant(minimum)) && std.simd.boolx4.all(x < wide_constant(std.f64.INFINITY)) { return y }
-    let out = y.to_array()
-    for i in 0..4 {
-        if !(a[i] >= minimum && a[i] < std.f64.INFINITY) { out[i] = a[i].ln() }
-    }
-    std.simd.f64x4.from_array(out)
+    hi + std.simd.f64x4.fma(wide_constant(-0.5) * r, r, cubic)
 }
 
-priv fn log_one<T: Element>(x: f64) -> f64 { log_four<T>(wide_constant(x)).to_array()[0] }
-
-priv fn log_dense<T: Element + Copy + std.Storable>(xs: [T], mut dst: [T]) {
-    let i: u64 = 0
-    while xs.len() - i >= 4 {
-        let y = log_four<T>(Element.four<T>(xs, i)).to_array()
-        for j in 0..4 { dst[i+j] = Element.narrow<T>(y[j]) }
-        i += 4
-    }
-    while i < xs.len() {
-        dst[i] = Element.narrow<T>(log_one<T>(Element.wide<T>(xs[i])))
-        i += 1
-    }
+// log(x) + extra with a relative error near 2^-41, enough for a result rounded to f32.
+@inline(always)
+priv fn log_short(x: simd<f64, 4>, extra: simd<f64, 4>) -> simd<f64, 4> {
+    let LogParts { n, m } = log_parts(x)
+    let s = (m - wide_constant(1.0)) / (m + wide_constant(1.0))
+    let z = s * s
+    // (atanh(s) / s - 1) / z
+    let p = wide_constant(0.09783599303099084)
+    p = std.simd.f64x4.fma(p, z, wide_constant(0.11090001961670601))
+    p = std.simd.f64x4.fma(p, z, wide_constant(0.14285974619613034))
+    p = std.simd.f64x4.fma(p, z, wide_constant(0.19999998880530345))
+    p = std.simd.f64x4.fma(p, z, wide_constant(0.333333333341016))
+    let d = s + s
+    std.simd.f64x4.fma(n, wide_constant(0.6931471805599453), std.simd.f64x4.fma(d * z, p, d)) + extra
 }
 
-priv fn log_write<T: Element + Copy + std.Storable>(v: View<T>, mut dst: [T]) {
-    if v.as_slice() is .Some(xs) {
-        log_dense(xs, mut dst)
-    } else {
-        for i in 0..v.len() { dst[i] = Element.narrow<T>(log_one<T>(Element.wide<T>(flat(v, i)))) }
+@derive(Copy)
+priv struct Log {}
+
+priv impl Curve for Log {
+    @inline(always)
+    fn four(k: Log, x: simd<f64, 4>) -> Lanes {
+        let y = log_core(x, wide_constant(-0.0))
+        Lanes { y, usual: (x >= wide_constant(2.2250738585072014e-308)) & (x < wide_constant(std.f64.INFINITY)) }
     }
+    fn scalar(k: Log, x: f64) -> f64 { x.ln() }
+}
+
+@derive(Copy)
+priv struct Log1p { single: bool }
+
+priv impl Curve for Log1p {
+    @inline(always)
+    fn four(k: Log1p, x: simd<f64, 4>) -> Lanes {
+        let one = wide_constant(1.0)
+        // u + c is exactly 1 + x.
+        let u = one + x
+        let b = u - one
+        let c = (one - (u - b)) + (x - b)
+        let y = if k.single { log_short(u, c / u) } else { log_core(u, c / u) }
+        // The sum loses the sign of zero.
+        let signed = std.simd.f64x4.select(x == wide_constant(0.0), x, y)
+        Lanes { y: signed, usual: (x > wide_constant(-1.0)) & (x < wide_constant(std.f64.INFINITY)) }
+    }
+    fn scalar(k: Log1p, x: f64) -> f64 { x.log1p() }
 }

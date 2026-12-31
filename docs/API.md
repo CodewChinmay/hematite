@@ -21,10 +21,10 @@ Methods infer it from there. Operands of one operation share a type.
 `v.convert<f64, f32>()` copies to the other type, rounding to nearest.
 Values beyond the f32 range become infinite.
 
-Arithmetic and matrix products run in the element type. Math functions,
-reductions, scans and statistics compute in f64 and round once at the end.
-An f32 mean over a million values therefore does not drift, and f32 math functions
-are no faster than f64 ones. Memory halves and arithmetic uses twice the SIMD lanes.
+Arithmetic and matrix products run in the element type, and so do `exp`, `log`,
+`sin` and `cos`. Other math functions, reductions, scans and statistics compute in
+f64 and round once at the end. An f32 mean over a million values therefore does not
+drift. With f32, memory halves and arithmetic uses twice the SIMD lanes.
 
 ## Getting data in and out
 
@@ -136,30 +136,31 @@ and need at least one. Check every input before allocating the result.
 
 `abs`, `sqrt`, `exp`, `expm1`, `log`, `log1p`, `sin`, `cos`, `tan` and
 `pow(exponent)` return a new tensor of the same shape and cannot fail.
-They compute in f64 and round to the element type. Invalid inputs follow IEEE
+Invalid inputs follow IEEE
 rules. The square root or logarithm of a negative number is NaN, and the
 logarithm of zero is negative infinity. `pow` with an exponent of 0.5
 maps negative infinity to positive infinity, while `sqrt` gives NaN.
 
-`exp` and `Graph.exp` have an error limit of one unit in the last place
-for finite results. The unit is the spacing at the rounded exact result
-in the output type. Overflow gives positive infinity. Negative infinity
-maps to zero, positive infinity to itself and NaN to NaN. The same input
-has the same bits in a dense array, a strided view and a scalar tail.
-For f64 inputs outside [-708, 708], including all inputs with subnormal
-results, the kernel calls Blood's scalar `exp`.
+`exp`, `log`, `log1p`, `sin`, `cos`, `tan` and `pow` have an error limit of one
+unit in the last place for finite results, also in graphs. The unit is the
+spacing at the rounded exact result in the output type. The same input has the
+same bits in a dense array, a strided view and a scalar tail. For f32,
+`exp`, `log`, `sin` and `cos` compute in f32. The other math functions compute in
+f64 and round once.
 
-`log` and `Graph.log` have the same limit of one unit in the last place
-for finite results in f64 and f32. The bits agree across dense arrays,
-strided views and tails. The kernel calls Blood's scalar `ln` for subnormal
-inputs, zeros, negative values, infinities and NaNs.
+The SIMD kernels cover these inputs. Blood's scalar functions compute the
+rest in f64, including infinities and NaNs.
 
-`sin`, `cos`, `Graph.sin` and `Graph.cos` have the same limit of one unit
-in the last place for finite inputs. They compute in f64 and round once
-for f32. Dense arrays, tails and strided views give the same bits.
-The kernel uses Blood's scalar functions for |x| > 8192 radians and
-for nonfinite inputs. Infinities and NaNs give NaN. Sine preserves
-the sign of zero. Cosine of either zero is one.
+| Function | f64 | f32 |
+|---|---|---|
+| `exp` | [-708, 708] | [-87, 87] |
+| `log` | positive normal values | positive normal values |
+| `sin`, `cos`, `tan` | [-8192, 8192] radians | [-8192, 8192] radians |
+| `log1p` | above -1 | above -1 |
+| `pow(y)` | normal x with abs(y log(abs(x))) up to 708 | the same, and subnormal x |
+
+Overflow of `exp` gives positive infinity. Sine, tangent and `log1p` preserve the
+sign of zero. Cosine of either zero is one.
 
 `v.clip(low, high)?` limits values to an inclusive range and keeps NaNs.
 NaN or reversed bounds return `.InvalidBounds`.

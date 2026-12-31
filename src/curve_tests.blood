@@ -1,0 +1,146 @@
+namespace hematite
+
+priv fn plain(op: MathOp, x: f64) -> f64 {
+    match op {
+        .Exp => x.exp(), .Log => x.ln(), .Log1p => x.log1p(), .Sin => x.sin(), .Cos => x.cos(), .Tan => x.tan(),
+        .Pow { exponent } => x.pow(exponent),
+        _ => evaluate(x, op),
+    }
+}
+
+// Every value has the bits it has alone, and is at most one step from Blood's scalar function. `v` can have any layout.
+priv fn check_curve<T: Element + Copy + std.Storable>(v: View<T>, op: MathOp) fails { Error } {
+    let actual = map_math(v, op)
+    assert std.slice.eq(v.shape(), actual.shape())
+    // Neighbouring f32 values are 2^29 f64 bit patterns apart.
+    let step = if Element.size<T>() == 4 { 536870912u64 } else { 1 }
+    for i in 0..v.len() {
+        let x = flat(v, i)
+        let y = Element.wide<T>(actual.as_slice()[i])
+        let alone = map_math(View.from_slice<T>([1], [x])?, op)
+        let want = Element.wide<T>(Element.narrow<T>(plain(op, Element.wide<T>(x))))
+        if want.is_nan() {
+            assert y.is_nan()
+        } else {
+            assert y.to_bits() == Element.wide<T>(alone.as_slice()[0]).to_bits()
+            if want == 0.0 || want.abs() == std.f64.INFINITY {
+                assert y.to_bits() == want.to_bits()
+            } else {
+                // Subnormal f32 values are further apart as f64.
+                let near = (y - want).abs() <= 1.401298464324817e-45 && step > 1
+                assert near || y.to_bits() <= want.to_bits() + step && want.to_bits() <= y.to_bits() + step
+            }
+        }
+    }
+}
+
+priv fn check_curve_slices<T: Element + Copy + std.Storable>(v: View<T>, op: MathOp) fails { Error } {
+    check_curve(v, op)?
+    let offset = v.slice(0, Slice { start: .Some(1) })?
+    check_curve(offset, op)?
+    check_curve(offset.slice(0, Slice { step: -1 })?, op)?
+    check_curve(offset.slice(0, Slice { step: 2 })?, op)?
+    check_curve(offset.expand_dims(0)?.slice(0, Slice { step: -1 })?, op)?
+    check_curve(v.slice(0, Slice { stop: .Some(0) })?, op)?
+}
+
+priv const EDGES: [f64; 40] = [0.0, -0.0, 1.0, -1.0, 2.0, -2.0, 0.5, -0.5, 4.9e-324, -4.9e-324,
+    2.2250738585072014e-308, 1.1754943508222875e-38, 1.401298464324817e-45, 1.0e-20, -1.0e-20, 3.4028234663852886e38,
+    1.7976931348623157e308, -1.7976931348623157e308, 0.9999999999999999, 1.0000000000000002, -0.9999999999999999, 0.99999994,
+    87.0, 87.00001, -87.0, -88.5, 88.7, 88.722839, -103.97, -104.0, 708.0, 709.782712893384, 710.0, -745.0, -746.0,
+    8192.0, 8193.0, 0.6875, 1.375, 1.5707963267948966]
+
+test "math lanes agree with one value at a time in every layout" (seed: u64, mut t: std.Tape) {
+    let rng = std.rand.seeded(seed)
+    let n = 1 + t.pick(40)
+    let xs = Vec.with_capacity<f64>(n)
+    for i in 0..n {
+        let u = rng.unit()
+        xs.push(match rng.next() % 6 {
+            0 => EDGES[rng.next() % 40],
+            1 => std.f64.from_bits(rng.next()),
+            2 => (u - 0.5) * 1420.0,
+            3 => (u - 0.5) * 16384.0,
+            4 => std.f64.from_bits(((873 + rng.next() % 279) << 52) | (rng.next() >> 12)),
+            _ => u * 4.0 - 1.0,
+        })
+        // A nonfinite value now and then, so that most blocks stay in the lanes.
+        if rng.next() % 24 == 0 { xs[i] = [std.f64.NAN, std.f64.INFINITY, std.f64.NEG_INFINITY][rng.next() % 3] }
+    }
+    let a = Tensor.from_vec<f64>([n], move xs)?
+    let b = a.view().convert<f64, f32>()
+    let exponents: [f64; 15] = [3.0, 0.7, -0.7, 2.0, -1.0, 0.5, 0.0, 1.0, -3.0, 1.0e-300, 1.0e300, 9007199254740993.0,
+        std.f64.INFINITY, std.f64.NEG_INFINITY, std.f64.NAN]
+    let pow = MathOp.Pow { exponent: exponents[rng.next() % 15] }
+    for op in [MathOp.Exp, .Log, .Log1p, .Sin, .Cos, .Tan, pow, .Pow { exponent: (rng.unit() - 0.5) * 20.0 }] {
+        check_curve_slices(a.view(), op)?
+        check_curve_slices(b.view(), op)?
+    }
+}
+
+test "every edge value goes through every position of the lanes" {
+    for shift in 0..8 {
+        let xs = Vec.with_capacity<f64>(48)
+        for i in 0..shift { xs.push(0.75) }
+        for x in EDGES { xs.push(x) }
+        let a = Tensor.from_vec<f64>([xs.len()], move xs)?
+        let b = a.view().convert<f64, f32>()
+        for op in [MathOp.Exp, .Log, .Log1p, .Sin, .Cos, .Tan, .Pow { exponent: 3.0 }, .Pow { exponent: -0.7 }] {
+            check_curve(a.view(), op)?
+            check_curve(b.view(), op)?
+        }
+    }
+}
+
+test "integer powers keep exact results and the sign of a negative base" {
+    let v = View.from_slice<f64>([6], [-3.0, -2.0, -1.0, 1.0, 5.0, 10.0])?
+    assert v.pow(3.0).into_vec() == [-27.0, -8.0, -1.0, 1.0, 125.0, 1000.0]
+    assert v.pow(4.0).into_vec() == [81.0, 16.0, 1.0, 1.0, 625.0, 10000.0]
+    assert v.pow(-1.0).as_slice()[1] == -0.5
+    assert v.pow(0.7).as_slice()[0].is_nan()
+}
+
+// The kernels only use operations with one defined result, so these bits hold on every processor.
+test "power log1p tangent and f32 lanes have fixed bits" {
+    let a = Tensor.from_vec<f64>([5], [0.7803, 1.3788358414407582, 2.4100229061996226, 0.0123, 37.25])?
+    let b = a.view().convert<f64, f32>()
+    let ops = [MathOp.Pow { exponent: 3.0 }, .Pow { exponent: -17.3 }, .Log1p, .Tan, .Exp, .Log, .Sin, .Cos]
+    let double: [[u64; 5]; 4] = [
+        [4602230256517744181, 4613085346591089817, 4624069746538973169, 4521394522575115180, 4677336579969122304],
+        [4634843860761031285, 4571043807447665423, 4508247491583795341, 5101261275580604211, 4200210015579446019],
+        [4603370408949886523, 4605980959532114626, 4608203470442816854, 4578200836966566048, 4615388300590081421],
+        [4607091043507426763, 4617479067179515568, 13829633455398519096, 4578244446628289303, 13825725878686411007],
+    ]
+    let single: [[u32; 5]; 8] = [
+        [1056129096, 1076348275, 1096808316, 905560806, 1196025524],
+        [1116876662, 998039816, 881072550, 1985646810, 307308043],
+        [1058252795, 1063115323, 1067255073, 1011370813, 1080637862],
+        [1065183017, 1084532216, 3211121365, 1011452042, 3203842939],
+        [1074505719, 1082005764, 1093805505, 1065457033, 1515575073],
+        [3195930584, 1050966402, 1063333848, 3230449074, 1080526748],
+        [1060378649, 1065045054, 1059783826, 1011451043, 3202239221],
+        [1060499609, 1044602067, 3208544023, 1065351947, 1063689471],
+    ]
+    for k in 0..8 {
+        let y = map_math(a.view(), ops[k])
+        let z = map_math(b.view(), ops[k])
+        for i in 0..5 {
+            if k < 4 { assert y.as_slice()[i].to_bits() == double[k][i] }
+            assert z.as_slice()[i].to_bits() == single[k][i]
+        }
+    }
+}
+
+test "large powers have fixed bits in both parts of the logarithm" {
+    let v = View.from_slice<f64>([8], [0.6904719910845246, 0.7803, 0.8412, 0.9077, 1.0931, 1.1377, 1.2519, 1.3788358414407582])?
+    let up = v.pow(1863.4028590329285)
+    let down = v.pow(-1863.4028590329285)
+    let bits: [u64; 16] = [122636722877619595, 1603570092504166229, 2513398064453305341, 3434351717972609408,
+        5684615459050800988, 6168857809461193724, 7327139973054686331, 8496089606321586816,
+        9091078479993016998, 7610540886452960781, 6700639302197972914, 5779318115011993840,
+        3529089375312644130, 3045042841175919446, 1887119223230074016, 717530378202993393]
+    for i in 0..8 {
+        assert up.as_slice()[i].to_bits() == bits[i]
+        assert down.as_slice()[i].to_bits() == bits[8 + i]
+    }
+}

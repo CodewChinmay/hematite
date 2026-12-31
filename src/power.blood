@@ -1,0 +1,100 @@
+namespace hematite
+
+// x raised to one exponent, as exp(exponent * log(x)) with the logarithm in two parts.
+@derive(Copy)
+priv struct Power {
+    exponent: f64
+    // The sign of the result for negative x. NaN if the exponent is not an integer, which makes the result NaN.
+    sign: f64
+    single: bool
+}
+
+priv fn power(exponent: f64, single: bool) -> Power {
+    let half = exponent * 0.5
+    let sign = if exponent.floor() != exponent { std.f64.NAN } else if half.floor() == half { 1.0 } else { -1.0 }
+    Power { exponent, sign, single }
+}
+
+// exponent * log(x) as a sum of two numbers, for a positive normal x.
+@inline(always)
+priv fn power_log(x: simd<f64, 4>, exponent: simd<f64, 4>) -> (simd<f64, 4>, simd<f64, 4>) {
+    let LogParts { n, m } = log_parts(x)
+    let zero = wide_constant(0.0)
+    let one = wide_constant(1.0)
+    // s + sl = (m - 1) / (m + 1). The numerator is exact, and b + bl is the denominator.
+    let a = m - one
+    let b = m + one
+    let bl = m - (b - one)
+    let s = a / b
+    // 1 / (m + 1) is (1 - s) / 2.
+    let sl = (std.simd.f64x4.fma(s, zero - b, a) - s * bl) * ((one - s) * wide_constant(0.5))
+    let d = s + s
+    let z = s * s
+    let zl = std.simd.f64x4.fma(s, s, zero - z) + d * sl
+
+    // log(m) = 2 (s + sl) (1 + z/3 + z² P(z)). Keep 1/3 + z P(z) in two parts.
+    let zz = z * z
+    let odd = wide_constant(0.05968675464682899)
+    let even = wide_constant(0.058420248239400424)
+    odd = std.simd.f64x4.fma(odd, zz, wide_constant(0.06667851977680789))
+    even = std.simd.f64x4.fma(even, zz, wide_constant(0.07692288490854754))
+    odd = std.simd.f64x4.fma(odd, zz, wide_constant(0.0909090925937438))
+    even = std.simd.f64x4.fma(even, zz, wide_constant(0.11111111110386472))
+    odd = std.simd.f64x4.fma(odd, zz, wide_constant(0.14285714285715473))
+    even = std.simd.f64x4.fma(even, zz, wide_constant(0.19999999999999998))
+    let p = std.simd.f64x4.fma(odd, z, even)
+    let third = wide_constant(0.3333333333333333)
+    let u = z * p
+    let c = third + u
+    let cl = ((third - c) + u) + wide_constant(1.850371707708594e-17)
+    let w = z * c
+    let wl = std.simd.f64x4.fma(z, c, zero - w) + std.simd.f64x4.fma(z, cl, zl * c)
+    let e = d * w
+    let el = std.simd.f64x4.fma(d, w, zero - e) + std.simd.f64x4.fma(d, wl, (sl + sl) * w)
+    let g = d + e
+    let gl = ((d - g) + e) + (el + (sl + sl))
+
+    // n times the high part of ln(2) is exact.
+    let large = n * wide_constant(0.6931471803691238)
+    let hi = large + g
+    let lo = ((large - hi) + g) + std.simd.f64x4.fma(n, wide_constant(1.9082149292705877e-10), gl)
+    // Move all but the last bits of lo into hi, so that power_exp can ignore the square of lo.
+    let top = hi + lo
+    let rest = (hi - top) + lo
+    let h = exponent * top
+    (h, std.simd.f64x4.fma(exponent, top, zero - h) + exponent * rest)
+}
+
+// exp(h + lo) for |h| <= 708 and a small lo.
+@inline(always)
+priv fn power_exp(h: simd<f64, 4>, lo: simd<f64, 4>) -> simd<f64, 4> {
+    let one = wide_constant(1.0)
+    let t = std.simd.f64x4.fma(h, wide_constant(1.4426950408889634), wide_constant(6755399441056767.0))
+    let n = t - wide_constant(6755399441056767.0)
+    let r = std.simd.f64x4.fma(n, wide_constant(-0.6931471805599453), h)
+    let rest = std.simd.f64x4.fma(n, wide_constant(-2.3190468138462996e-17), lo)
+    let z = r * r
+    let p = exp_series(r)
+    let y = one + r
+    let s = std.simd.f64x4.fma(z, p, y)
+    (y + std.simd.f64x4.fma(rest, s, std.simd.f64x4.fma(z, p, (one - y) + r))) * exp_scales(t)
+}
+
+priv impl Curve for Power {
+    @inline(always)
+    fn four(k: Power, x: simd<f64, 4>) -> Lanes {
+        let size = std.simd.f64x4.abs(x)
+        let exponent = wide_constant(k.exponent)
+        let (h, y) = if k.single {
+            let h = exponent * log_short(size, wide_constant(-0.0))
+            (h, exp_short(h))
+        } else {
+            let (h, lo) = power_log(size, exponent)
+            (h, power_exp(h, lo))
+        }
+        let signed = std.simd.f64x4.select(x > wide_constant(0.0), y, y * wide_constant(k.sign))
+        let normal = (size >= wide_constant(2.2250738585072014e-308)) & (size < wide_constant(std.f64.INFINITY))
+        Lanes { y: signed, usual: normal & (std.simd.f64x4.abs(h) <= wide_constant(708.0)) }
+    }
+    fn scalar(k: Power, x: f64) -> f64 { x.pow(k.exponent) }
+}

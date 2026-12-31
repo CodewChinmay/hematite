@@ -2,9 +2,9 @@ namespace hematite
 
 /// The element types of an array: f32 and f64. Not meant to be implemented elsewhere.
 ///
-/// Arithmetic runs in the element type. Reductions, statistics and math functions
-/// compute in f64 and round once to the element type, so f64 results are unchanged
-/// and f32 results do not drift on long inputs.
+/// Arithmetic runs in the element type, and so do `exp`, `log`, `sin` and `cos`.
+/// Reductions, statistics and other math functions compute in f64 and round once to
+/// the element type, so f32 results do not drift on long inputs.
 pub trait Element {
     fn narrow(x: f64) -> Self
     fn wide(x: Self) -> f64

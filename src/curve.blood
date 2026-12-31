@@ -1,0 +1,61 @@
+namespace hematite
+
+// An elementwise function with a kernel for four f64 lanes.
+priv trait Curve {
+    fn four(k: Self, x: simd<f64, 4>) -> Lanes
+    fn scalar(k: Self, x: f64) -> f64
+}
+
+// Four results. A lane that is not usual needs `Curve.scalar` instead.
+@derive(Copy)
+priv struct Lanes {
+    y: simd<f64, 4>
+    usual: simd<bool, 4>
+}
+
+@inline(never)
+priv fn curve_dense<T: Element + Copy + std.Storable, K: Curve + Copy>(k: K, xs: [T], mut dst: [T]) {
+    // No call to the scalar function in this loop: it would push the constants out of the registers.
+    let whole = xs.len() - xs.len() % 4
+    let usual = true
+    let i: u64 = 0
+    while i < whole {
+        let r = Curve.four<K>(k, Element.four<T>(xs, i))
+        let y = r.y.to_array()
+        for j in 0..4 { dst[i + j] = Element.narrow<T>(y[j]) }
+        usual = std.simd.boolx4.all(r.usual) && usual
+        i += 4
+    }
+    if !usual {
+        i = 0
+        while i < whole {
+            let lanes = Curve.four<K>(k, Element.four<T>(xs, i)).usual.to_array()
+            for j in 0..4 {
+                if !lanes[j] { dst[i + j] = Element.narrow<T>(Curve.scalar<K>(k, Element.wide<T>(xs[i + j]))) }
+            }
+            i += 4
+        }
+    }
+    // A tail uses the same lanes, so its results have the same bits.
+    if i < xs.len() {
+        let last: [f64; 4] = [1.0, 1.0, 1.0, 1.0]
+        for j in i..xs.len() { last[j - i] = Element.wide<T>(xs[j]) }
+        let r = Curve.four<K>(k, std.simd.f64x4.from_array(last))
+        let y = r.y.to_array()
+        let lanes = r.usual.to_array()
+        for j in i..xs.len() {
+            dst[j] = Element.narrow<T>(if lanes[j - i] { y[j - i] } else { Curve.scalar<K>(k, last[j - i]) })
+        }
+    }
+}
+
+priv fn curve<T: Element + Copy + std.Storable, K: Curve + Copy>(v: View<T>, k: K) -> Tensor<T> {
+    let data = Vec.filled(v.len(), Element.narrow<T>(0.0))
+    if v.as_slice() is .Some(xs) {
+        curve_dense(k, xs, mut data)
+    } else {
+        let dense = v.to_tensor()
+        curve_dense(k, dense.as_slice(), mut data)
+    }
+    Tensor { data, dims: v.layout.dims.clone() }
+}
