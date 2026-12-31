@@ -49,3 +49,69 @@ test "compensated prefixes along a middle axis agree with independent sums" (see
         }
     }
 }
+
+// Every second value of a wider array takes the scalar loop, which is the reference here.
+priv fn check_positions<T: Element + Copy + std.Storable>(xs: Vec<T>) fails { Error } {
+    let n = xs.len()
+    let apart = Tensor.full<T>([n, 2], Element.narrow<T>(std.f64.NAN))?
+    let offset = Tensor.full<T>([n + 3], Element.narrow<T>(std.f64.NAN))?
+    for i in 0..n {
+        apart.data[2 * i] = xs[i]
+        offset.data[i + 2] = xs[i]
+    }
+    let a = apart.view().select(1, 0)?
+    let v = offset.view().slice(0, Slice { start: .Some(2), stop: .Some(-1) })?
+    let least = extreme_index(a, whole(a), false)
+    let most = extreme_index(a, whole(a), true)
+    assert v.argmin()? == least && v.argmax()? == most
+    assert v.argmin_axis(0)?.as_slice()[0] == least && v.argmax_axis(0)?.as_slice()[0] == most
+}
+
+priv fn check_position_kinds<T: Element + Copy + std.Storable>(n: u64, mut rng: std.rand.Rng) fails { Error } {
+    let special = [std.f64.NAN, std.f64.INFINITY, std.f64.NEG_INFINITY, -0.0, 0.0]
+    for kind in 0..6 {
+        let xs = Vec.with_capacity<T>(n)
+        for i in 0..n {
+            // Many ties, zeros of both signs, rising, falling, all infinite, or all different.
+            let x = if kind == 0 { (rng.next() % 5).to_f64() } else if kind == 1 { special[3 + rng.next() % 2] }
+                else if kind == 2 { i.to_f64() } else if kind == 3 { -(i.to_f64()) }
+                else if kind == 4 { special[1 + rng.next() % 2] } else { rng.unit() - 0.5 }
+            xs.push(Element.narrow<T>(x))
+        }
+        check_positions(xs)?
+        for _ in 0..3 {
+            xs[rng.next() % n] = Element.narrow<T>(special[rng.next() % 5])
+            check_positions(xs)?
+        }
+    }
+}
+
+test "positions of dense extremes agree with the scalar loop" (seed: u64, mut t: std.Tape) {
+    let rng = std.rand.seeded(seed)
+    let n = 1 + t.pick(1300)
+    check_position_kinds<f64>(n, mut rng)?
+    check_position_kinds<f32>(n, mut rng)?
+}
+
+test "positions of dense extremes agree with the scalar loop around the size of a block" {
+    let rng = std.rand.seeded(512)
+    for n in [1u64, 63, 64, 65, 95, 511, 512, 513, 543, 1023, 1024, 1025, 1070] {
+        check_position_kinds<f64>(n, mut rng)?
+        check_position_kinds<f32>(n, mut rng)?
+    }
+}
+
+test "the position of one extreme or NaN is found at every place" {
+    for n in [64u64, 100, 530] {
+        for i in 0..n {
+            for x in [1.0f64, -1.0, std.f64.NAN] {
+                let xs = Vec.filled(n, 0.0f64)
+                xs[i] = x
+                let ys = Vec.filled(n, 0.0f32)
+                ys[i] = x.to_f32()
+                check_positions(xs)?
+                check_positions(ys)?
+            }
+        }
+    }
+}

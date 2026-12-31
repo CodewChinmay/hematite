@@ -21,6 +21,9 @@
 - `Tensor.normal` and `Tensor.he_normal` take about two fifths of the time. The same seed gives the same bits and leaves the generator in the same state.
 - `take` of rows, and `to_tensor` of views that are not dense, copy whole blocks. On an Apple M4 with 1024 × 1024 values, taking rows and copying every
   second column take between a fifth and a half of the time. The bits did not change.
+- Sums, means, variances and standard deviations of columns, such as `reduce_axis(0, .Sum)`, work on 16 columns at a time, and `argmin` and `argmax` on
+  several values. On an Apple M4 with 1024 × 1024 values, column sums take about a third of the time in f32 and at most two thirds in f64, `stddev_axis(0)` a tenth and
+  three fifths, and `argmax` about a seventh or less. Results did not change.
 
 ## v0.5.1 · Faster math
 
