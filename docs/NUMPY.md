@@ -144,9 +144,9 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 
 | Rank | NumPy | Hematite | Differences and limits |
 |---:|---|---|---|
-| 8 | `np.sum(a)` | `a.sum()` | Compensated over all elements. Empty sum is +0. |
+| 8 | `np.sum(a)` | `a.sum()` | Compensated in f64. f32 adds in f64. Empty sum is +0. |
 | 20 | `np.max(a)` | `a.reduce(.Max)?` | NaN propagates. Prefers +0. Empty input gives an error. |
-| 21 | `np.mean(a)` | `a.reduce(.Mean)?` | Compensated. Empty input gives an error instead of a warning and NaN. |
+| 21 | `np.mean(a)` | `a.reduce(.Mean)?` | As `sum`. Empty input gives an error instead of a warning and NaN. |
 | 27 | `np.diff(b)` | `b.diff()?` | First differences along the last axis. |
 | 29 | `np.cumsum(b, axis=-1)` | `b.cumsum()?` | Compensated. NumPy flattens by default. |
 | 36 | `np.min(a)` | `a.reduce(.Min)?` | NaN propagates. Prefers -0. Empty input gives an error. |

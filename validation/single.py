@@ -92,6 +92,9 @@ def main():
             for name, want in (("sum", total), ("mean", mean), ("variance", var), ("stddev", sd),
                                ("cumsum", running.T if axis == 0 else running)):
                 record(name, ulps(next(results), want))
+        total, mean, *_ = exact([x.ravel()])
+        record("whole sum", ulps(next(results), total.reshape(())))
+        record("whole mean", ulps(next(results), mean.reshape(())))
         q = [[Fraction(float(v)) for v in column] for column in x.T]
         centered = [[v - sum(c) / m for v in c] for c in q]
         want = np.array([[nearest(sum(a * b for a, b in zip(r, s)) / (m - 1)) for s in centered] for r in centered], dtype=F)

@@ -1,0 +1,33 @@
+// Time the sum of n × n values. Each row gives the side length, element bytes, layout (0 dense, 1 transposed)
+// and the median of 15 samples in ns per call.
+namespace benchmarks.totals
+
+@inline(never)
+fn total<T: hematite.Element + Copy + std.Storable>(v: hematite.View<T>) -> T { v.sum() }
+
+fn measure<T: hematite.Element + Copy + std.Storable>(n: u64) needs { std.sys.Host } fails { std.sys.IoError, hematite.Error } {
+    let rng = std.rand.seeded(129)
+    let a = hematite.Tensor.normal<T>([n, n], mut rng)?
+    let rounds = std.num.max(4, (1 << 20) / (n * n))
+    for layout in 0..2 {
+        let v = if layout == 0 { a.view() } else { a.view().transpose()? }
+        let samples: Vec<f64> = []
+        for _ in 0..16 {
+            let start = std.perf.now_ns()
+            for _ in 0..rounds { let _ = hematite.Element.wide<T>(total(v)).black_box() }
+            samples.push((std.perf.now_ns() - start).to_f64() / rounds.to_f64())
+        }
+        let _ = samples.remove(0) ?? 0.0
+        samples.sort()
+        std.sys.Stdio.write_out("$n ${hematite.Element.size<T>()} $layout ${samples[7]}\n")?
+    }
+}
+
+pub fn main() fails { std.sys.IoError, hematite.Error } {
+    provide { std.sys.Host } {
+        for n in [1u64, 2, 3, 4, 5, 6, 8, 16, 32, 128, 1024] {
+            measure<f32>(n)?
+            measure<f64>(n)?
+        }
+    }
+}

@@ -60,21 +60,165 @@ priv fn stripe<T: Element + Copy + std.Storable>(data: [T], op: Reduction, base:
     finish(s, op, count)
 }
 
-priv fn reduce_all<T: Element + Copy + std.Storable>(v: View<T>, op: Reduction) -> f64 {
+// Like logical_row, without the divisions for a matrix. They take most of the time when rows are short.
+@inline(always)
+priv fn row_in_order<T: Element + Copy + std.Storable>(v: View<T>, i: u64) -> Row<T> {
+    if v.rank() != 2 { return logical_row(v, i) }
+    Row { data: v.data, base: v.layout.base + v.layout.steps[0] * i.to_i64(), step: v.layout.steps[1] }
+}
+
+// Whole-array sums. Value i goes to lane i % 16, where i is the logical position,
+// so every layout of the same values adds the same numbers in the same order.
+@derive(Copy)
+priv struct LaneSums {
+    total: [simd<f64, 4>; 4]
+    correction: [simd<f64, 4>; 4]
+}
+
+const LANES: u64 = 16
+// Joining the lanes takes longer than adding fewer values than this in order.
+const FEW: u64 = 64
+
+priv fn lane_sums() -> LaneSums {
+    let zero = std.simd.f64x4.splat(0.0)
+    LaneSums { total: [zero, zero, zero, zero], correction: [zero, zero, zero, zero] }
+}
+
+// The rounding error of x + y, given their rounded sum. It is exact in either order of size, like Neumaier's
+// branch, unless something overflows. Then it can be NaN, and many_sum starts again in order.
+@inline(always)
+priv fn lost(x: simd<f64, 4>, y: simd<f64, 4>, sum: simd<f64, 4>) -> simd<f64, 4> {
+    let part = sum - x
+    (x - (sum - part)) + (y - part)
+}
+
+// f32 values have 29 bits to spare in f64, so their lanes skip the compensation.
+@inline(always)
+priv fn compensates<T: Element + Copy + std.Storable>() -> bool { Element.size<T>() == 8 }
+
+// Add four neighbours to the lanes 4k to 4k + 3.
+@inline(always)
+priv fn add_four<T: Element + Copy + std.Storable>(mut s: LaneSums, k: u64, x: simd<f64, 4>) {
+    let next = s.total[k] + x
+    if compensates<T>() { s.correction[k] = s.correction[k] + lost(s.total[k], x, next) }
+    s.total[k] = next
+}
+
+@inline(always)
+priv fn four_apart<T: Element + Copy + std.Storable>(r: Row<T>, i: u64) -> simd<f64, 4> {
+    std.simd.f64x4.from_array([Element.wide<T>(scalar(r, i)), Element.wide<T>(scalar(r, i + 1)),
+        Element.wide<T>(scalar(r, i + 2)), Element.wide<T>(scalar(r, i + 3))])
+}
+
+// Add the values from position `from` that fill all lanes, and return the position after them.
+priv fn add_row<T: Element + Copy + std.Storable>(mut s: LaneSums, r: Row<T>, from: u64, width: u64) -> u64 {
+    let sums = s
+    let i = from
+    if r.step == 1 {
+        let start = r.base.to_u64()
+        let xs = r.data[start..start + width]
+        while width - i >= LANES {
+            let part = xs[i..i + LANES]
+            for k in 0..4 { add_four<T>(mut sums, k, Element.four<T>(part, 4 * k)) }
+            i += LANES
+        }
+    } else {
+        while width - i >= LANES {
+            for k in 0..4 { add_four<T>(mut sums, k, four_apart(r, i + 4 * k)) }
+            i += LANES
+        }
+    }
+    s = sums
+    i
+}
+
+// Join the lanes with compensation, for both element types.
+priv fn join_lanes(s: LaneSums) -> f64 {
+    let t = s.total
+    let e = s.correction
+    let left = t[0] + t[1]
+    let right = t[2] + t[3]
+    let all = left + right
+    let errors = ((e[0] + e[1]) + (e[2] + e[3])) + ((lost(t[0], t[1], left) + lost(t[2], t[3], right)) + lost(left, right, all))
+    let end = initial(.Sum)
+    for x in std.simd.f64x4.to_array(all) { accumulate(mut end, .Sum, x) }
+    for x in std.simd.f64x4.to_array(errors) { end.correction += x }
+    finish(end, .Sum, 0)
+}
+
+priv fn lane_sum<T: Element + Copy + std.Storable>(v: View<T>) -> f64 {
+    let s = lane_sums()
+    // Values that wait until their vector is full, across the ends of rows.
+    let waiting = [0.0f64; 4]
+    let at: u64 = 0
+    let dense = v.is_contiguous()
+    let width = if dense { v.len() } else { v.layout.dims[v.rank() - 1] }
+    for i in 0..v.len() / width {
+        let r = if dense { Row { data: v.data, base: v.layout.base, step: 1 } } else { row_in_order(v, i) }
+        let j: u64 = 0
+        while j < width {
+            if at % LANES == 0 && width - j >= LANES {
+                let next = add_row(mut s, r, j, width)
+                at += next - j
+                j = next
+            } else if at % 4 == 0 && width - j >= 4 {
+                add_four<T>(mut s, at / 4 % 4, four_apart(r, j))
+                at += 4
+                j += 4
+            } else {
+                waiting[at % 4] = Element.wide<T>(scalar(r, j))
+                at += 1
+                j += 1
+                if at % 4 == 0 { add_four<T>(mut s, (at / 4 - 1) % 4, std.simd.f64x4.from_array(waiting)) }
+            }
+        }
+    }
+    if at % 4 != 0 {
+        // A lane is never -0, so adding +0 to the unused ones changes nothing.
+        for k in at % 4..4 { waiting[k] = 0.0 }
+        add_four<T>(mut s, at / 4 % 4, std.simd.f64x4.from_array(waiting))
+    }
+    join_lanes(s)
+}
+
+// One value after the other.
+@inline(always)
+priv fn in_order<T: Element + Copy + std.Storable>(v: View<T>, op: Reduction) -> f64 {
     if v.is_contiguous() { return stripe(v.data, op, v.layout.base, 1, v.len()) }
     let s = initial(op)
     let width = v.layout.dims[v.rank() - 1]
     for i in 0..v.len() / width {
-        let r = logical_row(v, i)
+        let r = row_in_order(v, i)
         for j in 0..width { accumulate(mut s, op, Element.wide<T>(scalar(r, j))) }
     }
     finish(s, op, v.len())
 }
 
-/// Compensated sum in logical row-major order. Empty arrays return +0.
-pub fn View.sum<T: Element + Copy + std.Storable>(v: View<T>) -> T { Element.narrow<T>(reduce_all(v, .Sum)) }
+@inline(never)
+priv fn many_sum<T: Element + Copy + std.Storable>(v: View<T>) -> f64 {
+    let sum = lane_sum(v)
+    // A lane can overflow where the sum in order does not, for example if the largest value is in one lane twice.
+    if sum.is_finite() { sum } else { in_order(v, .Sum) }
+}
 
-/// One value across every axis. Extrema propagate NaN and order -0 before +0.
+@inline(always)
+priv fn total_sum<T: Element + Copy + std.Storable>(v: View<T>) -> f64 {
+    if v.len() < FEW { in_order(v, .Sum) } else { many_sum(v) }
+}
+
+priv fn reduce_all<T: Element + Copy + std.Storable>(v: View<T>, op: Reduction) -> f64 {
+    match op {
+        .Sum => total_sum(v),
+        .Mean => total_sum(v) / v.len().to_f64(),
+        .Min | .Max => in_order(v, op),
+    }
+}
+
+/// Sum of all values, added in 16 lanes by logical position. Every layout of the same values gives the same bits.
+/// f64 lanes are compensated. f32 lanes add in f64 and round once at the end. Empty arrays return +0.
+pub fn View.sum<T: Element + Copy + std.Storable>(v: View<T>) -> T { Element.narrow<T>(total_sum(v)) }
+
+/// One value across every axis. The mean is sum() before rounding, divided by the count. Extrema propagate NaN and order -0 before +0.
 pub fn View.reduce<T: Element + Copy + std.Storable>(v: View<T>, op: Reduction) -> T fails { Error } {
     if op != .Sum && v.is_empty() { fail .EmptyReduction }
     Element.narrow<T>(reduce_all(v, op))

@@ -53,7 +53,7 @@ network reads it in your browser. It was [trained and runs in Blood](examples/di
   differences sit on large values.
 - Draw repeatable random arrays and exchange `.npy` files with NumPy.
 - Use SIMD arithmetic, reuse dense outputs and reduce over signed axes.
-  Sums use Neumaier compensation.
+  f64 sums use Neumaier compensation.
 - Pick rows by position or mask, and write into slices.
 - Solve equations, fit least squares and factor matrices.
 - Get exact gradients of any order with `Graph`, and check them with `check_gradient`.
@@ -227,8 +227,8 @@ tolerances because providers can round differently.
 
 In the [published runs](benchmarks/README.md), 512×512 products with native
 BLAS were within 10% of NumPy's median on every host. Accuracy has a price.
-On an Apple M4, compensated totals took about 5.6× as long as NumPy's default sum
-and column statistics up to 2.6×. Default covariance took 21× as long at 128
+On an Apple M4, compensated f64 totals of 1024 × 1024 values take about twice as long as NumPy's default sum.
+Column statistics took up to 2.6×. Default covariance took 21× as long at 128
 columns, or 1.7× with `covariance_blas`. Those numbers describe the measured
 cases. See the [raw samples](benchmarks/results) for sizes, spread and machine details.
 

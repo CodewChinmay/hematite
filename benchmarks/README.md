@@ -32,6 +32,7 @@ arrays have 8 × 8, 128 × 128 and 1024 × 1024 values. Medians of 14 samples ([
 **34 of these 55 functions take more than twice NumPy's time on one of the two larger sizes.** Bringing them down is
 [the main goal of v0.6](../docs/ROADMAP.md#v06-speed-and-memory). Sums, means and standard deviations do more work than NumPy's, because they are compensated.
 We have not measured this on Linux or on an Intel or AMD processor.
+Sums and means over a whole array are faster since then. See [the log](../docs/ENGINEERING.md#whole-array-sums-in-lanes).
 
 | Function | 8², f32 | 8², f64 | 128², f32 | 128², f64 | 1024², f32 | 1024², f64 | µs, 1024², f64 | NumPy |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|

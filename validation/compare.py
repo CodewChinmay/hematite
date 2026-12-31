@@ -92,6 +92,19 @@ def corpus(seed, rounds):
         data = np.concatenate(([big], small, [-big]))
         yield case("total", operand(data), math.fsum(data), check="fsum")
 
+        # The same on up to 1,200 values, so that several values share a lane, in dense and strided views.
+        m, n = 1 + choose(30), 1 + choose(40)
+        data = rng.integers(-10000, 10001, size=(m, n)) / 4096.0
+        big = math.ldexp(1.0, 80 + choose(850))
+        for at in rng.permutation(m * n)[:m * n // 2 * 2].reshape(-1, 2)[:20]:
+            data.flat[at[0]], data.flat[at[1]] = big, -big
+        step = [-1, 1, -2, 2][choose(4)]
+        wide = np.full((m, n * abs(step)), np.nan)
+        wide[:, ::step][:, :n] = data
+        span = dict(axis=1, start=None, stop=None, step=step)
+        for x in (operand(wide, [0, 1], span), operand(wide.T, [1, 0], span)):
+            yield case("total", x, math.fsum(data.flat), check="fsum")
+
 
 def grid():
     """Finite boundary cases and larger contractions independent of the random seed."""

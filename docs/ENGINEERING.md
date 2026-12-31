@@ -1636,3 +1636,67 @@ Apple M4, Blood 0.0.28, load averages 2.4 before and 4.9 after.
 
 The library files moved from the root to `src`, with `src: "src"` in `package.blood`. GitHub lists 25 entries above the README instead of 79.
 The names, the namespace and the install command stay the same. Older sections of this log name files without the folder.
+
+## Whole array sums in lanes
+
+Issue #129. In v0.5.1 each compensated addition waited for the one before it. `sum()`, `reduce(.Sum)` and `reduce(.Mean)` now add value i to
+lane i mod 16, where i is the logical position. Reductions along an axis, `cumsum`, pools and statistics still add in order.
+
+- **f64.** Each lane keeps its total and its lost digits. The error of an addition comes from six operations without a comparison. It is the same
+  number as Neumaier's, because both are exact. The lanes are joined in pairs, also with compensation.
+- **f32.** The lanes add in f64 without compensation. Only the joining is compensated.
+- **Overflow.** Two lanes can overflow to opposite infinities where the sum in order is finite. So if the f64 result is not finite, the values are
+  added again in order. A sum is therefore never infinite or NaN where v0.5.1 gave a finite one. The reverse can happen: the result can be finite
+  where v0.5.1 overflowed. An f32 total cannot overflow in f64.
+- **Few values.** With fewer than 64 values the sum stays in order, with the bits of v0.5.1. This depends on the number of values only, so every layout does the same.
+- **Callers.** `Graph.sum` and `Graph.reduce` use the new sum. No other library function takes a whole-array sum of more than an axis.
+
+### Times
+
+Median time in ns per call, 15 samples, `benchmarks/totals.blood` built against both versions. Two runs agreed within 10% from 6 × 6 up.
+
+| Values | Type | v0.5.1 | New | Transposed, v0.5.1 | Transposed, new |
+|---|---|---:|---:|---:|---:|
+| 1 × 1 | f32 | 2.5 | 3.5 | 2.9 | 3.6 |
+| 1 × 1 | f64 | 2.4 | 2.9 | 2.4 | 2.9 |
+| 4 × 4 | f32 | 11.3 | 12.2 | 15.0 | 14.2 |
+| 4 × 4 | f64 | 11.0 | 11.3 | 14.5 | 13.9 |
+| 8 × 8 | f32 | 44.4 | 13.8 | 51.0 | 51.7 |
+| 8 × 8 | f64 | 39.8 | 21.0 | 50.4 | 54.5 |
+| 128 × 128 | f32 | 11,302 | 926 | 11,969 | 8,065 |
+| 128 × 128 | f64 | 10,799 | 3,470 | 11,695 | 9,475 |
+| 1024 × 1024 | f32 | 721,500 | 63,594 | 868,750 | 793,959 |
+| 1024 × 1024 | f64 | 704,760 | 230,771 | 982,427 | 835,136 |
+
+A sum of up to 16 values takes up to 1 ns longer, and a transposed 8 × 8 sum in f64 about 4 ns longer. NumPy 2.6.0 took 109 µs in f32 and 119 µs in f64
+for 1024 × 1024 values, and 1.8 and 2.1 µs for 128 × 128. So f64 takes 1.6 to 1.9 times NumPy's time, with compensation. Apple M4, Blood 0.0.28,
+load averages 2.4 to 2.8. An f64 array with a NaN or an infinity is read twice, so it should take about a third longer than before. That case was not timed.
+
+### Accuracy
+
+A temporary program compared both versions with `math.fsum` on 1,281 arrays of each type, with 64 to 1,048,576 values.
+
+- Normal, positive, equal and widely spread values, and f64 pairs that cancel to 1e-12 of their absolute sum: all results were correctly rounded in both versions.
+- f64 pairs spread over 30 powers of ten, where the absolute sum is 1e17 to 1e22 times the result: both versions have errors. The largest was
+  1.4e8 units in the last place before and 1.6e7 now. With 64 values it was 1.8e3 before and 9.9e3 now.
+- **f32 is less accurate if the values cancel almost completely.** Up to an absolute sum of about 1e7 times the result nothing changed. With 64 values, 3 of 60 results
+  were off by one unit at 2e8. At 5e9 with 1,000 values, 41 of 60 were off, by up to 59 units. v0.5.1 rounded these correctly. At 1e17 and more an f32 result
+  can have no correct digit, where v0.5.1 was wrong in 11 of 183 cases. [The API](API.md#reductions) gives the limit and the way around it.
+
+### What did not work
+
+- **Copying strided values to a block of 64 first.** The small stores and wide loads made 128 × 128 transposed sums slower than in order.
+- **Passing every short row to the row loop.** Copying the lanes in and out for each row made a transposed 8 × 8 sum take 1.5 times as long.
+- **Lanes from 16 or 32 values.** Joining them costs more than it saves: a transposed 4 × 4 sum took 2.2 times as long, and 6 × 6 1.4 times.
+- **`logical_row` for matrices.** With a second caller, a transposed 4 × 4 sum took 1.25 times as long. A matrix now finds its rows without divisions.
+
+### Tests
+
+A generated test compares six layouts with a scalar copy of the lanes, bit for bit, in f32 and f64, and checks the documented error with an exact sum.
+Others cover every length from 1 to 99, NaN and infinities at every position, zeros and overflows. `validation/compare.py` compares more cancelling matrices with `math.fsum`,
+and `validation/single.py` compares whole f32 sums and means with exact fractions.
+
+These 16 faults made a test fail: a limit of 65 instead of 64 values, no second sum after an overflow, old values left in the tail, no error from joining the
+first pairs, no compensation in f64, compensation in f32, a wrong start of every second row, rows of rank three read as a matrix, a repeated value in a strided row,
+the wrong lane for a value across rows, in a short row, in the tail and after a row that starts between lanes, a repeated block, dropped corrections and a wrong count in the mean.
+At first five of them passed, because compensation hides which lane a value went to. Values that cancel to 1e-17 or less show it.
