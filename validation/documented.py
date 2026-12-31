@@ -21,8 +21,9 @@ def sources():
 
 def main():
     files = sources()
+    # Errors of the compiler go straight to the terminal.
     text = subprocess.run(["blood", "map", "--docs", "--sig", "--limit", "100000", *map(str, files)],
-                          check=True, capture_output=True, text=True).stdout
+                          check=True, stdout=subprocess.PIPE, text=True).stdout
     items = [ITEM.fullmatch(line).groups() for line in text.splitlines()
              if line.startswith("  pub ") and not line.startswith("  pub impl ")]
     declared = sum(len(re.findall(r"^pub (?!impl\b)\w+ ", p.read_text(encoding="utf-8"), re.M)) for p in files)
