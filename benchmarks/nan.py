@@ -11,7 +11,8 @@ import warnings
 import numpy as np
 
 JOBS = [("nan_reduce(.Sum)", np.nansum), ("nan_reduce(.Mean)", np.nanmean), ("nan_reduce(.Min)", np.nanmin), ("nan_variance", np.nanvar),
-        ("product", np.prod), ("any", np.any), ("all", np.all), ("count_true", np.count_nonzero)]
+        ("product", np.prod), ("any", np.any), ("all", np.all), ("count_true", np.count_nonzero),
+        ("nan_median", np.nanmedian)]
 AXES = ["0", "1", "whole"]
 
 
@@ -40,13 +41,13 @@ def main():
         job, data, axis, size, ns = map(int, line.split())
         name, call = JOBS[job]
         x = inputs[size, data]
-        if job > 4:
+        if 4 < job < 8:
             # A mask does not depend on the type of the values.
             if size == 4 or data:
                 continue
             x = x > 0
         ours, theirs = ns / 1e3, median(lambda: call(x, axis=None if axis == 2 else axis))
-        kind = "bool" if job > 4 else f"f{8 * size}"
+        kind = "bool" if 4 < job < 8 else f"f{8 * size}"
         print(f"| `{name}` | {AXES[axis]} | {['none', '1%'][data]} | {kind} | {ours:.1f} | {theirs:.1f} | {ours / theirs:.2f} |")
 
 

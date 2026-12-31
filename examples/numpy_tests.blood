@@ -875,6 +875,20 @@ test "numpy np.nanstd(w)" {
     assert (got - 1.5).abs() < 1.0e-11
 }
 
+test "numpy np.nanmedian(w)" {
+    let gaps = hematite.Tensor.from_vec<f64>([3], [2.0, std.f64.NAN, 5.0])?
+    let w = gaps.view()
+    let got = w.nan_median()?
+    assert (got - 3.5).abs() < 1.0e-11
+}
+
+test "numpy np.nanquantile(w, 0.25)" {
+    let gaps = hematite.Tensor.from_vec<f64>([3], [2.0, std.f64.NAN, 5.0])?
+    let w = gaps.view()
+    let got = w.nan_quantile(0.25)?
+    assert (got - 2.75).abs() < 1.0e-11
+}
+
 test "numpy percentile" {
     let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
     let a = t.view()
