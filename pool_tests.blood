@@ -1,0 +1,328 @@
+namespace hematite
+
+// The definition: cut out one square at a time and reduce it.
+priv fn pool_direct<T: Element + Copy + std.Storable>(x: View<T>, size: u64, stride: u64, op: Reduction) -> Tensor<T> fails { Error } {
+    let down = (x.shape()[2] - size) / stride + 1
+    let across = (x.shape()[3] - size) / stride + 1
+    let out = Tensor.zeros<T>([x.shape()[0], x.shape()[1], down, across])?
+    for i in 0..out.len() { out.data[i] = pool_square(x, position(out.dims, i), size, stride)?.reduce(op)? }
+    out
+}
+
+priv fn pool_square<T: Element + Copy + std.Storable>(x: View<T>, at: [i64], size: u64, stride: u64) -> View<T> fails { Error } {
+    let top = at[2] * stride.to_i64()
+    let left = at[3] * stride.to_i64()
+    let one = x.select(0, at[0])?.select(0, at[1])?
+    let rows = one.slice(0, Slice { start: .Some(top), stop: .Some(top + size.to_i64()) })?
+    rows.slice(1, Slice { start: .Some(left), stop: .Some(left + size.to_i64()) })?
+}
+
+// How much each pixel receives from weights `w` on the squares.
+priv fn pool_back<T: Element + Copy + std.Storable>(x: View<T>, w: View<T>, size: u64, stride: u64, max: bool) -> Tensor<T> fails { Error } {
+    let out = Tensor.zeros<T>(x.shape())?
+    for i in 0..w.len() {
+        let at = position(w.shape(), i)
+        let square = pool_square(x, at, size, stride)?
+        let weight = Element.wide<T>(flat(w, i))
+        let winner = square.argmax()?
+        for k in 0..size * size {
+            if max && k != winner { continue }
+            let row = at[2].to_u64() * stride + k / size
+            let col = at[3].to_u64() * stride + k % size
+            let to = ((at[0].to_u64() * x.shape()[1] + at[1].to_u64()) * x.shape()[2] + row) * x.shape()[3] + col
+            out.data[to] = Element.narrow<T>(Element.wide<T>(out.data[to]) + (if max { weight } else { weight / (size * size).to_f64() }))
+        }
+    }
+    out
+}
+
+priv fn pool_same_bits<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> bool {
+    if !std.slice.eq(a.shape(), b.shape()) { return false }
+    for i in 0..a.len() { if Element.wide<T>(flat(a, i)).to_bits() != Element.wide<T>(flat(b, i)).to_bits() { return false } }
+    true
+}
+
+priv fn pool_node<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: Node, size: u64, stride: Option<u64>, max: bool) -> Node fails { Error } {
+    if max { g.max_pool2d(x, size, stride)? } else { g.mean_pool2d(x, size, stride)? }
+}
+
+// Values, gradient and second derivatives of sum(w y). Whole pixels make many ties.
+priv fn pool_exact<T: Element + Copy + std.Storable>(shape: [u64], size: u64, stride: u64, mut rng: std.rand.Rng) needs { blas.Blas } fails { Error, blas.Error } {
+    let x = conv_whole<T>(shape, mut rng)?
+    let rough = Tensor.normal<T>(shape, mut rng)?
+    for max in [true, false] {
+        let op = if max { Reduction.Max } else { Reduction.Mean }
+        for v in [x.view(), rough.view()] {
+            let y = if max { v.max_pool2d(size, .Some(stride))? } else { v.mean_pool2d(size, .Some(stride))? }
+            assert pool_same_bits(y.view(), pool_direct(v, size, stride, op)?.view())
+            let h = Graph.new<T>()
+            let n = h.input(v)
+            let made = pool_node(mut h, n, size, .Some(stride), max)?
+            assert pool_same_bits(h.value(made)?, y.view())
+        }
+        let g = Graph.new<T>()
+        let a = g.input(x.view())
+        let y = pool_node(mut g, a, size, .Some(stride), max)?
+        // Weights that the size divides keep every number exact.
+        let many = Tensor.scalar<T>(Element.narrow<T>((size * size).to_f64()))
+        let w = conv_whole<T>(g.value(y)?.shape(), mut rng)?.view().mul(many.view())?
+        let weights = g.input(w.view())
+        let slope = g.gradient(g.sum(g.mul(y, weights)?)?, [a])?[0]
+        assert conv_equal(g.value(slope)?, pool_back(x.view(), w.view(), size, stride, max)?.view())
+        // The slope is linear in w, so the sum of u dx has the pooled u as its slope for w, and none for x.
+        let u = conv_whole<T>(shape, mut rng)?.view().mul(many.view())?
+        let bent = g.gradient(g.sum(g.mul(slope, g.input(u.view()))?)?, [a, weights])?
+        assert conv_equal(g.value(bent[0])?, x.view().zeros_like().view())
+        let got = g.value(bent[1])?
+        for i in 0..w.len() {
+            let at = position(w.dims, i)
+            let square = pool_square(u.view(), at, size, stride)?
+            let want = if max { flat(square, pool_square(x.view(), at, size, stride)?.argmax()?) } else { square.reduce(.Mean)? }
+            assert Element.wide<T>(flat(got, i)) == Element.wide<T>(want)
+        }
+    }
+}
+
+test "pools and their derivatives equal the reduction of each square" {
+    provide { Portable } {
+        let rng = std.rand.seeded(30)
+        let cases: Vec<(Vec<u64>, u64, u64)> = [
+            ([2, 3, 6, 4], 2, 2),
+            // Left over: one row and two columns, then pixels between the squares too.
+            ([2, 2, 7, 8], 3, 3),
+            ([2, 2, 6, 9], 2, 3),
+            ([1, 2, 5, 9], 1, 4),
+            // Squares that overlap.
+            ([2, 2, 5, 6], 3, 1),
+            ([1, 3, 8, 7], 3, 2),
+            ([2, 2, 3, 4], 1, 1),
+            ([3, 2, 4, 4], 4, 4),
+            ([0, 2, 5, 4], 2, 2),
+            ([2, 0, 5, 4], 2, 1),
+        ]
+        for (shape, size, stride) in cases {
+            pool_exact<f64>(shape, size, stride, mut rng)?
+            pool_exact<f32>(shape, size, stride, mut rng)?
+        }
+    }
+}
+
+test "generated pools equal the reduction of each square" (seed: u64, mut t: std.Tape) {
+    provide { Portable } {
+        let rng = std.rand.seeded(seed)
+        let size = t.pick(4) + 1
+        let stride = t.pick(6) + 1
+        let shape = [t.pick(3), t.pick(3) + 1, size + t.pick(6), size + t.pick(8)]
+        pool_exact<f64>(shape, size, stride, mut rng)?
+        pool_exact<f32>(shape, size, stride, mut rng)?
+    }
+}
+
+test "the stride is the size unless given, and edges are dropped" {
+    let x = conv_grid<f64>([1, 1, 3, 5], [1.0, 2.0, 3.0, 4.0, 99.0, 5.0, 6.0, 7.0, 8.0, 99.0, 99.0, 99.0, 99.0, 99.0, 99.0])?
+    assert x.view().max_pool2d(2)?.as_slice() == [6.0, 8.0]
+    assert x.view().mean_pool2d(2)?.as_slice() == [3.5, 5.5]
+    assert x.view().max_pool2d(2)?.shape() == [1, 1, 1, 2]
+    // A stride too large to multiply has one square.
+    assert x.view().max_pool2d(2, .Some(std.u64.MAX))?.as_slice() == [6.0]
+    let g = Graph.new<f64>()
+    let n = g.input(x.view())
+    let a = g.max_pool2d(n, 2)?
+    let b = g.mean_pool2d(n, 2)?
+    let c = g.mean_pool2d(n, 2, .Some(std.u64.MAX))?
+    assert g.value(a)?.as_slice() is .Some(xs) && xs == [6.0, 8.0]
+    assert g.value(b)?.as_slice() is .Some(ys) && ys == [3.5, 5.5]
+    assert g.value(c)?.as_slice() is .Some(zs) && zs == [3.5]
+}
+
+priv fn pool_layouts<T: Element + Copy + std.Storable>() fails { Error } {
+    let rng = std.rand.seeded(31)
+    let whole = Tensor.normal<T>([3, 4, 9, 11], mut rng)?
+    let every = whole.view()
+    let views = [
+        every.slice(3, Slice { step: -1 })?,
+        every.slice(2, Slice { step: -1 })?,
+        every.transpose()?,
+        every.slice(0, Slice { step: -2 })?.slice(3, Slice { start: .Some(9), stop: .Some(0), step: -2 })?,
+        every.slice(1, Slice { step: -1 })?.slice(2, Slice { start: .Some(2), stop: .Some(8) })?,
+        every.permute([2, 1, 0, 3])?,
+        every.permute([3, 2, 1, 0])?,
+        every.slice(2, Slice { stop: .Some(1) })?.broadcast_to([3, 4, 5, 11])?,
+        every.slice(1, Slice { stop: .Some(1) })?.slice(0, Slice { start: .Some(2) })?,
+    ]
+    for x in views {
+        for size in 1u64..4 {
+            for stride in 1u64..5 {
+                assert pool_same_bits(x.max_pool2d(size, .Some(stride))?.view(), pool_direct(x, size, stride, .Max)?.view())
+                assert pool_same_bits(x.mean_pool2d(size, .Some(stride))?.view(), pool_direct(x, size, stride, .Mean)?.view())
+            }
+        }
+    }
+}
+
+test "pools of transposed, reversed and repeated views read the right pixels" {
+    pool_layouts<f64>()?
+    pool_layouts<f32>()?
+}
+
+// The error of a refused pool. `NotOneValue` stands for a call that was not refused.
+priv fn pool_error(x: View<f64>, size: u64, stride: Option<u64>, max: bool, graph: bool) -> Error {
+    try {
+        if graph {
+            let g = Graph.new<f64>()
+            let n = g.input(x)
+            let _ = pool_node(mut g, n, size, stride, max)?
+        } else if max {
+            let _ = x.max_pool2d(size, stride)?
+        } else {
+            let _ = x.mean_pool2d(size, stride)?
+        }
+        Error.NotOneValue { size: 0 }
+    } catch { e => e }
+}
+
+test "wrong ranks, sizes and strides of pools give typed errors" {
+    let cases: Vec<(Vec<u64>, u64, Option<u64>, Error)> = [
+        ([4, 5], 2, .None, Error.Rank { expected: 4, actual: 2 }),
+        ([1, 1, 1, 4, 5], 2, .None, Error.Rank { expected: 4, actual: 5 }),
+        ([1, 1, 4, 5], 0, .None, Error.WindowSize { axis: 2, window: 0, size: 4 }),
+        ([1, 1, 4, 5], 0, .Some(1), Error.WindowSize { axis: 2, window: 0, size: 4 }),
+        ([1, 1, 4, 5], 2, .Some(0), Error.ZeroStep),
+        ([1, 1, 4, 5], 5, .None, Error.WindowSize { axis: 2, window: 5, size: 4 }),
+        ([1, 1, 5, 4], 5, .None, Error.WindowSize { axis: 3, window: 5, size: 4 }),
+        ([0, 1, 4, 5], 5, .Some(1), Error.WindowSize { axis: 2, window: 5, size: 4 }),
+        ([1, 1, 0, 5], 1, .None, Error.WindowSize { axis: 2, window: 1, size: 0 }),
+        ([1, 1, 4, 5], std.u64.MAX, .None, Error.WindowSize { axis: 2, window: std.u64.MAX, size: 4 }),
+    ]
+    for (shape, size, stride, want) in cases {
+        let x = Tensor.zeros<f64>(shape)?
+        for max in [true, false] {
+            for graph in [true, false] { assert pool_error(x.view(), size, stride, max, graph) == want }
+        }
+    }
+}
+
+priv fn pool_rules<T: Element + Copy + std.Storable>() needs { blas.Blas } fails { Error, blas.Error } {
+    let nan = std.f64.NAN
+    let inf = std.f64.INFINITY
+    // Four squares: a tie, two NaN, infinities, and negative infinities only.
+    let x = conv_grid<T>([1, 1, 2, 8], [1.0, 3.0, 2.0, nan, -inf, 5.0, -inf, -inf, 3.0, 3.0, nan, 9.0, inf, inf, -inf, -inf])?
+    let g = Graph.new<T>()
+    let n = g.input(x.view())
+    let y = g.max_pool2d(n, 2)?
+    assert conv_equal(g.value(y)?, conv_grid<T>([1, 1, 1, 4], [3.0, nan, inf, -inf])?.view())
+    let slope = g.gradient(g.sum(y)?, [n])?[0]
+    let first = conv_grid<T>([1, 1, 2, 8], [0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0])?
+    assert conv_equal(g.value(slope)?, first.view())
+    let z = g.mean_pool2d(n, 2)?
+    assert conv_equal(g.value(z)?, conv_grid<T>([1, 1, 1, 4], [2.5, nan, nan, -inf])?.view())
+    let even = g.gradient(g.sum(z)?, [n])?[0]
+    assert conv_equal(g.value(even)?, Tensor.full<T>([1, 1, 2, 8], Element.narrow<T>(0.25))?.view())
+    // Positive zero is larger than negative zero, as in the reduction, so it also gets the slope.
+    let zeros = conv_grid<T>([1, 1, 2, 2], [-0.0, -0.0, 0.0, 0.0])?
+    let m = g.input(zeros.view())
+    let top = g.max_pool2d(m, 2)?
+    assert pool_same_bits(g.value(top)?, conv_grid<T>([1, 1, 1, 1], [0.0])?.view())
+    let to = g.gradient(g.sum(top)?, [m])?[0]
+    assert conv_equal(g.value(to)?, conv_grid<T>([1, 1, 2, 2], [0.0, 0.0, 1.0, 0.0])?.view())
+}
+
+test "pools order ties, NaN, infinities and signed zeros by the documented rules" {
+    provide { Portable } {
+        pool_rules<f64>()?
+        pool_rules<f32>()?
+    }
+}
+
+test "the mean of large pixels does not overflow in f32 and keeps small terms" {
+    let big = conv_grid<f32>([1, 1, 2, 2], [3.0e38, 3.0e38, 3.0e38, 3.0e38])?
+    assert big.view().mean_pool2d(2)?.as_slice() == big.as_slice()[0..1]
+    let lost = conv_grid<f64>([1, 1, 2, 2], [1.0e16, 1.0, 1.0, -1.0e16])?
+    assert lost.view().mean_pool2d(2)?.as_slice() == [0.5]
+    // The first row overflows before the second one can cancel it, so pixels are added in reading order.
+    let most = std.f64.MAX
+    let order = conv_grid<f64>([1, 1, 2, 2], [most, most, -most, -most])?
+    assert order.view().reduce(.Mean)? == std.f64.INFINITY
+    assert order.view().mean_pool2d(2)?.as_slice() == [std.f64.INFINITY]
+    let g = Graph.new<f64>()
+    let made = g.mean_pool2d(g.input(order.view()), 2)?
+    assert g.value(made)?.as_slice() is .Some(xs) && xs == [std.f64.INFINITY]
+}
+
+// sqrt has an infinite slope at 0, a NaN slope at NaN and 1/4 at 4.
+priv fn pool_hidden<T: Element + Copy + std.Storable>() needs { blas.Blas } fails { Error, blas.Error } {
+    let nan = std.f64.NAN
+    // The losing pixels are zero. The last column is left over, and holds NaN too.
+    let x = conv_grid<T>([1, 1, 2, 5], [4.0, 0.0, 0.0, 0.0, nan, 0.0, 0.0, 0.0, 4.0, 0.0])?
+    let g = Graph.new<T>()
+    let n = g.input(x.view())
+    let y = g.max_pool2d(g.sqrt(n)?, 2)?
+    assert conv_equal(g.value(y)?, conv_grid<T>([1, 1, 1, 2], [2.0, 2.0])?.view())
+    let slope = g.gradient(g.sum(y)?, [n])?[0]
+    assert conv_equal(g.value(slope)?, conv_grid<T>([1, 1, 2, 5], [0.25, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.25, 0.0])?.view())
+    let bend = g.gradient(g.sum(slope)?, [n])?[0]
+    assert conv_equal(g.value(bend)?, conv_grid<T>([1, 1, 2, 5], [-0.03125, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -0.03125, 0.0])?.view())
+    // Overlapping squares: only the middle column is in both.
+    let k = g.input(conv_grid<T>([1, 1, 2, 3], [0.0, 4.0, 0.0, 0.0, 0.0, nan])?.view())
+    let left = g.where(Mask.from_vec([1, 1, 1, 2], [true, false])?, g.max_pool2d(g.sqrt(k)?, 2, .Some(1))?, g.input(Tensor.zeros<T>([1, 1, 1, 1])?.view()))?
+    let one = g.gradient(g.sum(left)?, [k])?[0]
+    assert conv_equal(g.value(one)?, conv_grid<T>([1, 1, 2, 3], [0.0, 0.25, 0.0, 0.0, 0.0, 0.0])?.view())
+    // Means: a pixel between squares, one behind the last square, and a square that a choice leaves out.
+    let q = g.input(conv_grid<T>([1, 1, 1, 6], [4.0, 0.0, 4.0, nan, 0.0, 0.0])?.view())
+    let means = g.mean_pool2d(g.sqrt(q)?, 1, .Some(2))?
+    let kept = g.where(Mask.from_vec([1, 1, 1, 3], [true, true, false])?, means, g.input(Tensor.zeros<T>([1, 1, 1, 1])?.view()))?
+    let part = g.gradient(g.sum(kept)?, [q])?[0]
+    assert conv_equal(g.value(part)?, conv_grid<T>([1, 1, 1, 6], [0.25, 0.0, 0.25, 0.0, 0.0, 0.0])?.view())
+    let again = g.gradient(g.sum(part)?, [q])?[0]
+    assert conv_equal(g.value(again)?, conv_grid<T>([1, 1, 1, 6], [-0.03125, 0.0, -0.03125, 0.0, 0.0, 0.0])?.view())
+    let r = g.input(conv_grid<T>([1, 1, 3, 3], [4.0, 4.0, 0.0, 4.0, 4.0, nan, 0.0, 0.0, 0.0])?.view())
+    let edge = g.gradient(g.sum(g.mean_pool2d(g.sqrt(r)?, 2)?)?, [r])?[0]
+    assert conv_equal(g.value(edge)?, conv_grid<T>([1, 1, 3, 3], [0.0625, 0.0625, 0.0, 0.0625, 0.0625, 0.0, 0.0, 0.0, 0.0])?.view())
+}
+
+test "pixels that a pool does not use have gradient zero behind infinite and NaN slopes" {
+    provide { Portable } {
+        pool_hidden<f64>()?
+        pool_hidden<f32>()?
+    }
+}
+
+// Pixels are 0.3 apart or more, so finite differences never change which one is largest.
+priv fn pool_spread<T: Element + Copy + std.Storable>(shape: [u64]) -> Tensor<T> fails { Error } {
+    let xs: Vec<T> = []
+    let size = volume(shape)?
+    for i in 0..size { xs.push(Element.narrow<T>(0.3 * ((i * 17 + 5) % size).to_f64() - 3.1)) }
+    Tensor.from_vec<T>(shape, xs)?
+}
+
+priv fn pool_use<T: Element + Copy + std.Storable>(mut g: Graph<T>, n: Node, way: u64) -> Node fails { Error } {
+    let max = way % 2 == 0
+    // Rising, so the order of the pixels stays.
+    let bend = g.exp(g.mul(n, number(mut g, 0.4))?)?
+    let y = match way / 2 {
+        0 => pool_node(mut g, bend, 2, .None, max)?,
+        1 => pool_node(mut g, bend, 2, .Some(1), max)?,
+        _ => pool_node(mut g, bend, 1, .Some(2), max)?,
+    }
+    g.mul(y, y)?
+}
+
+priv fn pool_slopes<T: Element + Copy + std.Storable>(limit: f64) needs { blas.Blas } fails { Error, blas.Error } {
+    let x = pool_spread<T>([2, 1, 3, 5])?
+    for way in 0u64..6 {
+        let once = check_gradient(x.view(), |mut g, n| total(mut g, pool_use(mut g, n, way)?)?)?
+        assert once.error < limit
+        let twice = check_gradient(x.view(), |mut g, n| {
+            let slopes = g.gradient(total(mut g, pool_use(mut g, n, way)?)?, [n])?
+            total(mut g, slopes[0])?
+        })?
+        assert twice.error < limit
+    }
+}
+
+test "first and second derivatives of pools pass the checker in both types" {
+    provide { Portable } {
+        pool_slopes<f64>(1.0e-4)?
+        pool_slopes<f32>(5.0e-2)?
+    }
+}

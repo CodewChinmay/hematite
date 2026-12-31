@@ -816,3 +816,41 @@ gradient descent, with a loss that uses `cholesky` and `solve`. The data is synt
   Padding that meets an infinite slope behind a choice needed a new test, which catches the last one. The NumPy comparison caught 16.
 - **Failed attempts.** A finite-difference check of a second derivative failed in f32, because the test chose a branch by the sign of the
   output and the difference stepped over the kink. The test now uses a fixed choice.
+
+## 2026-12-31 · Max and mean pooling
+
+`max_pool2d` and `mean_pool2d` for `View` and `Graph` in [pool.blood](../pool.blood), for [issue 30](https://github.com/desboisGIT/hematite/issues/30).
+
+- **No new graph step.** The graph operations take pixels from the flat array with `take` and reshape them. The maximum takes one pixel per
+  square. The mean takes all pixels, one row per square, and reduces the rows. So gradients, second derivatives and the rule for pixels that are not
+  used come from steps that already exist. The values have the same bits as the array methods.
+- **Ties.** The first of equal pixels gets the whole gradient, as in `argmax`. `reduce_axis` shares it instead. One pixel keeps the gradient
+  a plain copy. One exception to `argmax`: +0 is larger than -0, because the value must equal the `.Max` reduction.
+- **NaN.** A square with NaN gives NaN, and its gradient goes to the first NaN. The mean of such a square is NaN, and its gradient is the usual equal part.
+- **The stride is an `Option`.** Blood 0.0.28 does not accept `stride: u64 = size`, because a default cannot name another argument.
+- **Errors.** Rank, zero stride and `WindowSize` are the ones of `conv2d`. A size of zero without a stride is reported as `WindowSize`, not as `ZeroStep`.
+- **NumPy.** `validation/images.py` compares 304 image batches, half in each type, with `sliding_window_view`, some with NaN. 884 arrays are equal: all
+  maxima, their second derivatives, and their slopes where no sum rounds. Means are compared with `math.fsum`, relative to the mean itself: no error in f64
+  and at most 6.0e-8 in f32. Slopes differ by at most 3.3e-16 in f64 and 7.5e-8 in f32, and second derivatives of the mean by 0 and 9.3e-8.
+- **Time.** 32 x 16 images of 28 x 28 with size 2 on an Apple M4, one thread, median of 60 runs, range over two runs of the program.
+  Other jobs were running, with a load average near 5 on 10 cores.
+
+  | Work | f64 | f32 |
+  |---|---|---|
+  | max, forward | 0.90 to 0.91 ms | 0.80 to 0.81 ms |
+  | max in a graph, forward and gradient | 2.10 to 2.14 ms | 1.72 ms |
+  | mean, forward | 0.70 ms | 0.76 ms |
+  | mean in a graph, forward and gradient | 4.77 to 4.99 ms | 4.48 ms |
+
+  Command: `blood build --release --frozen benchmarks.images.main -o build/measure-images && ./build/measure-images`.
+- **Slow versions.** The gradient of the maximum first took 10.7 ms with the forward pass in f64. Most of it was the reverse of `reshape`, which selected again
+  what was already selected. It now passes the selection on, as `permute` does. Comparing pixels with separate tests for NaN and zero took 2.2 ms
+  forward. One comparison of ordered bits takes 0.9 ms. The mean first picked rows, then columns, and swapped axes. That took 5.6 ms, with the same bits
+  and more copies of the images. A step of its own for the mean would need fewer copies. It was not built, because two convolution layers
+  take 24 ms on the same batch.
+- **Nothing else got slower.** The two programs for the 30 array workloads are byte for byte the same as before. The digit reader takes 1.00 times as long in the
+  median of 11 pairs, both with `Graph` and by hand.
+- **Deliberate faults.** 28: strides, offsets, swapped axes, the last tie, NaN and zero order, missing factors, each check, and the rules for selected
+  pixels. The Blood tests caught 27 at once. Adding the pixels of a mean column by column needed a new test, in which the order
+  decides whether the sum overflows.
+- **A slow check.** `validation/images.py` took 25 s, because reading each array copied the rest of the stream. It now keeps a position and takes 1.2 s.

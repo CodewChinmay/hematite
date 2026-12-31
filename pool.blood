@@ -1,0 +1,128 @@
+namespace hematite
+
+// Where the squares of a pool lie. The first one starts at the first pixel, and pixels after the last one are not used.
+@derive(Copy)
+priv struct Squares {
+    size: u64
+    stride: u64
+    shape: [u64; 4]
+}
+
+priv fn pool_squares(x: [u64], size: u64, stride: Option<u64>) -> Squares fails { Error } {
+    if x.len() != 4 { fail .Rank { expected: 4, actual: x.len() } }
+    let step = stride ?? size
+    // Without a stride, a size of zero is the mistake to report.
+    if step == 0 && stride is .Some(_) { fail .ZeroStep }
+    let down = places(2, x[2], size, step, 0)?
+    let across = places(3, x[3], size, step, 0)?
+    let shape: [u64; 4] = [x[0], x[1], down, across]
+    let _ = volume(shape)?
+    Squares { size, stride: step, shape }
+}
+
+// The distance in the data from the first pixel of the images to the first pixel of square `at`.
+priv fn corner(p: Squares, steps: [i64], at: u64) -> i64 {
+    let j = at % p.shape[3]
+    let i = at / p.shape[3] % p.shape[2]
+    let image = at / (p.shape[3] * p.shape[2])
+    (image / p.shape[1]).to_i64() * steps[0] + (image % p.shape[1]).to_i64() * steps[1]
+        + (i * p.stride).to_i64() * steps[2] + (j * p.stride).to_i64() * steps[3]
+}
+
+// A positive number that orders pixels as the `.Max` reduction does. One comparison of these is faster than the separate
+// tests for NaN and for the sign of zero.
+priv fn pixel_order(x: f64) -> u64 {
+    let sign: u64 = 1 << 63
+    let bits = x.to_bits()
+    if x.is_nan() { std.u64.MAX } else if bits >= sign { bits ^ std.u64.MAX } else { bits | sign }
+}
+
+// The place in the data of the largest pixel of each square. NaN is larger than every number and +0 is larger than -0,
+// as in the `.Max` reduction. Of equal pixels the first in reading order is taken.
+priv fn pool_places<T: Element + Copy + std.Storable>(x: View<T>, p: Squares) -> Vec<i64> fails { Error } {
+    let count = volume(p.shape)?
+    let out = Vec.with_capacity<i64>(count)
+    let steps = x.strides()
+    for at in 0..count {
+        let first = x.layout.base + corner(p, steps, at)
+        let best = first
+        let top: u64 = 0
+        for r in 0..p.size {
+            for c in 0..p.size {
+                let from = first + r.to_i64() * steps[2] + c.to_i64() * steps[3]
+                let height = pixel_order(Element.wide<T>(x.data[from.to_u64()]))
+                best = if height > top { from } else { best }
+                top = if height > top { height } else { top }
+            }
+        }
+        out.push(best)
+    }
+    out
+}
+
+/// The largest pixel of each square of `size` by `size` pixels, for images of shape `[batch, channels, height, width]`.
+/// `stride` is the step between squares on both axes, and is `size` unless given. Rows and columns left over at the
+/// bottom and the right are dropped. A square that holds NaN gives NaN.
+pub fn View.max_pool2d<T: Element + Copy + std.Storable>(x: View<T>, size: u64, stride: Option<u64> = .None) -> Tensor<T> fails { Error } {
+    let p = pool_squares(x.shape(), size, stride)?
+    let from = pool_places(x, p)?
+    let data = Vec.with_capacity<T>(from.len())
+    for i in from { data.push(x.data[i.to_u64()]) }
+    Tensor { data, dims: p.shape.to_vec() }
+}
+
+/// The mean of each square of `size` by `size` pixels, with the same shapes, `stride` and dropped edges as `max_pool2d`.
+/// Sums are compensated and rounded once, as in the `.Mean` reduction.
+pub fn View.mean_pool2d<T: Element + Copy + std.Storable>(x: View<T>, size: u64, stride: Option<u64> = .None) -> Tensor<T> fails { Error } {
+    let p = pool_squares(x.shape(), size, stride)?
+    let count = volume(p.shape)?
+    let data = Vec.with_capacity<T>(count)
+    let steps = x.strides()
+    for at in 0..count {
+        let first = x.layout.base + corner(p, steps, at)
+        let sum = initial(.Mean)
+        for r in 0..p.size {
+            for c in 0..p.size {
+                let from = first + r.to_i64() * steps[2] + c.to_i64() * steps[3]
+                accumulate(mut sum, .Mean, Element.wide<T>(x.data[from.to_u64()]))
+            }
+        }
+        data.push(Element.narrow<T>(finish(sum, .Mean, p.size * p.size)))
+    }
+    Tensor { data, dims: p.shape.to_vec() }
+}
+
+/// The largest pixel of each square, as `View.max_pool2d`. The whole gradient goes to that pixel, and to the first one
+/// in reading order when several are equal. In a square that holds NaN it goes to the first NaN.
+pub fn Graph.max_pool2d<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: Node, size: u64, stride: Option<u64> = .None) -> Node fails { Error } {
+    let v = g.value(x)?
+    let p = pool_squares(v.shape(), size, stride)?
+    let from = pool_places(v, p)?
+    let count = v.len()
+    // Values of a graph are dense, so a place in the data is a position in the flat array.
+    g.reshape(g.take(g.reshape(x, [count])?, 0, from)?, p.shape)?
+}
+
+/// The mean of each square, as `View.mean_pool2d`. Each pixel gets an equal part of the gradient of every square it is in.
+pub fn Graph.mean_pool2d<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: Node, size: u64, stride: Option<u64> = .None) -> Node fails { Error } {
+    let v = g.value(x)?
+    let p = pool_squares(v.shape(), size, stride)?
+    let from = pool_pixels(v, p)?
+    let count = v.len()
+    // One row for each square.
+    let rows: [u64; 5] = [p.shape[0], p.shape[1], p.shape[2], p.shape[3], size * size]
+    g.reduce_axis(g.reshape(g.take(g.reshape(x, [count])?, 0, from)?, rows)?, -1, .Mean)?
+}
+
+// The place in the data of every pixel of every square, one square after the other.
+priv fn pool_pixels<T: Element + Copy + std.Storable>(x: View<T>, p: Squares) -> Vec<i64> fails { Error } {
+    let steps = x.strides()
+    let out = Vec.with_capacity<i64>(volume([p.shape[0], p.shape[1], p.shape[2], p.shape[3], p.size, p.size])?)
+    for at in 0..volume(p.shape)? {
+        let first = x.layout.base + corner(p, steps, at)
+        for r in 0..p.size {
+            for c in 0..p.size { out.push(first + r.to_i64() * steps[2] + c.to_i64() * steps[3]) }
+        }
+    }
+    out
+}

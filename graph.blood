@@ -563,7 +563,7 @@ priv fn pull<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, slope: 
         .Shape { a } => {
             let shape = g.value(a)?.shape().to_vec()
             let next: Option<Node> = if support is .Some(n) { .Some(reshaped(mut g, n, shape)?) } else { .None }
-            give(mut g, a, reshaped(mut g, s, shape)?, next, mut slopes)?
+            pass_selected(mut g, a, reshaped(mut g, s, shape)?, next, mut slopes)?
         },
         .Flip { a } => {
             let next: Option<Node> = if support is .Some(n) { .Some(flip(mut g, n)?) } else { .None }
@@ -1077,7 +1077,7 @@ priv fn give<T: Element + Copy + std.Storable>(mut g: Graph<T>, to: Node, s: Nod
     merge_slope(mut g, to, sum_to(mut g, part, shape)?, next, mut slopes)?
 }
 
-// Choice, addition and contraction already produce zero in inactive lanes.
+// Choice, addition, contraction and moving elements already produce zero in inactive lanes.
 // Only earlier operations need support, since inputs end the reverse walk.
 priv fn pass_selected<T: Element + Copy + std.Storable>(mut g: Graph<T>, to: Node, s: Node, support: Option<Node>, mut slopes: Vec<Option<Slope>>) fails { Error } {
     let shape = g.value(to)?.shape().to_vec()
