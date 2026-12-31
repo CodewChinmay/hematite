@@ -35,6 +35,17 @@ priv enum Step {
     CrossEntropy { a: Node, classes: u64 }
     // The images, the filters and the outputs. Of the one that the step makes, only the shape is read.
     Convolve { makes: Part, parts: [Slope; 3], stride: u64, padding: u64 }
+    // The rules of the steps below are in gradients.blood.
+    // `letters` is the first of three places in `Graph.lists`: the letters of `a`, of `b` and of the output.
+    Einsum { a: Slope, b: Option<Slope>, letters: u64 }
+    Best { a: Node, b: Node }
+    RunTotal { a: Node, axis: u64, back: bool }
+    // Here too, `axis` is the rank of `a` for the whole array.
+    Deviate { a: Node, axis: u64, ddof: u64, root: bool }
+    // The distances from the mean of each group, times a number.
+    Center { a: Node, axis: u64, factor: f64 }
+    // The slope of `deviation` for `a`.
+    Direction { a: Node, deviation: Node, axis: u64, divisor: f64 }
 }
 
 priv struct Entry<T> {
@@ -496,6 +507,12 @@ priv fn needs_any(step: Step, lists: [Vec<u64>], groups: [Vec<Contribution>], ne
             for part in [Part.Images, Part.Filters, Part.Outputs] { if part != makes && needed[parts[part_index(part)].value.at] { return true } }
             false
         },
+        .Einsum { a, b } => needed[a.value.at] || (b is .Some(r) && needed[r.value.at]),
+        .Best { a, b } => needed[a.at] || needed[b.at],
+        .RunTotal { a } => needed[a.at],
+        .Deviate { a } => needed[a.at],
+        .Center { a } => needed[a.at],
+        .Direction { a } => needed[a.at],
     }
 }
 
@@ -807,6 +824,15 @@ priv fn pull<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, slope: 
                 if part != makes && needed[all[part_index(part)].value.at] { pull_convolution(mut g, part, all, stride, padding, mut slopes)? }
             }
         },
+        .Einsum { a, b, letters } => pull_einsum(mut g, slope, a, b, letters, needed, mut slopes)?,
+        .Best { a, b } => pull_best(mut g, y, slope, a, b, needed, mut slopes)?,
+        .RunTotal { a, axis, back } => pull_total(mut g, slope, a, axis, back, mut slopes)?,
+        .Deviate { a, axis, ddof, root } => pull_deviate(mut g, y, slope, a, axis, ddof, root, mut slopes)?,
+        .Center { a, axis, factor } => {
+            let next = whole_groups(mut g, support, axis)?
+            pass_selected(mut g, a, center(mut g, s, axis, factor)?, next, mut slopes)?
+        },
+        .Direction { a, deviation, axis, divisor } => pull_direction(mut g, y, slope, a, deviation, axis, divisor, mut slopes)?,
     }
 }
 

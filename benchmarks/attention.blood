@@ -1,0 +1,123 @@
+// Time one training step of an attention layer written with einsum, and the same layer from matmul, reshape and permute.
+// Then the slopes of a variance, a deviation, a running total and a maximum, beside the same formula from older operations.
+namespace benchmarks.attention
+
+const BATCH: u64 = 16
+const PLACES: u64 = 64
+const HEADS: u64 = 4
+const WIDTH: u64 = 32
+
+// Queries, keys and values are [batch, heads, places, width]. The weights have shape [heads * width, heads, width].
+priv fn letters<T: hematite.Element + Copy + std.Storable>(mut g: hematite.Graph<T>, x: hematite.Node, w: [hematite.Node]) -> hematite.Node needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let q = g.einsum("bte,ehd->bhtd", [x, w[0]])?
+    let k = g.einsum("bte,ehd->bhtd", [x, w[1]])?
+    let v = g.einsum("bte,ehd->bhtd", [x, w[2]])?
+    let scores = g.scale(g.einsum("bhqd,bhkd->bhqk", [q, k])?, 1.0 / WIDTH.to_f64().sqrt())?
+    let mixed = g.einsum("bhqk,bhkd->bhqd", [g.exp(g.log_softmax(scores)?)?, v])?
+    g.einsum("bhtd,ehd->bte", [mixed, w[3]])?
+}
+
+priv fn split<T: hematite.Element + Copy + std.Storable>(mut g: hematite.Graph<T>, x: hematite.Node, w: hematite.Node) -> hematite.Node needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let flat = g.matmul(x, g.reshape(w, [HEADS * WIDTH, HEADS * WIDTH])?)?
+    g.permute(g.reshape(flat, [BATCH, PLACES, HEADS, WIDTH])?, [0, 2, 1, 3])?
+}
+
+priv fn products<T: hematite.Element + Copy + std.Storable>(mut g: hematite.Graph<T>, x: hematite.Node, w: [hematite.Node]) -> hematite.Node needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let q = split(mut g, x, w[0])?
+    let k = split(mut g, x, w[1])?
+    let v = split(mut g, x, w[2])?
+    let scores = g.scale(g.matmul(q, g.transpose(k)?)?, 1.0 / WIDTH.to_f64().sqrt())?
+    let mixed = g.permute(g.matmul(g.exp(g.log_softmax(scores)?)?, v)?, [0, 2, 1, 3])?
+    let last = g.transpose(g.reshape(w[3], [HEADS * WIDTH, HEADS * WIDTH])?)?
+    g.matmul(g.reshape(mixed, [BATCH, PLACES, HEADS * WIDTH])?, last)?
+}
+
+@inline(never)
+priv fn step<T: hematite.Element + Copy + std.Storable>(named: bool, slope: bool, x: hematite.View<T>, weights: [hematite.Tensor<T>]) -> f64 needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let g = hematite.Graph.new<T>()
+    let input = g.input(x)
+    let w: Vec<hematite.Node> = []
+    for t in weights { w.push(g.input(t.view())) }
+    let y = if named { letters(mut g, input, w)? } else { products(mut g, input, w)? }
+    let error = g.sub(y, input)?
+    let loss = g.reduce(g.mul(error, error)?, .Mean)?
+    if !slope { return hematite.Element.wide<T>(g.value(loss)?.get([])?).black_box() }
+    let slopes = g.gradient(loss, w)?
+    hematite.Element.wide<T>(g.value(slopes[0])?.get([1, 2, 3])?).black_box()
+}
+
+@inline(never)
+priv fn other<T: hematite.Element + Copy + std.Storable>(way: u64, new: bool, x: hematite.View<T>, y: hematite.View<T>) -> f64 needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let g = hematite.Graph.new<T>()
+    let a = g.input(x)
+    let b = g.input(y)
+    let axis: i64 = if way == 1 { 1 } else { 0 }
+    let z = if way < 3 {
+        if new { if way == 2 { g.stddev_axis(a, axis)? } else { g.variance_axis(a, axis)? } } else {
+            let d = g.sub(a, g.reduce_axis(a, axis, .Mean, .Keep)?)?
+            let v = g.reduce_axis(g.mul(d, d)?, axis, .Mean)?
+            if way == 2 { g.sqrt(v)? } else { v }
+        }
+    } else if way == 3 {
+        if new { g.cumsum(a)? } else {
+            // A product with a triangle of ones.
+            let ones = hematite.Tensor.ones<T>([x.shape()[1], x.shape()[1]])?
+            for i in 0..x.shape()[1] { for j in 0..i { ones.set([i.to_i64(), j.to_i64()], hematite.Element.narrow<T>(0.0))? } }
+            g.matmul(a, g.input(ones.view()))?
+        }
+    } else if new { g.maximum(a, b)? } else { g.where(x.compare(.Gt, y)?, a, b)? }
+    let slopes = g.gradient(g.sum(z)?, [a])?
+    hematite.Element.wide<T>(g.value(slopes[0])?.get([1, 2])?).black_box()
+}
+
+priv fn summary(mut times: Vec<u64>) -> str {
+    std.slice.sort(mut times)
+    "${times[0] / 1000} ${times[times.len() / 2] / 1000}"
+}
+
+priv fn measure<T: hematite.Element + Copy + std.Storable>(name: str) needs { blas.Blas, std.sys.Host } fails { std.sys.IoError, hematite.Error, blas.Error } {
+    let rng = std.rand.seeded(41)
+    let x = hematite.Tensor.normal<T>([BATCH, PLACES, HEADS * WIDTH], mut rng)?
+    let small = hematite.Tensor.scalar<T>(hematite.Element.narrow<T>(0.1))
+    let weights: Vec<hematite.Tensor<T>> = []
+    for _ in 0..4 { weights.push(hematite.Tensor.normal<T>([HEADS * WIDTH, HEADS, WIDTH], mut rng)?.view().mul(small.view())?) }
+    for slope in [false, true] {
+        let first: Vec<u64> = []
+        let second: Vec<u64> = []
+        let gap = 0.0
+        for _ in 0..40 {
+            let start = std.perf.now_ns()
+            let p = step(true, slope, x.view(), weights)?
+            let middle = std.perf.now_ns()
+            let q = step(false, slope, x.view(), weights)?
+            second.push(std.perf.now_ns() - middle)
+            first.push(middle - start)
+            gap = (p - q).abs() / q.abs()
+        }
+        let what = if slope { "loss and slopes" } else { "loss" }
+        std.sys.Stdio.write_out("$name attention, $what: einsum ${summary(mut first)}, matmul ${summary(mut second)}, relative gap $gap\n")?
+    }
+    let a = hematite.Tensor.normal<T>([1024, 1024], mut rng)?
+    let b = hematite.Tensor.normal<T>([1024, 1024], mut rng)?
+    for (way, what) in [(0u64, "variance of columns"), (1, "variance of rows"), (2, "deviation of columns"), (3, "running total of rows"), (4, "maximum")] {
+        let first: Vec<u64> = []
+        let second: Vec<u64> = []
+        for _ in 0..15 {
+            let start = std.perf.now_ns()
+            let _ = other(way, true, a.view(), b.view())?
+            let middle = std.perf.now_ns()
+            let _ = other(way, false, a.view(), b.view())?
+            second.push(std.perf.now_ns() - middle)
+            first.push(middle - start)
+        }
+        std.sys.Stdio.write_out("$name $what and slope: new ${summary(mut first)}, older operations ${summary(mut second)}\n")?
+    }
+}
+
+pub fn main() fails { std.sys.IoError, hematite.Error, blas.Error } {
+    provide { std.sys.Host, hematite.Portable } {
+        std.sys.Stdio.write_out("best and median in microseconds\n")?
+        measure<f64>("f64")?
+        measure<f32>("f32")?
+    }
+}

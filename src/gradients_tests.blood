@@ -1,0 +1,661 @@
+namespace hematite
+
+priv fn grads_of<T: Element + Copy + std.Storable>(shape: [u64], xs: [f64]) -> Tensor<T> fails { Error } {
+    Tensor.from_vec<T>(shape, View.from_slice<f64>([xs.len()], xs)?.convert<f64, T>().as_slice().to_vec())?
+}
+
+// The same numbers. NaN equals NaN, and zeros of both signs are equal.
+priv fn grads_same<T: Element + Copy + std.Storable>(a: View<T>, shape: [u64], xs: [f64], limit: f64 = 0.0) -> bool {
+    if !std.slice.eq(a.shape(), shape) || a.len() != xs.len() { return false }
+    for i in 0..xs.len() {
+        let x = Element.wide<T>(a.data[i])
+        let same = x == xs[i] || (x.is_nan() && xs[i].is_nan()) || (x - xs[i]).abs() <= limit * xs[i].abs()
+        if !same { return false }
+    }
+    true
+}
+
+priv fn grads_bits<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> bool {
+    if !std.slice.eq(a.shape(), b.shape()) { return false }
+    for i in 0..a.len() { if Element.wide<T>(a.data[i]).to_bits() != Element.wide<T>(b.data[i]).to_bits() { return false } }
+    true
+}
+
+// First and second derivatives of f, checked against finite differences.
+priv fn grads_check<T: Element + Copy + std.Storable>(x: View<T>, limit: f64, f: |mut Graph<T>, Node| -> Node fails E) needs { blas.Blas } fails { Error, blas.Error, E } {
+    let once = check_gradient(x, |mut g, n| total(mut g, f(mut g, n)?)?)?
+    assert once.error < limit
+    let twice = check_gradient(x, |mut g, n| {
+        let y = f(mut g, n)?
+        let slopes = g.gradient(total(mut g, y)?, [n])?
+        total(mut g, slopes[0])?
+    })?
+    assert twice.error < limit
+}
+
+// ---- Einsum ----
+
+// A text with its shapes. The square of the input is used, so that second derivatives are not zero.
+priv fn grads_texts() -> Vec<(str, Vec<u64>, Vec<u64>)> {
+    [
+        ("ij,jk->ik", [2, 3], [3, 2])
+        ("ij,jk->ki", [2, 3], [3, 2])
+        ("ij,kj->ik", [2, 3], [4, 3])
+        ("bqd,bkd->bqk", [2, 2, 3], [2, 3, 3])
+        ("bqk,bkd->bqd", [2, 2, 3], [2, 3, 2])
+        ("ij,ij->", [2, 3], [2, 3])
+        ("ij,ij->j", [2, 3], [2, 3])
+        ("i,j->ij", [3], [2])
+        ("i,j->ji", [3], [2])
+        ("ij,k->i", [2, 3], [2])
+        ("ij,k->", [2, 2], [3])
+        ("ii,i->i", [3, 3], [3])
+        ("ii,jj->", [3, 3], [2, 2])
+        ("iji,jk->k", [2, 3, 2], [3, 2])
+        ("ii,ii->", [3, 3], [3, 3])
+        ("i,->i", [3], [])
+        (",->", [], [])
+        ("ab,bc->", [2, 3], [3, 2])
+        ("abc,cd->dba", [2, 3, 2], [2, 2])
+    ]
+}
+
+test "einsum gradients of two inputs pass the checker in both types" {
+    provide { Portable } {
+        let rng = std.rand.seeded(31)
+        for (text, left, right) in grads_texts() {
+            let a = Tensor.uniform<f64>(left, mut rng)?
+            let b = Tensor.uniform<f64>(right, mut rng)?
+            grads_check(a.view(), 1.0e-4, |mut g, n| g.einsum(text, [g.mul(n, n)?, g.input(b.view())])?)?
+            grads_check(b.view(), 1.0e-4, |mut g, n| g.einsum(text, [g.input(a.view()), g.mul(n, n)?])?)?
+            let c = a.view().convert<f64, f32>()
+            let d = b.view().convert<f64, f32>()
+            grads_check(c.view(), 5.0e-2, |mut g, n| g.einsum(text, [g.mul(n, n)?, g.input(d.view())])?)?
+            grads_check(d.view(), 5.0e-2, |mut g, n| g.einsum(text, [g.input(c.view()), g.mul(n, n)?])?)?
+        }
+    }
+}
+
+test "einsum gradients of one input pass the checker, also for diagonals" {
+    provide { Portable } {
+        let rng = std.rand.seeded(32)
+        let cases: Vec<(str, Vec<u64>)> = [("ij->ji", [2, 3]), ("ijk->ki", [2, 3, 2]), ("ijk->kij", [2, 3, 1]), ("ijk->", [2, 2, 2]), ("ii->", [3, 3]), ("ii->i", [3, 3]), ("iji->j", [2, 3, 2]), ("iij->ji", [2, 2, 3]), ("iii->i", [2, 2, 2]), ("->", []), ("i->i", [3])]
+        for (text, shape) in cases {
+            let a = Tensor.uniform<f64>(shape, mut rng)?
+            grads_check(a.view(), 1.0e-4, |mut g, n| g.einsum(text, [g.mul(n, n)?])?)?
+            let c = a.view().convert<f64, f32>()
+            grads_check(c.view(), 5.0e-2, |mut g, n| g.einsum(text, [g.mul(n, n)?])?)?
+        }
+    }
+}
+
+test "both inputs of an einsum can be one node" {
+    provide { Portable } {
+        let rng = std.rand.seeded(33)
+        let a = Tensor.uniform<f64>([3, 3], mut rng)?
+        for text in ["ij,jk->ik", "ij,ij->", "ii,jk->k", "ij,kj->ki"] {
+            grads_check(a.view(), 1.0e-4, |mut g, n| g.einsum(text, [n, n])?)?
+        }
+    }
+}
+
+// The slope of every element as a plain loop over all letters: the weight of the result times the other factor.
+// With flags instead of values it counts the terms that use the element.
+priv fn grads_plain(xs: [Tensor<f64>], axes: [Vec<u64>], output: [u64], sizes: [u64], used: [bool], weights: Tensor<f64>) -> Vec<Tensor<f64>> fails { Error } {
+    let out: Vec<Tensor<f64>> = []
+    for x in xs { out.push(x.view().zeros_like()) }
+    let count: u64 = 1
+    for k in 0..sizes.len() { if used[k] { count *= sizes[k] } }
+    for i in 0..count {
+        let index: Vec<u64> = Vec.filled(sizes.len(), 0)
+        let rest = i
+        for k in 0..sizes.len() { if used[k] { index[k] = rest % sizes[k]; rest /= sizes[k] } }
+        let w = weights.get(coordinates(output, index))?
+        for n in 0..xs.len() {
+            let at = coordinates(axes[n], index)
+            let other = if xs.len() == 1 { 1.0 } else { xs[1 - n].get(coordinates(axes[1 - n], index))? }
+            out[n].set(at, out[n].get(at)? + w * other)?
+        }
+    }
+    out
+}
+
+// Random letters, sizes from 0 to 3 and whole numbers, so that every slope is exact. A choice switches off some results,
+// whose weights are infinite, and the slope behind each input is infinite where only those results use it.
+test "generated einsum slopes equal plain loops, and unused elements get zero" (seed: u64, mut t: std.Tape) {
+    provide { Portable } {
+        let sizes: Vec<u64> = []
+        for _ in 0..5 { sizes.push(if t.pick(12) == 0 { 0 } else { 1 + t.pick(3) }) }
+        let axes: Vec<Vec<u64>> = []
+        let used = Vec.filled(5, false)
+        for _ in 0..1 + t.pick(2) {
+            let list: Vec<u64> = []
+            for _ in 0..t.pick(5) { let k = t.pick(5); list.push(k); used[k] = true }
+            axes.push(list)
+        }
+        let output: Vec<u64> = []
+        for k in 0..5 { if used[k] && t.pick(2) == 0 { output.insert(t.pick(output.len() + 1), k)? } }
+        let bytes: Vec<u8> = []
+        for n in 0..axes.len() {
+            if n > 0 { bytes.push(',') }
+            for k in axes[n] { bytes.push(NAMES[k]) }
+        }
+        bytes.push('-')
+        bytes.push('>')
+        for k in output { bytes.push(NAMES[k]) }
+        let text = std.text.from_utf8(bytes)?
+        let xs: Vec<Tensor<f64>> = []
+        for list in axes {
+            let data: Vec<f64> = []
+            for _ in 0..volume(sizes_of(sizes, list))? { data.push(1.0 + t.pick(4).to_f64()) }
+            xs.push(Tensor.from_vec<f64>(sizes_of(sizes, list), data)?)
+        }
+        let shape = sizes_of(sizes, output)
+        let kept: Vec<bool> = []
+        let weights: Vec<f64> = []
+        for _ in 0..volume(shape)? {
+            let keep = t.pick(3) != 0
+            kept.push(keep)
+            weights.push(if keep { 1.0 + t.pick(3).to_f64() } else { 0.0 })
+        }
+        let w = Tensor.from_vec<f64>(shape, weights)?
+        let want = grads_plain(xs, axes, output, sizes, used, w)?
+        // The input is the square of a root, and that root is 0 where no kept result uses the element.
+        let g = Graph.new<f64>()
+        let inputs: Vec<Node> = []
+        let nodes: Vec<Node> = []
+        for n in 0..xs.len() {
+            let start = xs[n].view().mul(xs[n].view())?
+            for i in 0..start.data.len() { if want[n].data[i] == 0.0 { start.data[i] = 0.0 } }
+            inputs.push(g.input(start.view()))
+            nodes.push(g.sqrt(inputs[n])?)
+        }
+        let y = g.einsum(text, nodes)?
+        let views: Vec<View<f64>> = []
+        for n in nodes { views.push(g.value(n)?) }
+        assert grads_bits(g.value(y)?, einsum(text, views)?.view())
+        let mask = Mask.from_vec(shape, kept)?
+        let part = g.where(mask, g.mul(y, g.input(w.view()))?, g.input(Tensor.scalar<f64>(0.0).view()))?
+        let loss = g.sum(part)?
+        // Zeroing the unused inputs changes no term of a kept result.
+        let direct = g.gradient(loss, nodes)?
+        for n in 0..xs.len() { assert grads_same(g.value(direct[n])?, xs[n].shape(), want[n].as_slice()) }
+        let slopes = g.gradient(loss, inputs)?
+        for n in 0..xs.len() {
+            let deep: Vec<f64> = []
+            for i in 0..xs[n].len() { deep.push(if want[n].data[i] == 0.0 { 0.0 } else { want[n].data[i] / (2.0 * xs[n].data[i]) }) }
+            assert grads_same(g.value(slopes[n])?, xs[n].shape(), deep, 1.0e-15)
+        }
+        // A second derivative is finite too, so no unused element leaks into it.
+        let sum = number(mut g, 0.0)
+        for s in slopes { sum = g.add(sum, g.sum(s)?)? }
+        for s in g.gradient(sum, inputs)? { assert g.value(s)?.is_finite().all() }
+    }
+}
+
+priv fn grads_infinite<T: Element + Copy + std.Storable>() needs { blas.Blas } fails { Error, blas.Error } {
+    let inf = std.f64.INFINITY
+    let nan = std.f64.NAN
+    // The second row is not kept, so its infinite factors reach nothing. The first row does not use b's last column.
+    let g = Graph.new<T>()
+    let a = g.input(grads_of<T>([2, 2], [1.0, 2.0, inf, nan])?.view())
+    let b = g.input(grads_of<T>([2, 2], [3.0, 4.0, 5.0, inf])?.view())
+    let y = g.einsum("ij,jk->ik", [a, b])?
+    let mask = Mask.from_vec([2, 2], [true, false, false, false])?
+    let loss = g.sum(g.where(mask, y, g.input(Tensor.scalar<T>(Element.narrow<T>(0.0)).view()))?)?
+    let s = g.gradient(loss, [a, b])?
+    assert grads_same(g.value(s[0])?, [2, 2], [3.0, 5.0, 0.0, 0.0])
+    assert grads_same(g.value(s[1])?, [2, 2], [1.0, 0.0, 2.0, 0.0])
+    // Each of those slopes reads the other input only where a kept result does.
+    let r = g.gradient(g.add(g.sum(s[0])?, g.sum(s[1])?)?, [a, b])?
+    assert grads_same(g.value(r[0])?, [2, 2], [1.0, 1.0, 0.0, 0.0])
+    assert grads_same(g.value(r[1])?, [2, 2], [1.0, 0.0, 1.0, 0.0])
+    // The rule for b also skips an infinite factor where only the slope of the result is switched off.
+    let v = g.input(grads_of<T>([2, 2], [1.0, 1.0, inf, inf])?.view())
+    let q = g.gradient(g.sum(g.mul(s[0], v)?)?, [b])?[0]
+    assert grads_same(g.value(q)?, [2, 2], [1.0, 0.0, 1.0, 0.0])
+    // An infinity that a kept result uses stays visible, and a slope of zero times infinity is NaN.
+    let whole = g.gradient(g.sum(g.mul(y, g.input(grads_of<T>([2, 1], [0.0, 1.0])?.view()))?)?, [a])?[0]
+    assert grads_same(g.value(whole)?, [2, 2], [0.0, nan, 7.0, inf])
+    // A sum of factors can overflow although all of them are finite.
+    let top = if Element.size<T>() == 8 { std.f64.MAX } else { std.f32.MAX.to_f64() }
+    let c = g.input(grads_of<T>([2], [0.0, 4.0])?.view())
+    let d = g.input(grads_of<T>([2, 2], [top, top, 1.0, 1.0])?.view())
+    let z = g.einsum("i,ij->i", [g.sqrt(c)?, d])?
+    let last = g.where(Mask.from_vec([2], [false, true])?, z, g.input(Tensor.scalar<T>(Element.narrow<T>(0.0)).view()))?
+    let t = g.gradient(g.sum(last)?, [c, d])?
+    assert grads_same(g.value(t[0])?, [2], [0.0, 0.5])
+    assert grads_same(g.value(t[1])?, [2, 2], [0.0, 0.0, 2.0, 2.0])
+}
+
+test "infinite factors of results that are not kept stay out of einsum slopes" {
+    provide { Portable } {
+        grads_infinite<f64>()?
+        grads_infinite<f32>()?
+    }
+}
+
+test "elements beside a diagonal keep singular slopes out" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let n = g.input(grads_of<f64>([2, 2], [4.0, 0.0, 0.0, 16.0])?.view())
+        let s = g.gradient(g.sum(g.einsum("ii->i", [g.sqrt(n)?])?)?, [n])?[0]
+        assert grads_same(g.value(s)?, [2, 2], [0.25, 0.0, 0.0, 0.125])
+        let r = g.gradient(g.sum(s)?, [n])?[0]
+        assert grads_same(g.value(r)?, [2, 2], [-0.03125, 0.0, 0.0, -0.00390625])
+        // A row whose total is not kept, for a letter that is only summed.
+        let rows = g.input(grads_of<f64>([2, 2], [0.0, 0.0, 4.0, 16.0])?.view())
+        let totals = g.einsum("ij->i", [g.sqrt(rows)?])?
+        let kept = g.where(Mask.from_vec([2], [false, true])?, totals, g.input(Tensor.scalar<f64>(0.0).view()))?
+        assert grads_same(g.value(g.gradient(g.sum(kept)?, [rows])?[0])?, [2, 2], [0.0, 0.0, 0.25, 0.125])
+        // An axis of length one has nothing beside its diagonal.
+        let one = g.input(grads_of<f64>([1, 1], [0.0])?.view())
+        let steep = g.gradient(g.einsum("ii->", [g.sqrt(one)?])?, [one])?[0]
+        assert grads_same(g.value(steep)?, [1, 1], [std.f64.INFINITY])
+    }
+}
+
+test "an empty einsum gives zero slopes, also where the result has elements" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let a = g.input(grads_of<f64>([2], [0.0, 1.0])?.view())
+        let none = g.input(Tensor.zeros<f64>([0, 3])?.view())
+        // The sum over k is empty, so a takes no part, not even with its infinite slope.
+        let y = g.einsum("i,kj->ij", [g.sqrt(a)?, none])?
+        assert grads_same(g.value(y)?, [2, 3], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        let s = g.gradient(g.sum(y)?, [a, none])?
+        assert grads_same(g.value(s[0])?, [2], [0.0, 0.0])
+        assert std.slice.eq(g.value(s[1])?.shape(), [0, 3])
+        let z = g.sum(g.einsum("kj->j", [none])?)?
+        assert std.slice.eq(g.value(g.gradient(z, [none])?[0])?.shape(), [0, 3])
+        let e = g.sum(g.einsum("i,kj->ki", [g.sqrt(a)?, none])?)?
+        assert grads_same(g.value(g.gradient(e, [a])?[0])?, [2], [0.0, 0.0])
+    }
+}
+
+// ---- Variance and deviation ----
+
+priv fn grads_spread<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: Node, way: u64) -> Node fails { Error } {
+    match way {
+        0 => g.variance(x)?,
+        1 => g.variance(x, 1)?,
+        2 => g.stddev(x)?,
+        3 => g.stddev(x, 2)?,
+        4 => g.variance_axis(x, 0)?,
+        5 => g.variance_axis(x, -1, 1, .Keep)?,
+        6 => g.stddev_axis(x, 1, 1)?,
+        7 => g.stddev_axis(x, 0, 0, .Keep)?,
+        8 => g.stddev_axis(g.reshape(g.mul(x, x)?, [2, 3, 2])?, 1, 1)?,
+        9 => g.variance_axis(g.reshape(g.mul(x, x)?, [2, 3, 2])?, 1)?,
+        // Standardized columns.
+        _ => g.div(g.sub(x, g.reduce_axis(x, 0, .Mean)?)?, g.stddev_axis(x, 0)?)?,
+    }
+}
+
+test "variance and deviation gradients pass the checker in both types" {
+    provide { Portable } {
+        let x = grads_of<f64>([3, 4], [0.6, 1.7, 0.3, 1.1, 1.4, 0.5, 1.9, 0.2, 0.9, 1.2, 0.8, 1.6])?
+        let single = x.view().convert<f64, f32>()
+        for way in 0..11 {
+            grads_check(x.view(), 1.0e-4, |mut g, n| grads_spread(mut g, n, way)?)?
+            grads_check(single.view(), 5.0e-2, |mut g, n| grads_spread(mut g, n, way)?)?
+        }
+    }
+}
+
+test "a third derivative of a deviation passes the checker" {
+    provide { Portable } {
+        let x = grads_of<f64>([2, 3], [0.6, 1.7, 0.3, 1.1, 1.4, 0.5])?
+        let report = check_gradient(x.view(), |mut g, n| {
+            let once = g.gradient(total(mut g, g.stddev_axis(n, 1)?)?, [n])?[0]
+            let twice = g.gradient(total(mut g, once)?, [n])?[0]
+            total(mut g, twice)?
+        })?
+        assert report.error < 1.0e-4
+    }
+}
+
+priv fn grads_known<T: Element + Copy + std.Storable>(shift: f64, scale: f64) needs { blas.Blas } fails { Error, blas.Error } {
+    // d = (-3, -1, 1, 3) scale / 2, the variance is 5/4 scale^2 and its slopes are d / 2.
+    let g = Graph.new<T>()
+    let n = g.input(grads_of<T>([4], [shift, shift + scale, shift + 2.0 * scale, shift + 3.0 * scale])?.view())
+    let s = g.gradient(g.variance(n)?, [n])?[0]
+    assert grads_same(g.value(s)?, [4], [-0.75 * scale, -0.25 * scale, 0.25 * scale, 0.75 * scale], 2.0 * Element.precision<T>())
+    let u = g.gradient(g.stddev(n)?, [n])?[0]
+    let r = 5.0f64.sqrt()
+    let want: [f64; 4] = [-0.75 / r, -0.25 / r, 0.25 / r, 0.75 / r]
+    assert grads_same(g.value(u)?, [4], want, 2.0 * Element.precision<T>())
+}
+
+test "slopes of a small spread around a large value, and of extreme spreads, keep their digits" {
+    provide { Portable } {
+        grads_known<f64>(0.0, 1.0)?
+        grads_known<f64>(1.0e15, 1.0)?
+        grads_known<f64>(0.0, 2.0f64.pow(1021.0))?
+        grads_known<f64>(0.0, 2.0f64.pow(-1000.0))?
+        grads_known<f32>(16000000.0, 1.0)?
+        grads_known<f32>(0.0, 2.0f64.pow(125.0))?
+        grads_known<f32>(0.0, 2.0f64.pow(-120.0))?
+        // Both ends of the range. The variance overflows, but its slopes do not.
+        let g = Graph.new<f64>()
+        let top = std.f64.MAX
+        let n = g.input(grads_of<f64>([2], [top, -top])?.view())
+        let y = g.variance(n)?
+        assert g.value(y)?.get([])? == std.f64.INFINITY
+        assert grads_same(g.value(g.gradient(y, [n])?[0])?, [2], [top, -top])
+        assert grads_same(g.value(g.gradient(g.stddev(n)?, [n])?[0])?, [2], [0.5, -0.5], 1.0e-15)
+        // The deviation overflows here, and its slope is still right.
+        let wide = g.stddev(n, 1)?
+        assert g.value(wide)?.get([])? == std.f64.INFINITY
+        assert grads_same(g.value(g.gradient(wide, [n])?[0])?, [2], [0.5f64.sqrt(), -(0.5f64.sqrt())], 1.0e-15)
+    }
+}
+
+priv fn grads_groups<T: Element + Copy + std.Storable>(inner: u64) needs { blas.Blas } fails { Error, blas.Error } {
+    // Each of `inner` columns has another content: usual, constant, constant and infinite, NaN, usual...
+    let inf = std.f64.INFINITY
+    let nan = std.f64.NAN
+    let tops: [f64; 4] = [1.0, 0.1, inf, nan]
+    let ends: [f64; 4] = [3.0, 0.1, 1.0, 2.0]
+    let first: Vec<f64> = []
+    let last: Vec<f64> = []
+    let slope: Vec<f64> = []
+    let steep: Vec<f64> = []
+    for j in 0..inner { first.push(tops[j % 4]); last.push(ends[j % 4]) }
+    for v in last { first.push(v) }
+    for row in 0..2 {
+        let sign = if row == 0 { -1.0 } else { 1.0 }
+        for j in 0..inner {
+            // Beside an infinity, the distance from the mean is infinite and the infinity itself has none.
+            slope.push(match j % 4 { 0 => sign, 1 => 0.0, 2 => if row == 0 { nan } else { -inf }, _ => nan })
+            steep.push(match j % 4 { 0 => 0.5 * sign, 1 => 0.0, _ => nan })
+        }
+    }
+    let g = Graph.new<T>()
+    let n = g.input(grads_of<T>([2, inner], first)?.view())
+    let s = g.gradient(g.sum(g.variance_axis(n, 0)?)?, [n])?[0]
+    assert grads_same(g.value(s)?, [2, inner], slope)
+    let u = g.gradient(g.sum(g.stddev_axis(n, 0)?)?, [n])?[0]
+    assert grads_same(g.value(u)?, [2, inner], steep, 2.0 * Element.precision<T>())
+    // Second derivatives of the constant column are zero for the deviation.
+    let r = g.gradient(g.sum(g.mul(u, n)?)?, [n])?[0]
+    let flat = g.value(r)?.select(1, 1)?.to_tensor()
+    assert grads_same(flat.view(), [2], [0.0, 0.0])
+}
+
+test "equal elements have slope zero, and NaN and infinity stay in their group" {
+    provide { Portable } {
+        for inner in [2u64, 3, 4, 5, 9] {
+            grads_groups<f64>(inner)?
+            grads_groups<f32>(inner)?
+        }
+        // One element and a scalar are constant too.
+        let g = Graph.new<f64>()
+        let one = g.input(grads_of<f64>([], [7.0])?.view())
+        for root in [false, true] {
+            let y = if root { g.stddev(one)? } else { g.variance(one)? }
+            let s = g.gradient(y, [one])?[0]
+            assert grads_same(g.value(s)?, [], [0.0])
+        }
+    }
+}
+
+test "a group whose variance is not kept keeps singular slopes out" {
+    provide { Portable } {
+        for root in [false, true] {
+            let g = Graph.new<f64>()
+            let n = g.input(grads_of<f64>([3, 2], [0.0, 1.0, std.f64.NAN, 1.0, 1.0, 9.0])?.view())
+            let m = g.sqrt(n)?
+            let y = if root { g.stddev_axis(m, 1)? } else { g.variance_axis(m, 1)? }
+            let part = g.where(Mask.from_vec([3], [false, false, true])?, y, g.input(Tensor.scalar<f64>(0.0).view()))?
+            let s = g.gradient(g.sum(part)?, [n])?[0]
+            // The roots 1 and 3 have slopes -1 and 1 for the variance, and half of that for the deviation of 1.
+            let k = if root { 0.5 } else { 1.0 }
+            assert grads_same(g.value(s)?, [3, 2], [0.0, 0.0, 0.0, 0.0, -0.5 * k, k / 6.0], 1.0e-15)
+            // Again for a second derivative of one kept slope.
+            let r = g.gradient(g.sum(g.slice(s, 0, Slice { start: .Some(2) })?)?, [n])?[0]
+            assert g.value(r)?.is_finite().all()
+            assert g.value(r)?.data[0] == 0.0 && g.value(r)?.data[2] == 0.0 && g.value(r)?.data[4] != 0.0
+        }
+    }
+}
+
+test "the slope of one element depends on its whole group" {
+    provide { Portable } {
+        let x = grads_of<f64>([2, 3], [0.6, 1.7, 0.3, 1.1, 1.4, 0.5])?
+        for way in [0u64, 2, 5, 6] {
+            let report = check_gradient(x.view(), |mut g, n| {
+                let y = grads_spread(mut g, g.mul(n, n)?, way)?
+                let s = g.gradient(total(mut g, y)?, [n])?[0]
+                total(mut g, g.slice(s, 1, Slice { start: .Some(1), stop: .Some(2) })?)?
+            })?
+            assert report.error < 1.0e-4
+        }
+    }
+}
+
+// ---- Running totals ----
+
+test "running total gradients pass the checker on every axis" {
+    provide { Portable } {
+        let rng = std.rand.seeded(34)
+        let x = Tensor.uniform<f64>([2, 3, 2], mut rng)?
+        let single = x.view().convert<f64, f32>()
+        for axis in -3i64..3 {
+            grads_check(x.view(), 1.0e-4, |mut g, n| { let y = g.cumsum(g.mul(n, n)?, axis)?; g.mul(y, y)? })?
+            grads_check(single.view(), 5.0e-2, |mut g, n| { let y = g.cumsum(g.mul(n, n)?, axis)?; g.mul(y, y)? })?
+        }
+    }
+}
+
+priv fn grads_totals<T: Element + Copy + std.Storable>() needs { blas.Blas } fails { Error, blas.Error } {
+    let inf = std.f64.INFINITY
+    // Only the first two totals are kept, so the last two elements take no part.
+    let g = Graph.new<T>()
+    let n = g.input(grads_of<T>([4], [4.0, 16.0, 0.0, std.f64.NAN])?.view())
+    let y = g.cumsum(g.sqrt(n)?)?
+    let s = g.gradient(g.sum(g.slice(y, 0, Slice { stop: .Some(2) })?)?, [n])?[0]
+    assert grads_same(g.value(s)?, [4], [0.5, 0.125, 0.0, 0.0])
+    let r = g.gradient(g.sum(s)?, [n])?[0]
+    assert grads_same(g.value(r)?, [4], [-0.0625, -0.00390625, 0.0, 0.0])
+    // An infinite slope of one total reaches the elements up to its place.
+    let m = g.input(grads_of<T>([3], [1.0, 2.0, 3.0])?.view())
+    let w = g.input(grads_of<T>([3], [1.0, inf, 2.0])?.view())
+    let t = g.gradient(g.sum(g.mul(g.cumsum(m)?, w)?)?, [m])?[0]
+    assert grads_same(g.value(t)?, [3], [inf, inf, 2.0])
+    // The first slope adds up all weights, and the second one those from its place on.
+    let part = g.slice(t, 0, Slice { start: .Some(1) })?
+    let u = g.gradient(g.sum(part)?, [w])?[0]
+    assert grads_same(g.value(u)?, [3], [0.0, 1.0, 2.0])
+}
+
+test "elements after the last kept total take no part" {
+    provide { Portable } {
+        grads_totals<f64>()?
+        grads_totals<f32>()?
+    }
+}
+
+// ---- The larger or smaller of two arrays ----
+
+test "maximum and minimum gradients pass the checker for every broadcast pattern" {
+    provide { Portable } {
+        for i in 0..8 {
+            let (left, right) = pattern(i)
+            // No square of one is close to a value of the other, because a step across a tie is a kink.
+            let xs: Vec<f64> = []
+            let ys: Vec<f64> = []
+            for k in 0..volume(left)? { xs.push(0.5 + 0.2 * (3 * k % 5).to_f64()) }
+            for k in 0..volume(right)? { ys.push(0.6 + 0.4 * (2 * k % 3).to_f64()) }
+            let a = Tensor.from_vec<f64>(left, xs)?
+            let b = Tensor.from_vec<f64>(right, ys)?
+            for larger in [true, false] {
+                if !a.view().is_empty() {
+                    grads_check(a.view(), 1.0e-4, |mut g, n| {
+                        let x = g.mul(n, n)?
+                        let y = g.input(b.view())
+                        let z = if larger { g.maximum(x, y)? } else { g.minimum(y, x)? }
+                        g.mul(z, z)?
+                    })?
+                }
+                if !b.view().is_empty() {
+                    grads_check(b.view().convert<f64, f32>().view(), 5.0e-2, |mut g, n| {
+                        let x = g.input(a.view().convert<f64, f32>().view())
+                        let y = g.mul(n, n)?
+                        let z = if larger { g.maximum(x, y)? } else { g.minimum(y, x)? }
+                        g.mul(z, z)?
+                    })?
+                }
+            }
+        }
+    }
+}
+
+priv fn grads_best<T: Element + Copy + std.Storable>() needs { blas.Blas } fails { Error, blas.Error } {
+    let inf = std.f64.INFINITY
+    let nan = std.f64.NAN
+    let xs: [f64; 8] = [1.0, 2.0, 0.0, -0.0, inf, nan, 1.0, 3.0]
+    let ys: [f64; 8] = [1.0, 1.0, -0.0, -0.0, inf, 1.0, nan, 4.0]
+    for larger in [true, false] {
+        let g = Graph.new<T>()
+        let a = g.input(grads_of<T>([8], xs)?.view())
+        let b = g.input(grads_of<T>([8], ys)?.view())
+        let y = if larger { g.maximum(a, b)? } else { g.minimum(a, b)? }
+        let s = g.gradient(g.sum(y)?, [a, b])?
+        let p: f64 = if larger { 1.0 } else { 0.0 }
+        let q = 1.0 - p
+        assert grads_same(g.value(s[0])?, [8], [0.5, p, 0.5, 0.5, 0.5, nan, nan, q])
+        assert grads_same(g.value(s[1])?, [8], [0.5, q, 0.5, 0.5, 0.5, nan, nan, p])
+        // Of a node with itself, the halves add up.
+        let same = g.gradient(g.sum(g.maximum(b, b)?)?, [b])?[0]
+        assert Element.wide<T>(g.value(same)?.data[0]) == 1.0
+        // A NaN that a choice leaves out has slope zero.
+        let mask = Mask.from_vec([8], [true, true, true, true, true, false, false, true])?
+        let part = g.where(mask, y, g.input(Tensor.scalar<T>(Element.narrow<T>(0.0)).view()))?
+        let t = g.gradient(g.sum(part)?, [a, b])?
+        assert grads_same(g.value(t[0])?, [8], [0.5, p, 0.5, 0.5, 0.5, 0.0, 0.0, q])
+        assert grads_same(g.value(t[1])?, [8], [0.5, q, 0.5, 0.5, 0.5, 0.0, 0.0, p])
+    }
+    // The loser keeps an infinite slope out, on either side and also through a tie elsewhere.
+    for tie in [false, true] {
+        let g = Graph.new<T>()
+        let n = g.input(grads_of<T>([3], [0.0, 4.0, if tie { 1.0 } else { 9.0 }])?.view())
+        let floor = g.input(grads_of<T>([], [1.0])?.view())
+        let y = g.maximum(g.sqrt(n)?, floor)?
+        let s = g.gradient(g.sum(y)?, [n, floor])?
+        assert grads_same(g.value(s[0])?, [3], [0.0, 0.25, if tie { 0.25 } else { 1.0 / 6.0 }], Element.precision<T>())
+        assert grads_same(g.value(s[1])?, [], [if tie { 1.5 } else { 1.0 }])
+        let r = g.gradient(g.sum(s[0])?, [n])?[0]
+        assert grads_same(g.value(r)?, [3], [0.0, -0.03125, if tie { -0.125 } else { -1.0 / 108.0 }], 4.0 * Element.precision<T>())
+    }
+}
+
+test "ties of maximum and minimum share the slope, NaN stays visible and the loser gets zero" {
+    provide { Portable } {
+        grads_best<f64>()?
+        grads_best<f32>()?
+    }
+}
+
+test "maximum with a number is relu apart from the tie" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let n = g.input(grads_of<f64>([3], [-1.0, 0.0, 2.0])?.view())
+        let zero = g.input(Tensor.scalar<f64>(0.0).view())
+        let s = g.gradient(g.sum(g.maximum(n, zero)?)?, [n])?[0]
+        assert grads_same(g.value(s)?, [3], [0.0, 0.5, 1.0])
+    }
+}
+
+// ---- All of them ----
+
+priv fn grads_values<T: Element + Copy + std.Storable>(x: View<T>, y: View<T>) needs { blas.Blas } fails { Error, blas.Error } {
+    let g = Graph.new<T>()
+    let a = g.input(x)
+    let b = g.input(y)
+    for ddof in 0u64..2 {
+        assert grads_bits(g.value(g.variance(a, ddof)?)?, Tensor.scalar<T>(x.variance(ddof)?).view())
+        assert grads_bits(g.value(g.stddev(a, ddof)?)?, Tensor.scalar<T>(x.stddev(ddof)?).view())
+        for axis in -2i64..2 {
+            for dims in [Dimensions.Keep, Dimensions.Drop] {
+                assert grads_bits(g.value(g.variance_axis(a, axis, ddof, dims)?)?, x.variance_axis(axis, ddof, dims)?.view())
+                assert grads_bits(g.value(g.stddev_axis(a, axis, ddof, dims)?)?, x.stddev_axis(axis, ddof, dims)?.view())
+            }
+        }
+    }
+    for axis in -2i64..2 { assert grads_bits(g.value(g.cumsum(a, axis)?)?, x.cumsum(axis)?.view()) }
+    assert grads_bits(g.value(g.cumsum(a)?)?, x.cumsum()?.view())
+    assert grads_bits(g.value(g.maximum(a, b)?)?, x.maximum(y)?.view())
+    assert grads_bits(g.value(g.minimum(a, b)?)?, x.minimum(y)?.view())
+    assert grads_bits(g.value(g.einsum("ij,ij->j", [a, b])?)?, einsum("ij,ij->j", [x.reshape(x.shape())?, y.reshape(y.shape())?])?.view())
+    assert grads_bits(g.value(g.einsum("ij,kj->ik", [a, b])?)?, einsum("ij,kj->ik", [x.reshape(x.shape())?, y.reshape(y.shape())?])?.view())
+    assert grads_bits(g.value(g.einsum("ij->i", [a])?)?, einsum("ij->i", [x.reshape(x.shape())?])?.view())
+}
+
+test "graph values of the new operations have the bits of the array methods" {
+    provide { Portable } {
+        let rng = std.rand.seeded(36)
+        for shape in [[2u64, 5], [9, 20], [70, 3]] {
+            let x = Tensor.normal<f64>(shape, mut rng)?
+            let y = Tensor.normal<f64>(shape, mut rng)?
+            grads_values(x.view(), y.view())?
+            grads_values(x.view().convert<f64, f32>().view(), y.view().convert<f64, f32>().view())?
+            x.data[3] = std.f64.NAN
+            x.data[8] = std.f64.INFINITY
+            y.data[1] = -0.0
+            grads_values(x.view(), y.view())?
+        }
+    }
+}
+
+priv fn letters_refusal(mut g: Graph<f64>, text: str, xs: [Node]) -> Error needs { blas.Blas } fails { Error, blas.Error } {
+    try {
+        let _ = g.einsum(text, xs)?
+        Error.NotOneValue { size: 0 }
+    } catch {
+        Error.Rank { expected, actual } => Error.Rank { expected, actual },
+        Error.EinsumSize { input, axis, expected, actual } => Error.EinsumSize { input, axis, expected, actual },
+        Error.EinsumInputs { expected, actual } => Error.EinsumInputs { expected, actual },
+        Error.EinsumText { at } => Error.EinsumText { at },
+        Error.EinsumOutput { at } => Error.EinsumOutput { at },
+        Error.UnknownNode => Error.UnknownNode,
+        _ => ?,
+    }
+}
+
+test "the new operations return the errors of the array methods and leave the graph as it was" {
+    provide { Portable } {
+        let big = Graph.new<f64>()
+        for _ in 0..9 { big.input(Tensor.ones<f64>([2])?.view()) }
+        let stranger = big.input(Tensor.scalar<f64>(1.0).view())
+        let g = Graph.new<f64>()
+        let a = g.input(Tensor.ones<f64>([2, 3])?.view())
+        let b = g.input(Tensor.ones<f64>([2])?.view())
+        let none = g.input(Tensor.zeros<f64>([0, 3])?.view())
+        let size = g.entries.len()
+        assert (try g.maximum(a, b)) is .Err(.Broadcast)
+        assert (try g.minimum(a, stranger)) is .Err(.UnknownNode)
+        assert (try g.minimum(stranger, a)) is .Err(.UnknownNode)
+        assert (try g.cumsum(a, 2)) is .Err(.Axis { .. })
+        assert (try g.cumsum(stranger)) is .Err(.UnknownNode)
+        assert (try g.variance(none)) is .Err(.EmptyReduction)
+        assert (try g.stddev(b, 2)) is .Err(.DegreesOfFreedom { count: 2, ddof: 2 })
+        assert (try g.variance(stranger)) is .Err(.UnknownNode)
+        assert (try g.variance_axis(none, 0)) is .Err(.EmptyReduction)
+        assert (try g.stddev_axis(a, 0, 5)) is .Err(.DegreesOfFreedom { count: 2, ddof: 5 })
+        assert (try g.stddev_axis(a, -3)) is .Err(.Axis { .. })
+        assert letters_refusal(mut g, "ij,jk->ik", [a, b])? is .Rank { expected: 2, actual: 1 }
+        assert letters_refusal(mut g, "ij,j->i", [a, b])? is .EinsumSize { input: 1, axis: 0, expected: 3, actual: 2 }
+        assert letters_refusal(mut g, "ij->i", [a, b])? is .EinsumInputs { expected: 1, actual: 2 }
+        assert letters_refusal(mut g, "ij->i", [])? is .EinsumInputs { expected: 1, actual: 0 }
+        assert letters_refusal(mut g, "ij", [a])? is .EinsumText { .. }
+        assert letters_refusal(mut g, "ij->k", [a])? is .EinsumOutput { .. }
+        assert letters_refusal(mut g, "ij,k->", [a, stranger])? is .UnknownNode
+        assert g.entries.len() == size && g.lists.len() == 0 && g.masks.len() == 0
+        // Empty groups along an axis that no result needs, and a total of nothing.
+        let y = g.sum(g.add(g.variance_axis(none, 1)?, g.reduce_axis(g.cumsum(none, 0)?, 1, .Sum)?)?)?
+        assert std.slice.eq(g.value(g.gradient(y, [none])?[0])?.shape(), [0, 3])
+        let z = g.sum(g.maximum(none, g.input(Tensor.ones<f64>([3])?.view()))?)?
+        assert std.slice.eq(g.value(g.gradient(z, [none])?[0])?.shape(), [0, 3])
+    }
+}
