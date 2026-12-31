@@ -23,6 +23,9 @@
 
 **Performance**
 
+- Slices of one graph node now share a gradient array. For 2,000 rows of 100 f64 values, peak resident memory fell
+  from 3.90 GB to 20.87 MB on Apple M4. Higher derivatives can round differently when branches share a node.
+
 - [Image training](docs/ENGINEERING.md#2026-12-31--image-training-profile) took 261.41 ms instead of 864.81 ms
   at the median on Apple M4. ReLU, scalar selection, max pooling and gradients of `take` do less work.
   All five score files and weight files stayed identical.
