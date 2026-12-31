@@ -482,6 +482,8 @@ found. One passing point does not prove the rule for every input.
 
 ## Training a model
 
+[Train a network](TRAINING.md) is a guide with a tested example. This section has the exact rules.
+
 A model is a list of `NamedTensor<T>`, each with a `name` and a `value`. The graph takes the weights and the optimizer updates them.
 This fits y = 2x + 1. `x` and `y` are tensors of shape `[4, 1]`.
 

@@ -31,6 +31,7 @@ except `log_softmax`, which comes with v0.5.
 
 For a complete training loop with convolution, pooling and automatic gradients, see the
 [convolutional digit reader](../examples/images). It saves both weight tensors in one safetensors file.
+[Train a network](TRAINING.md) explains each step with a small text model.
 
 For distances between two sets of points, see the complete
 [nearest-type example](../examples/nearest.blood). Run it with

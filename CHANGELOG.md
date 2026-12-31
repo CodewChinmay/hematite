@@ -18,6 +18,7 @@
 - `from_safetensors` and `to_safetensors` read and write the weights of a model in f32 or f64. Python's `safetensors` package uses the
   same files.
 - `hematite.Error` has three new variants: `InvalidSafetensors`, `UnsupportedSafetensors`, and `WindowSize` for a filter or pool that does not fit in its image.
+- [Train a network](docs/TRAINING.md), a guide whose snippets come from a tested [next-letter model](examples/letters).
 
 **Performance**
 
