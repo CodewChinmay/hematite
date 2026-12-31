@@ -426,6 +426,8 @@ test "frequencies are those of the numbers in a transform" {
     assert Tensor.rfftfreq<f64>(2)?.data == [0.0, 0.5] && Tensor.fftfreq<f64>(2)?.data == [0.0, -0.5]
     assert (try Tensor.rfftfreq<f64>(0)) is .Err(.EmptyInput) && (try Tensor.fftfreq<f64>(0)) is .Err(.EmptyInput)
     for bad in [0.0f64, std.f64.NAN, std.f64.INFINITY] { assert (try Tensor.rfftfreq<f64>(4, bad)) is .Err(.InvalidBounds) }
+    // n * spacing overflows here.
+    assert Tensor.rfftfreq<f64>(2, 1.0e308)?.data == [0.0, 0.5 / 1.0e308] && Tensor.fftfreq<f64>(2, 1.0e308)?.data == [0.0, -0.5 / 1.0e308]
     // A wave with three periods in 40 values, one every 0.1 s, has 0.75 Hz.
     let x = Tensor.linspace<f64>(0.0, 6.0 * std.f64.PI, 40, false)?.view().sin()
     let z = x.view().rfft()?

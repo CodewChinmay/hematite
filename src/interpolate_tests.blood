@@ -138,3 +138,11 @@ test "interp refuses points that it cannot use" {
     let flat_empty = Tensor.zeros<f64>([3, 0])?
     assert flat_empty.view().interp(two, two)?.shape().to_vec() == [3, 0]
 }
+
+test "interp keeps values whose slope is too small for f64" {
+    let x = View.from_slice<f64>([1], [5.0e307])?
+    let at = View.from_slice<f64>([2], [0.0, 1.0e308])?
+    for (top, want) in [(1.0e-20f64, 5.0e-21f64), (1.0e-5, 5.0e-6), (-1.0e-20, -5.0e-21), (0.0, 0.0)] {
+        assert x.interp(at, View.from_slice<f64>([2], [0.0, top])?)?.as_slice()[0] == want
+    }
+}

@@ -18,7 +18,9 @@ priv fn lines(move at: Vec<f64>, move values: Vec<f64>) -> Lines fails { Error }
         if !(at[i - 1] < at[i]) { fail .InvalidBounds }
         let gap = at[i] - at[i - 1]
         let slope = (values[i] - values[i - 1]) / gap
-        slopes.push(if gap.is_infinite() || slope.is_infinite() { std.f64.NAN } else { slope })
+        // A subnormal slope has lost digits, or all of them.
+        let faint = slope.abs() < std.f64.from_bits(1 << 52) && values[i] != values[i - 1]
+        slopes.push(if gap.is_infinite() || slope.is_infinite() || faint { std.f64.NAN } else { slope })
     }
     Lines { at, values, slopes }
 }

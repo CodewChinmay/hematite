@@ -342,7 +342,8 @@ Put `nan_` before the name to leave NaN out. The arguments stay the same.
   Each step rounds once, so for n values the relative error is at most about n × 1.1e-16, plus the rounding to f32. Both functions give the same bits for the
   same values.
 - **Range.** Only the finished product can overflow or underflow, not a step before it. The product of 1e200, 1e200 and 1e-300 is 1e100, where NumPy gives
-  infinity. If no step leaves the range of f64, the result has the bits of a plain loop.
+  infinity. If no step leaves the range of f64, the result has the bits of a plain loop. A result too small for a normal f64, below 2.2e-308, is rounded once more
+  and can differ from it in the last digit.
 - **Special values.** NaN propagates, and zero times infinity is NaN. A zero makes any finite product zero, with the sign that the factors give it.
 
 ### Reductions on several threads
@@ -421,6 +422,7 @@ overflows, NumPy can give an infinity, and here the result is finite.
 A weighted mean is the sum of value × weight divided by the sum of the weights.
 
 - **Weights** need not add up to one, and may be negative. If they add up to zero, the call fails with `.ZeroWeight`. One such group is enough, as in NumPy.
+  This is the sum after rounding: positive and negative weights that nearly cancel can round to zero or miss it.
 - **NaN and infinity** act as in ordinary arithmetic. A weight of zero does not hide them, because 0 × NaN and 0 × infinity are NaN.
 - **Empty.** A group without values gives `.EmptyReduction`. NumPy raises an error or gives NaN with a warning. No groups give an empty result.
 - **Rounding.** `average` adds as `sum()` does, so with equal weights of 1 it has the bits of `reduce(.Mean)`. `average_axis` adds each group in order. f64 sums are
@@ -562,7 +564,8 @@ let back = z.irfft(n)?
   large ones therefore have fewer correct digits.
 - **Layouts.** Every layout of the same values gives the same bits, and a line gives the same bits alone and among others.
 - **NaN and infinity.** One of them makes every number of its own line NaN, and changes no other line. A line of one value is returned as it is.
-  If the values are finite but a sum overflows, the result is infinite or NaN there.
+  If the values are finite but a sum overflows, the result is infinite or NaN there. An inverse divides at the end, so its sums must fit too.
+  Values below about 1e-300 lose digits.
 - **Memory.** Besides the result, a call needs a few buffers of the length of a line, for up to four lines at once.
 - `.EmptyInput`: no values along the axis, or n is 0. If another axis is empty, so is the result. `.Length`: `irfft` with a wrong number of numbers.
   `.Rank` or `.Broadcast`: `re` and `im` have different shapes. `.InvalidBounds`: a `spacing` that is 0, NaN or infinite. `.Axis` and `.ShapeOverflow` as elsewhere.

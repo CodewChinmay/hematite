@@ -2711,3 +2711,17 @@ results, and 12 pure tones and constants test it.
 We planted 23 faults. At first the tests missed four that matter: a square that is a multiple of 2n, first at n = 20402, which would have read outside of a list; a lost second half of the angle;
 and imaginary parts that do not count but made an overflowing line NaN, at either end. Each now has a test. One more fault changes nothing: it compared `>` instead of `>=` with a prime that is
 never reached.
+
+## A third review of the code for v0.6
+
+An independent reviewer, another coding agent, checked everything since the second review: more than two million results against NumPy, and 612 kinds of
+Fourier transforms. Ordinary numbers showed no difference. It found nine cases with extreme numbers, none of them in a release. Fixed, each with a test:
+
+- **`product_axis`** missed an underflow if a step just below the smallest normal number rounded up to it. The last bit then depended on the number of neighbouring
+  groups. The smallest normal number itself now counts as an underflow.
+- **`correlate`** added its products from the back if the second input was the shorter one or equally long. The API and NumPy say from the front.
+- **`interp`** gave 0 between two very distant points if the slope underflowed. Such lines now use the careful formula.
+- **`rfftfreq` and `fftfreq`** gave 0 if n × spacing overflowed.
+
+Documented and not changed: a product below the normal range is rounded twice, weights that nearly cancel are judged after rounding, Fourier transforms lose
+digits below about 1e-300, and an inverse, a weighted mean or an area overflows if one of its steps does. NumPy has the last limit too.

@@ -65,8 +65,14 @@ priv fn overlapped<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>, mod
         .Same => (middle, m),
         .Valid => (n - 1, m - n + 1),
     }
+    let back = Slice { step: -1 }
+    if correlates && a.len() >= b.len() {
+        // The same places from the other end, so that the products are added in the order of b, which is not reversed.
+        let turned = slide<T>(doubles(a.slice(0, back)?), doubles(b), all - first - count, count)
+        return turned.view().slice(0, back)?.to_tensor()
+    }
     let x = doubles(a)
-    let y = if correlates { doubles(b.slice(0, Slice { step: -1 })?) } else { doubles(b) }
+    let y = if correlates { doubles(b.slice(0, back)?) } else { doubles(b) }
     if a.len() >= b.len() { slide(x, y, first, count) } else { slide(y, x, first, count) }
 }
 
