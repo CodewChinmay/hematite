@@ -178,3 +178,14 @@ test "f32 products near the ends of the range of f64 keep every bit before round
     check_far(true)?
     check_far(false)?
 }
+
+test "a step that rounds up to the smallest normal number counts as an underflow" {
+    let least = std.f64.from_bits(1 << 52)
+    let xs = [least, 1.0 - std.f64.EPSILON / 2.0, 2.0]
+    for cols in [1u64, 3, 4, 9, 16, 33] {
+        let data: Vec<f64> = []
+        for x in xs { for _ in 0..cols { data.push(x) } }
+        let a = Tensor.from_vec<f64>([3, cols], move data)?
+        for x in a.view().product_axis(0)?.as_slice() { assert x.to_bits() == 0x001fffffffffffff }
+    }
+}

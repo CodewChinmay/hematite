@@ -489,7 +489,8 @@ priv fn frequencies<T: Element + Copy + std.Storable>(n: u64, count: u64, spacin
     for k in 0..count {
         // The second half of a full transform holds the negative frequencies.
         let x = if k <= (n - 1) / 2 || !full { k.to_f64() } else { -(n - k).to_f64() }
-        data.push(Element.narrow<T>(x / span))
+        // n * spacing can overflow although the frequency does not.
+        data.push(Element.narrow<T>(if span.is_infinite() { x / n.to_f64() / spacing } else { x / span }))
     }
     Tensor { data, dims: [count] }
 }

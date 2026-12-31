@@ -1,0 +1,240 @@
+namespace hematite
+
+/// Whether `choice` and `weighted_choice` may give the same position more than once.
+@derive(std.Eq, std.Show, Copy)
+pub enum Repeats { Allow, Never }
+
+/// The positions 0 to n - 1 in random order, for `take`. Every order is equally likely. Has the bits of `rng.shuffle` on 0, 1, ...
+pub fn permutation(n: u64, mut rng: std.rand.Rng) -> Vec<i64> fails { Error } {
+    let xs = positions_to(n)?
+    rng.shuffle(mut xs)
+    xs
+}
+
+priv fn positions_to(n: u64) -> Vec<i64> fails { Error } {
+    let count = volume([n])?
+    let xs = Vec.with_capacity<i64>(count)
+    for i in 0..count { xs.push(i.to_i64()) }
+    xs
+}
+
+/// Random positions from 0 to n - 1, for `take`, each equally likely. Without repeats, their order is random too.
+pub fn choice(n: u64, count: u64, repeats: Repeats, mut rng: std.rand.Rng) -> Vec<i64> fails { Error } {
+    if n > std.i64.MAX.to_u64() { fail .ShapeOverflow }
+    let size = volume([count])?
+    if size == 0 { return [] }
+    if n == 0 { fail .EmptyInput }
+    if repeats == .Allow {
+        let out = Vec.with_capacity<i64>(size)
+        for _ in 0..size { out.push(rng.below(n).to_i64()) }
+        return out
+    }
+    if size > n { fail .Length { expected: n, actual: size } }
+    // Both ways give the same positions. A list of all n is quicker unless few are picked.
+    if size < n / 16 { few_distinct(n, size, mut rng) } else { many_distinct(n, size, mut rng)? }
+}
+
+// The last positions of `permutation(n)`: the steps of a shuffle that fill them.
+priv fn many_distinct(n: u64, count: u64, mut rng: std.rand.Rng) -> Vec<i64> fails { Error } {
+    let xs = positions_to(n)?
+    let i = n
+    while i > n - count && i > 1 {
+        let j = rng.below(i)
+        i -= 1
+        if j != i { xs.swap(i, j) }
+    }
+    xs[n - count..].to_vec()
+}
+
+// The entries of the list 0, 1, ... that a shuffle has changed. At least half of the places stay free, so a search ends.
+priv struct Moved {
+    keys: Vec<u64>
+    values: Vec<u64>
+}
+
+priv const FREE: u64 = std.u64.MAX
+
+@inline(always)
+priv fn moved_place(m: Moved, key: u64) -> u64 {
+    let mask = m.keys.len() - 1
+    let at = std.rand.splitmix_mix(key) & mask
+    while m.keys[at] != key && m.keys[at] != FREE { at = (at + 1) & mask }
+    at
+}
+
+// The same draws and result as `many_distinct`, without the list.
+priv fn few_distinct(n: u64, count: u64, mut rng: std.rand.Rng) -> Vec<i64> {
+    let size: u64 = 4
+    while size < 2 * count { size *= 2 }
+    let moved = Moved { keys: Vec.filled(size, FREE), values: Vec.filled(size, 0u64) }
+    let out = Vec.filled(count, 0i64)
+    for step in 0..count {
+        let i = n - 1 - step
+        let j = if i > 0 { rng.below(i + 1) } else { 0 }
+        let from = moved_place(moved, i)
+        let last = if moved.keys[from] == i { moved.values[from] } else { i }
+        let at = moved_place(moved, j)
+        out[count - 1 - step] = (if moved.keys[at] == j { moved.values[at] } else { j }).to_i64()
+        moved.keys[at] = j
+        moved.values[at] = last
+    }
+    out
+}
+
+/// Random positions of a vector of weights, for `take`. The chance of a position is its weight divided by the sum of all weights.
+/// Without repeats, each pick is made this way among the positions that are left.
+pub fn weighted_choice<T: Element + Copy + std.Storable>(weights: View<T>, count: u64, repeats: Repeats, mut rng: std.rand.Rng) -> Vec<i64> fails { Error } {
+    if weights.rank() != 1 { fail .Rank { expected: 1, actual: weights.rank() } }
+    let size = volume([count])?
+    let ws = Vec.with_capacity<f64>(weights.len())
+    let most = 0.0f64
+    let least = std.f64.INFINITY
+    let usable: u64 = 0
+    for i in 0..weights.len() {
+        let w = Element.wide<T>(flat(weights, i))
+        if !w.is_finite() { fail .NotFinite }
+        if w < 0.0 { fail .InvalidBounds }
+        if w > most { most = w }
+        if w > 0.0 {
+            usable += 1
+            if w < least { least = w }
+        }
+        ws.push(w)
+    }
+    if size == 0 { return [] }
+    if ws.is_empty() { fail .EmptyInput }
+    if usable == 0 { fail .ZeroWeight }
+    if repeats == .Never {
+        if size > usable { fail .Length { expected: usable, actual: size } }
+        return race(ws, least, most, size, mut rng)
+    }
+    // Keeps the total in the range of f64. A power of two changes no digit that counts.
+    let factor = if most >= 9.745314011399999e288 { 7.888609052210118e-31 } else if most < 1.0e-270 { 1.0715086071862673e301 } else { 1.0 }
+    let totals: Totals = Totals { sum: 0.0, lost: 0.0, all: Vec.with_capacity<f64>(ws.len()) }
+    for w in ws { add_total(mut totals, w * factor) }
+    let table = chance_table(move totals)
+    let out = Vec.with_capacity<i64>(size)
+    for _ in 0..size { out.push(find_chance(table, rng.unit()).to_i64()) }
+    out
+}
+
+@derive(Copy)
+priv struct Runner {
+    time: f64
+    at: u64
+}
+
+// Efraimidis and Spirakis (2006): position i arrives after an exponential time with rate w[i]. The first arrivals are the picks, in order.
+priv fn race(ws: Vec<f64>, least: f64, most: f64, count: u64, mut rng: std.rand.Rng) -> Vec<i64> {
+    let n = ws.len()
+    let us = Vec.with_capacity<f64>(n)
+    for _ in 0..n { us.push(1.0 - rng.unit()) }
+    let times = Vec.filled(n, 0.0f64)
+    curve_dense(Log {}, us, mut times)
+    if least >= 1.0e-280 && most <= 1.0e280 {
+        for i in 0..n { times[i] = (0.0 - times[i]) / ws[i] }
+    } else {
+        // Such times can overflow, but not their logarithms.
+        for i in 0..n { us[i] = 0.0 - times[i] }
+        curve_dense(Log {}, us, mut times)
+        curve_dense(Log {}, ws, mut us)
+        for i in 0..n { times[i] -= us[i] }
+    }
+    // Keeps the best and some more, and drops the rest whenever the list is full.
+    let room = std.num.min(n, std.num.max(2 * count, 64))
+    let first = Vec.with_capacity<Runner>(room)
+    let limit = std.f64.INFINITY
+    for i in 0..n {
+        if ws[i] > 0.0 && times[i] < limit {
+            if first.len() == room {
+                limit = keep_first(mut first, count)
+            }
+            if times[i] < limit { first.push(Runner { time: times[i], at: i }) }
+        }
+    }
+    keep_first(mut first, count)
+    // Equal times are ordered by position, so the result does not depend on the sort.
+    std.slice.sort_unstable_by(mut first.view_of_mut(), |a, b| if a.time < b.time { .Less } else if a.time > b.time { .Greater } else { a.at.cmp(b.at) })
+    let out = Vec.with_capacity<i64>(count)
+    for r in first { out.push(r.at.to_i64()) }
+    out
+}
+
+// Keeps the first arrivals, in order of position, and returns the time of the last one. Of equal times the lower positions stay.
+priv fn keep_first(mut xs: Vec<Runner>, count: u64) -> f64 {
+    let times = Vec.with_capacity<f64>(xs.len())
+    for x in xs { times.push(x.time) }
+    std.slice.sort_f64(mut times)
+    let limit = times[count - 1]
+    let ties = count
+    for t in times[0..count] { if t < limit { ties -= 1 } }
+    let kept: u64 = 0
+    for i in 0..xs.len() {
+        let x = xs[i]
+        if x.time < limit || (x.time == limit && ties > 0) {
+            if x.time == limit { ties -= 1 }
+            xs[kept] = x
+            kept += 1
+        }
+    }
+    xs.truncate(count)
+    limit
+}
+
+/// Whole numbers from low up to, but not including, high, each equally likely. Has the bits of `rng.range_i64`.
+/// All of them must be exact in the element type: up to 2^24 for f32 and 2^53 for f64, also below zero.
+pub fn Tensor.integers<T: Element + Copy + std.Storable>(shape: [u64], low: i64, high: i64, mut rng: std.rand.Rng) -> Tensor<T> fails { Error } {
+    let n = volume(shape)?
+    let most: i64 = if Element.size<T>() == 4 { 1 << 24 } else { 1 << 53 }
+    if low >= high || low < -most || high - 1 > most { fail .InvalidBounds }
+    let data = Vec.with_capacity<T>(n)
+    for _ in 0..n { data.push(Element.narrow<T>(rng.range_i64(low, high).to_f64())) }
+    Tensor { dims: shape.to_vec(), data }
+}
+
+// Running totals of weights, with the rounding errors added back. A weight of zero repeats the total before it exactly.
+priv struct Totals {
+    all: Vec<f64>
+    sum: f64
+    lost: f64
+}
+
+priv fn add_total(mut t: Totals, w: f64) {
+    let next = t.sum + w
+    let part = next - t.sum
+    t.lost += (t.sum - (next - part)) + (w - part)
+    t.sum = next
+    let last = if t.all.is_empty() { 0.0 } else { t.all[t.all.len() - 1] }
+    t.all.push(std.num.max(last, next + t.lost))
+}
+
+// Finds the entry of a number from 0 to 1 in running totals. A guide says where to start (Chen and Asau, 1974), so a search takes
+// two steps on average, whatever the weights are.
+priv struct Chances {
+    totals: Vec<f64>
+    guide: Vec<u64>
+    total: f64
+    buckets: f64
+}
+
+priv fn chance_table(move t: Totals) -> Chances {
+    let size: u64 = 64
+    while size < t.all.len() { size *= 2 }
+    let total = t.all[t.all.len() - 1]
+    let guide = Vec.with_capacity<u64>(size)
+    let k: u64 = 0
+    for b in 0..size {
+        while t.all[k] <= total * (b.to_f64() / size.to_f64()) { k += 1 }
+        guide.push(k)
+    }
+    Chances { totals: t.all, guide, total, buckets: size.to_f64() }
+}
+
+// The first entry above u times the total. u is below 1 by at least 2^-53, so that product is below the total.
+@inline(always)
+priv fn find_chance(l: Chances, u: f64) -> u64 {
+    let x = u * l.total
+    let k = l.guide[(u * l.buckets).to_u64()]
+    while l.totals[k] <= x { k += 1 }
+    k
+}

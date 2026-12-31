@@ -2711,11 +2711,116 @@ results, and 12 pure tones and constants test it.
 We planted 23 faults. At first the tests missed four that matter: a square that is a multiple of 2n, first at n = 20402, which would have read outside of a list; a lost second half of the angle;
 and imaginary parts that do not count but made an overflowing line NaN, at either end. Each now has a test. One more fault changes nothing: it compared `>` instead of `>=` with a prime that is
 never reached.
+
 ## 2026-12-31 · Elementwise hyperbolic and inverse trigonometric functions
 
 - Added the six scalar `std.f64` functions to the shared elementwise math path.
   This keeps strided and empty views on the existing mapping implementation and
   computes f32 values in f64 before one narrowing conversion.
 - The independent NumPy checks allow two ULPs for finite results and separately
-  check infinities, NaNs and signed zero. The local Blood check could not start:
-  its pinned `blas` package was not cached and network access was unavailable.
+  check infinities, NaNs and signed zero.
+- A review compared 280,000 values with Python's `math` module: at most one unit in the
+  last place in f64, and no difference in f32.
+
+## Random orders, picks and distributions (#164)
+
+New functions `permutation`, `choice` and `weighted_choice`, and new constructors `Tensor.integers`, `exponential`, `gamma`, `poisson` and `binomial`.
+**No existing result changed.**
+
+### Decisions
+
+- **`std.rand` does what it can.** `permutation` is its `shuffle`, and `integers` its `range_i64`, with the same bits. Both are unbiased, because `below` throws away
+  the numbers that would favour some results. A multiplication instead of a division (Lemire, 2019) saved less than a tenth of the time, so we did not add it.
+- **Positions are a `Vec<i64>`**, not `Indices`. `take` and `cross_entropy` read `i64`, and `order[0..32]` is a batch without a copy. `Indices` holds `u64` and would need
+  a conversion for each use.
+- **`choice` without repeats** returns the last positions that a shuffle fills. For fewer than a sixteenth of all positions, a small hash table holds only the
+  changed entries of the list. Both ways give the same result, so the limit is only about speed.
+- **`weighted_choice` with repeats** searches running totals with a guide table (Chen and Asau, 1974), about two steps for each pick whatever the weights are. The totals are
+  compensated, so many small weights after a large one are not lost.
+- **`weighted_choice` without repeats** gives each position an exponential arrival time with its weight as the rate and returns the first ones (Efraimidis and
+  Spirakis, 2006). This has exactly the chances of picking one after the other. If a weight is outside 1e-280 to 1e280, it compares logarithms, because times could overflow.
+- **`exponential`** is -ln(1 - u) with the vector kernel of `log`.
+- **`gamma`** uses the method of Marsaglia and Tsang (2000), with their factor u^(1/alpha) below 1.
+- **`poisson` and `binomial` below 10** expected events search a table of the chances, with one random number for each value. What the table leaves out has a chance below 1e-19.
+  Results with a chance below 2^-53 are never or too often drawn, because a random number has 53 bits.
+- **From 10** they use the rejection methods PTRS and BTRS of Hörmann (1993).
+- **Logarithms of chances** use the form of Loader (2000), "Fast and accurate computation of binomial probabilities". The usual form subtracts terms near k ln(k). At a mean of 1e15 that leaves
+  an error of several units, so it accepts at random. Loader's form keeps its digits for every mean.
+- **Same bits everywhere.** The code uses additions, multiplications, divisions, square roots, fused operations that it asks for, and logarithms and exponentials written in
+  Blood. A test compares fixed sums of the bits.
+- **Left out:** beta, chi-square, Dirichlet, log-normal and Bernoulli draws are one or two existing calls, which the API lists. Geometric, multinomial and others can follow if
+  someone needs them.
+
+### The published Poisson method is not quite exact
+
+A rejection method is right only if its bound holds everywhere. We computed the bounds of both methods on a fine grid of settings. BTRS holds. PTRS, with the
+constants of the paper that NumPy also has, does not: at many means between 10 and about 930, some tries should be accepted with a chance of up to 1.0057, and
+at some means between 20 and 50 the quick test accepts up to 0.4 percentage points too often. The error in the results is much smaller than that, so tests
+with draws do not show it. We use 1.1309 and 1.1428 instead of 1.1239 and 1.1328, and 0.9177 instead of 0.9277. Then both bounds hold for all means that we
+tried, up to 1e15, for less than 1% more tries. `validation/draws.py` reads the constants from the source and repeats a smaller grid. The bounds are checked
+with numbers, not proved.
+
+### Times
+
+Median ms of 25 calls for 1,000,000 values, on an Apple M4 with Blood 0.0.28 and NumPy 2.6.0 (`Generator` with PCG64), on one thread. NumPy draws whole numbers as integers, so
+those rows compare with the same time twice. [draws.py](../benchmarks/draws.py) prints this table.
+
+| Call | Type | Hematite | NumPy | Ratio |
+|---|---|---:|---:|---:|
+| `integers`, 0 to 99 | f64 | 1.526 | 1.633 | 0.93 |
+| `exponential` | f64 | 2.472 | 3.745 | 0.66 |
+| `gamma`, alpha 0.5 | f64 | 14.351 | 23.350 | 0.61 |
+| `gamma`, alpha 2.5 | f64 | 9.235 | 8.818 | 1.05 |
+| `poisson`, mean 3 | f64 | 2.569 | 28.355 | 0.09 |
+| `poisson`, mean 100 | f64 | 15.792 | 22.228 | 0.71 |
+| `binomial`, 20 tries at 0.3 | f64 | 2.520 | 32.595 | 0.08 |
+| `binomial`, 1,000 tries at 0.4 | f64 | 18.273 | 22.952 | 0.80 |
+| `permutation` |  | 1.093 | 5.460 | 0.20 |
+| `choice`, `.Allow` |  | 0.647 | 1.692 | 0.38 |
+| `choice`, 1,000 of them, `.Never` |  | 0.010 | 0.010 | 1.02 |
+| `choice`, half of them, `.Never` |  | 0.639 | 1.152 | 0.55 |
+| `weighted_choice` from 1,000, `.Allow` |  | 8.409 | 50.433 | 0.17 |
+| `weighted_choice`, `.Allow` |  | 19.565 | 105.262 | 0.19 |
+| `weighted_choice`, 1,000 of them, `.Never` |  | 4.426 | 5.262 | 0.84 |
+| `weighted_choice`, a tenth of them, `.Never` |  | 22.929 | 28.410 | 0.81 |
+| `integers`, 0 to 99 | f32 | 0.891 | 1.633 | 0.55 |
+| `exponential` | f32 | 2.344 | 2.040 | 1.15 |
+| `gamma`, alpha 0.5 | f32 | 14.372 | 17.027 | 0.84 |
+| `gamma`, alpha 2.5 | f32 | 9.168 | 6.292 | 1.46 |
+| `poisson`, mean 3 | f32 | 2.566 | 28.355 | 0.09 |
+| `poisson`, mean 100 | f32 | 16.065 | 22.228 | 0.72 |
+| `binomial`, 20 tries at 0.3 | f32 | 2.527 | 32.595 | 0.08 |
+| `binomial`, 1,000 tries at 0.4 | f32 | 18.264 | 22.952 | 0.80 |
+
+- **The aim of at most twice NumPy's time** is met for every row.
+- **One value at a time** is slower below a mean of 10, because each call builds the table: 234 ns for one `poisson` value with mean 3, against 49 ns with mean 30.
+- **`gamma`** first drew the point of its normal value again until it lay in the circle, which processors guess wrong about every fourth time. Now it draws and refuses a whole try,
+  with one more random number: 9 ms. Before, it was 13 to 19 on a busy machine.
+- **Sorting the arrivals** of `weighted_choice` as pairs each time the list was full took 60 ms for a tenth of the positions. Finding the limit from the times alone, and sorting pairs only once,
+  takes 23.
+
+### Tests
+
+Seeded draws are compared with exact chances by chi-square tests, at settings on both sides of each switch: 40,000 draws for each of 37 settings in the unit tests, and 200,000 for each of
+90 in `validation/draws.py`, in f32 and f64. The limit is five standard deviations, and the largest score of the script was 2.7. Exact chances come from recurrences and the series of
+the incomplete gamma function, not from the code under test. Other tests cover the smallest and largest settings, weights near both ends of f64, all errors, and that a refused call
+uses no random numbers.
+
+We planted 33 faults in the code. The first tests missed nine. Three change no result: a smaller hash table, a comparison that a later step repeats, and a check for counts
+below zero that the logarithm also refuses. A wider factor in the quick test of `gamma` is still correct, only slower. Three have a test now: a total that overflows, a number equal
+to a running total, and missing compensation. The last two are wrong constants in quick tests, an error too small for these numbers of draws. The script finds such constants by the
+bounds. We tried seven more there, and it found all of them.
+
+## A third review of the code for v0.6
+
+An independent reviewer, another coding agent, checked everything since the second review: more than two million results against NumPy, and 612 kinds of
+Fourier transforms. Ordinary numbers showed no difference. It found nine cases with extreme numbers, none of them in a release. Fixed, each with a test:
+
+- **`product_axis`** missed an underflow if a step just below the smallest normal number rounded up to it. The last bit then depended on the number of neighbouring
+  groups. The smallest normal number itself now counts as an underflow.
+- **`correlate`** added its products from the back if the second input was the shorter one or equally long. The API and NumPy say from the front.
+- **`interp`** gave 0 between two very distant points if the slope underflowed. Such lines now use the careful formula.
+- **`rfftfreq` and `fftfreq`** gave 0 if n × spacing overflowed.
+
+Documented and not changed: a product below the normal range is rounded twice, weights that nearly cancel are judged after rounding, Fourier transforms lose
+digits below about 1e-300, and an inverse, a weighted mean or an area overflows if one of its steps does. NumPy has the last limit too.

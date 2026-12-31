@@ -63,6 +63,14 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 | 64 | `np.ascontiguousarray(a)` | `a.to_tensor()` | Always copies. A scalar stays rank zero. |
 | 68 | `np.copy(a)` | `a.to_tensor()` | Independent copy in logical C order. |
 | 72 | `np.ones_like(a)` | `a.ones_like()` | Keeps shape and type. Always dense. |
+| – | `np.random.permutation(a)` | `a.take(0, hematite.permutation(2, mut rng)?)?` | Rows in random order. `permutation` alone gives the positions. |
+| – | `np.random.choice(x, 5)` | `x.take(0, hematite.choice(2, 5, .Allow, mut rng)?)?` | `.Never` for `replace=False`. |
+| – | `np.random.choice(x, 5, p=y / y.sum())` | `x.take(0, hematite.weighted_choice(y, 5, .Allow, mut rng)?)?` | Weights need not add up to 1. |
+| – | `np.random.randint(0, 9, (2, 3))` | `hematite.Tensor.integers<f64>([2, 3], 0, 9, mut rng)?` | Stored as f64 or f32. |
+| – | `np.random.exponential(2., (2, 3))` | `hematite.Tensor.exponential<f64>([2, 3], 2.0, mut rng)?` | One scale for the array. |
+| – | `np.random.gamma(3., 2., (2, 3))` | `hematite.Tensor.gamma<f64>([2, 3], 3.0, 2.0, mut rng)?` | One shape parameter and scale for the array. |
+| – | `np.random.poisson(4., (2, 3))` | `hematite.Tensor.poisson<f64>([2, 3], 4.0, mut rng)?` | One mean for the array. |
+| – | `np.random.binomial(9, 0.5, (2, 3))` | `hematite.Tensor.binomial<f64>([2, 3], 9, 0.5, mut rng)?` | One setting for the array. |
 | 85 | `np.random.seed(7)` | Left out | Blood uses local random streams. No global seed. |
 | 93 | `np.full_like(a, 7.)` | `a.full_like(7.0)` | Keeps the input type. Always dense. |
 
