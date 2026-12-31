@@ -1,0 +1,234 @@
+namespace hematite
+
+priv fn require_setting(x: f64) fails { Error } {
+    // False for NaN.
+    if !(x >= 0.0 && x < std.f64.INFINITY) { fail .InvalidBounds }
+}
+
+@inline(always)
+priv fn push_block<T: Element + Copy + std.Storable>(mut out: Vec<T>, ys: [f64; 64], count: u64) {
+    let z: [T; 64] = [Element.narrow<T>(0.0); 64]
+    for j in 0..64u64 { z[j] = Element.narrow<T>(ys[j]) }
+    if count == 64 { out.items.copy_from_slice(out.len(), z, 0, 64) } else { for j in 0..count { out.push(z[j]) } }
+}
+
+/// Exponential draws with the given mean, `scale`: the waiting time until an event that is always equally likely.
+/// Uses one number of the stream for each value.
+pub fn Tensor.exponential<T: Element + Copy + std.Storable>(shape: [u64], scale: f64, mut rng: std.rand.Rng) -> Tensor<T> fails { Error } {
+    let n = volume(shape)?
+    require_setting(scale)?
+    let size = wide_constant(scale.abs())
+    let out = Vec.with_capacity<T>(n)
+    let xs: [f64; 64] = [1.0; 64]
+    let ys: [f64; 64] = [0.0; 64]
+    while out.len() < n {
+        let want = std.num.min(n - out.len(), 64)
+        // Exact, above 0 and at most 1.
+        for j in 0..want { xs[j] = 1.0 - rng.unit() }
+        let i: u64 = 0
+        while i < 64 {
+            let y = (wide_constant(0.0) - log_core(std.simd.f64x4.load_slice(xs, i), wide_constant(-0.0))) * size
+            std.simd.f64x4.store_slice(y, mut ys, i)
+            i += 4
+        }
+        push_block(mut out, ys, want)
+    }
+    Tensor { dims: shape.to_vec(), data: out }
+}
+
+// ln(1 + t) - t for t > -1, without losing digits near zero.
+priv fn log_rest(t: f64) -> f64 {
+    if t.abs() > 0.3 { return t.log1p() - t }
+    // ln(1 + t) = 2 atanh(s), and 2s - t = -s t.
+    let s = t / (2.0 + t)
+    let z = s * s
+    let p = 1.0 / 21.0
+    p = p * z + 1.0 / 19.0
+    p = p * z + 1.0 / 17.0
+    p = p * z + 1.0 / 15.0
+    p = p * z + 1.0 / 13.0
+    p = p * z + 1.0 / 11.0
+    p = p * z + 1.0 / 9.0
+    p = p * z + 1.0 / 7.0
+    p = p * z + 1.0 / 5.0
+    p = p * z + 1.0 / 3.0
+    2.0 * s * z * p - s * t
+}
+
+/// Gamma draws with the given shape parameter and scale. The mean is `alpha * scale`.
+/// Uses a varying number of draws from the stream.
+pub fn Tensor.gamma<T: Element + Copy + std.Storable>(shape: [u64], alpha: f64, scale: f64, mut rng: std.rand.Rng) -> Tensor<T> fails { Error } {
+    let n = volume(shape)?
+    require_setting(alpha)?
+    require_setting(scale)?
+    if alpha == 0.0 { return Tensor { dims: shape.to_vec(), data: Vec.filled(n, Element.narrow<T>(0.0)) } }
+    // Marsaglia and Tsang (2000). Below 1, a draw for alpha + 1 times u^(1 / alpha).
+    let small = alpha < 1.0
+    let d = (if small { alpha + 1.0 } else { alpha }) - 1.0 / 3.0
+    let c = 1.0 / 3.0 / d.sqrt()
+    let out = Vec.with_capacity<T>(n)
+    let us: [f64; 64] = [0.0; 64]
+    let ss: [f64; 64] = [0.5; 64]
+    let ws: [f64; 64] = [0.0; 64]
+    let bs: [f64; 64] = [1.0; 64]
+    let zs: [f64; 64] = [0.0; 64]
+    let ys: [f64; 64] = [0.0; 64]
+    while out.len() < n {
+        // Never more tries than values that are missing, so the draws do not depend on the size of a block.
+        let want = std.num.min(n - out.len(), 64)
+        // A try is refused as a whole if its point lies outside the circle, and overwritten by the next. This has no branch to predict.
+        let drawn: u64 = 0
+        while drawn < want {
+            let u = 2.0 * rng.unit() - 1.0
+            let v = 2.0 * rng.unit() - 1.0
+            let s = u * u + v * v
+            us[drawn] = u
+            ss[drawn] = s
+            ws[drawn] = rng.unit()
+            if small { bs[drawn] = 1.0 - rng.unit() }
+            drawn += if s > 0.0 && s < 1.0 { 1 } else { 0 }
+        }
+        let i: u64 = 0
+        while i < want {
+            std.simd.f64x4.store_slice(polar(std.simd.f64x4.load_slice(us, i), std.simd.f64x4.load_slice(ss, i)), mut zs, i)
+            i += 4
+        }
+        let kept: u64 = 0
+        for j in 0..want {
+            let z = zs[j]
+            let t = c * z
+            let z2 = z * z
+            // The second test is exact. The first is quick and never accepts what the second refuses.
+            if t > -1.0 && (ws[j] < 1.0 - 0.0331 * z2 * z2 || ws[j].ln() < 0.5 * z2 + d * (3.0 * log_rest(t) - (3.0 + t) * t * t)) {
+                ys[kept] = d * ((1.0 + t) * (1.0 + t) * (1.0 + t))
+                bs[kept] = bs[j]
+                kept += 1
+            }
+        }
+        if small {
+            i = 0
+            while i < kept {
+                let power = exp_four(log_core(std.simd.f64x4.load_slice(bs, i), wide_constant(-0.0)) / wide_constant(alpha))
+                std.simd.f64x4.store_slice(std.simd.f64x4.load_slice(ys, i) * power, mut ys, i)
+                i += 4
+            }
+        }
+        for j in 0..64u64 { ys[j] *= scale.abs() }
+        push_block(mut out, ys, kept)
+    }
+    Tensor { dims: shape.to_vec(), data: out }
+}
+
+// ln(k!) - (ln(2 pi k) / 2 + k ln(k) - k) for whole k from 1 (Loader, 2000).
+priv const STIRLING: [f64; 16] = [0.0, 0.08106146679532726, 0.0413406959554093, 0.02767792568499834, 0.020790672103765093, 0.016644691189821193,
+    0.013876128823070748, 0.01189670994589177, 0.010411265261972096, 0.009255462182712733, 0.00833056343336287, 0.007573675487951841,
+    0.00694284010720953, 0.006408994188004207, 0.0059513701127588475, 0.005554733551962801]
+
+priv fn stirling(k: f64) -> f64 {
+    if k < 16.0 { return STIRLING[k.to_u64()] }
+    let z = 1.0 / (k * k)
+    (1.0 / 12.0 - (1.0 / 360.0 - (1.0 / 1260.0 - (1.0 / 1680.0 - z / 1188.0) * z) * z) * z) / k
+}
+
+priv const HALF_LOG_TAU: f64 = 0.9189385332046728
+
+// The logarithm of the chance of k events. Loader's form keeps its digits for every mean, where terms with k ln(k) would cancel.
+priv fn log_poisson(k: f64, mean: f64) -> f64 {
+    if k == 0.0 { return -mean }
+    k * log_rest((mean - k) / k) - stirling(k) - 0.5 * k.ln() - HALF_LOG_TAU
+}
+
+// The same for k successes in n tries with chance p, at most 1/2, and n p expected successes.
+priv fn log_binomial(k: f64, n: f64, p: f64) -> f64 {
+    if k == 0.0 { return n * (-p).log1p() }
+    if k == n { return n * p.ln() }
+    let rest = n - k
+    let d = k - n * p
+    k * log_rest(-d / k) + rest * log_rest(d / rest) + stirling(n) - stirling(k) - stirling(rest) + 0.5 * (n / k / rest).ln() - HALF_LOG_TAU
+}
+
+// Counts with a mean below 10, from a table of their chances. `first` is the chance of 0. The chance of k + 1 is that of k times
+// (tries - k) odds / (k + 1), or odds / (k + 1) for endless tries. What the table leaves out has a chance below 1e-19.
+priv fn small_counts(first: f64, odds: f64, tries: Option<f64>) -> Chances {
+    let totals = Totals { sum: 0.0, lost: 0.0, all: [] }
+    let chance = first
+    let k = 0.0f64
+    while chance > 0.0 && (k <= 10.0 || chance > 1.0e-20) {
+        add_total(mut totals, chance)
+        let left = match tries { .Some(n) => n - k, .None => 1.0 }
+        k += 1.0
+        chance *= left * odds / k
+    }
+    chance_table(move totals)
+}
+
+/// Poisson draws: how many events happen if `mean` of them are expected. Whole numbers, rounded where the element type cannot hold them.
+/// Uses one number of the stream for each value if the mean is below 10, and a varying number from 10.
+pub fn Tensor.poisson<T: Element + Copy + std.Storable>(shape: [u64], mean: f64, mut rng: std.rand.Rng) -> Tensor<T> fails { Error } {
+    let n = volume(shape)?
+    require_setting(mean)?
+    let out = Vec.with_capacity<T>(n)
+    if mean < 10.0 {
+        let table = small_counts(exp_one(-mean), mean, .None)
+        for _ in 0..n { out.push(Element.narrow<T>(find_chance(table, rng.unit()).to_f64())) }
+        return Tensor { dims: shape.to_vec(), data: out }
+    }
+    // PTRS of Hörmann (1993), "The transformed rejection method for generating Poisson random variables".
+    // His 1.1239, 1.1328 and 0.9277 accept up to 0.6% too often at some places. Slightly larger bounds make every step exact.
+    let b = 0.931 + 2.53 * mean.sqrt()
+    let a = -0.059 + 0.02483 * b
+    let inverse = 1.1309 + 1.1428 / (b - 3.4)
+    let quick = 0.9177 - 3.6224 / (b - 2.0)
+    for _ in 0..n {
+        let value = loop {
+            let u = rng.unit() - 0.5
+            let v = rng.unit()
+            let edge = 0.5 - u.abs()
+            let k = std.f64.floor((2.0 * a / edge + b) * u + mean + 0.43)
+            if edge >= 0.07 && v <= quick { break k }
+            if k >= 0.0 && (edge >= 0.013 || v <= edge) && (v * inverse / (a / (edge * edge) + b)).ln() <= log_poisson(k, mean) { break k }
+        }
+        out.push(Element.narrow<T>(value))
+    }
+    Tensor { dims: shape.to_vec(), data: out }
+}
+
+/// Binomial draws: how many of `tries` succeed if each has the given chance. Whole numbers, rounded where the element type cannot hold them.
+/// Uses one number of the stream for each value if fewer than 10 successes, or fewer than 10 failures, are expected. From 10 of both it varies.
+pub fn Tensor.binomial<T: Element + Copy + std.Storable>(shape: [u64], tries: u64, chance: f64, mut rng: std.rand.Rng) -> Tensor<T> fails { Error } {
+    let count = volume(shape)?
+    require_fraction(chance)?
+    let n = tries.to_f64()
+    // Count the rarer outcome.
+    let flip = chance > 0.5
+    let p = if flip { 1.0 - chance } else { chance.abs() }
+    let out = Vec.with_capacity<T>(count)
+    if n * p < 10.0 {
+        let table = small_counts(exp_one(n * (-p).log1p()), p / (1.0 - p), .Some(n))
+        for _ in 0..count {
+            let k = find_chance(table, rng.unit()).to_f64()
+            out.push(Element.narrow<T>(if flip { n - k } else { k }))
+        }
+        return Tensor { dims: shape.to_vec(), data: out }
+    }
+    // BTRS of Hörmann (1993), "The generation of binomial random variates".
+    let spread = (n * p * (1.0 - p)).sqrt()
+    let b = 1.15 + 2.53 * spread
+    let a = -0.0873 + 0.0248 * b + 0.01 * p
+    let center = n * p + 0.5
+    let quick = 0.92 - 4.2 / b
+    let height = (2.83 + 5.1 / b) * spread
+    let top = log_binomial(std.f64.floor((n + 1.0) * p), n, p)
+    for _ in 0..count {
+        let k = loop {
+            let u = rng.unit() - 0.5
+            let v = rng.unit()
+            let edge = 0.5 - u.abs()
+            let k = std.f64.floor((2.0 * a / edge + b) * u + center)
+            if edge >= 0.07 && v <= quick { break k }
+            if k >= 0.0 && k <= n && (v * height / (a / (edge * edge) + b)).ln() <= log_binomial(k, n, p) - top { break k }
+        }
+        out.push(Element.narrow<T>(if flip { n - k } else { k }))
+    }
+    Tensor { dims: shape.to_vec(), data: out }
+}

@@ -1,0 +1,255 @@
+namespace hematite
+
+priv enum Law {
+    Exponential(f64),
+    Gamma(f64, f64),
+    Poisson(f64),
+    Binomial(u64, f64),
+}
+
+priv fn draw_law<T: Element + Copy + std.Storable>(law: Law, shape: [u64], mut rng: std.rand.Rng) -> Tensor<T> fails { Error } {
+    match law {
+        .Exponential(scale) => Tensor.exponential<T>(shape, scale, mut rng)?,
+        .Gamma(alpha, scale) => Tensor.gamma<T>(shape, alpha, scale, mut rng)?,
+        .Poisson(mean) => Tensor.poisson<T>(shape, mean, mut rng)?,
+        .Binomial(tries, chance) => Tensor.binomial<T>(shape, tries, chance, mut rng)?,
+    }
+}
+
+// Chances of whole numbers from `first`, from the ratio of each to the one before it. They start at the likeliest value and are divided by
+// their sum, so nothing here is shared with the code under test.
+priv fn check_law(law: Law, mean: f64, spread: f64, last: f64, ratio: (f64) -> f64) fails { Error } {
+    let middle = std.num.min(mean.floor(), last)
+    let first = std.num.max(0.0, middle - (12.0 * spread + 40.0).floor())
+    let end = std.num.min(last, middle + (12.0 * spread + 40.0).floor())
+    let chances: Vec<f64> = Vec.filled((end - first).to_u64() + 1, 0.0)
+    let at = (middle - first).to_u64()
+    chances[at] = 1.0
+    for i in at + 1..chances.len() { chances[i] = chances[i - 1] * ratio(first + i.to_f64()) }
+    let i = at
+    while i > 0 {
+        chances[i - 1] = chances[i] / ratio(first + i.to_f64())
+        i -= 1
+    }
+    let sum = 0.0f64
+    for c in chances { sum += c }
+    for j in 0..chances.len() { chances[j] /= sum }
+    let counts: Vec<u64> = Vec.filled(chances.len(), 0)
+    let rng = std.rand.seeded(164)
+    for x in draw_law<f64>(law, [40000], mut rng)?.as_slice() {
+        assert x >= first && x <= end && x == x.floor()
+        counts[(x - first).to_u64()] += 1
+    }
+    check_counts(counts, chances)
+}
+
+test "Poisson draws have the exact chances on both sides of the switch" {
+    for mean in [0.01f64, 1.0, 3.7, 9.99, 10.0, 10.3, 14.07, 24.77, 60.0, 1000.5, 1.0e6] {
+        check_law(.Poisson(mean), mean, mean.sqrt(), std.f64.INFINITY, |k| mean / k)?
+    }
+}
+
+test "binomial draws have the exact chances on both sides of the switch" {
+    let cases: Vec<(u64, f64)> = [(1, 0.3), (3, 0.5), (12, 0.8), (19, 0.5), (20, 0.5), (21, 0.5), (20, 0.51), (40, 0.24), (40, 0.26), (1000, 0.0099), (1000, 0.0101),
+        (1000, 0.992), (1000, 0.4), (1000, 0.9), (1000000, 0.00001), (100000000, 0.3)]
+    for (tries, chance) in cases {
+        let n = tries.to_f64()
+        check_law(.Binomial(tries, chance), n * chance, (n * chance * (1.0 - chance)).sqrt(), n, |k| (n - k + 1.0) / k * (chance / (1.0 - chance)))?
+    }
+}
+
+test "exponential draws have the exact chances and one number each" {
+    let a = std.rand.seeded(10)
+    let b = std.rand.seeded(10)
+    let counts: Vec<u64> = Vec.filled(50, 0)
+    for x in Tensor.exponential<f64>([40000], 3.0, mut a)?.as_slice() {
+        let u = b.unit()
+        assert (x + 3.0 * (1.0 - u).ln()).abs() <= 1.0e-15 * x
+        counts[((1.0 - (-x / 3.0).exp()) * 50.0).to_u64()] += 1
+    }
+    assert a == b
+    check_counts(counts, Vec.filled(50, 0.02f64))
+}
+
+// The chance that a gamma draw is at most x, by the series of the incomplete gamma function.
+priv fn gamma_below(alpha: f64, x: f64) -> f64 {
+    if x <= 0.0 { return 0.0 }
+    // ln(gamma(alpha + 1)): move up to 30, and use the series of Stirling there.
+    let y = alpha + 1.0
+    let log = 0.0f64
+    while y < 30.0 {
+        log -= y.ln()
+        y += 1.0
+    }
+    log += (y - 0.5) * y.ln() - y + 0.9189385332046728 + 1.0 / (12.0 * y) - 1.0 / (360.0 * y * y * y)
+    let term = 1.0f64
+    let sum = 1.0f64
+    let k = alpha
+    while term > sum * 1.0e-17 {
+        k += 1.0
+        term *= x / k
+        sum += term
+    }
+    (alpha * x.ln() - x - log).exp() * sum
+}
+
+test "gamma draws have the exact chances on both sides of the switch" {
+    for alpha in [0.05f64, 0.5, 0.97, 1.0, 1.03, 2.0, 7.5, 300.0, 20000.0] {
+        let rng = std.rand.seeded(11)
+        // Cells of a quarter of a standard deviation. Below 1 many draws are near zero, so the cells grow with a power there.
+        let edges: Vec<f64> = [0.0]
+        if alpha < 1.0 {
+            for i in 0..60 { edges.push(8.0 * (0.6f64 / alpha * (i.to_f64() - 59.0) / 4.0).exp()) }
+        } else {
+            for i in 0..60 { edges.push(std.num.max(0.0, alpha + alpha.sqrt() * (i.to_f64() / 5.0 - 5.0))) }
+        }
+        let chances: Vec<f64> = []
+        for i in 1..edges.len() { chances.push(gamma_below(alpha, edges[i]) - gamma_below(alpha, edges[i - 1])) }
+        chances.push(1.0 - gamma_below(alpha, edges[edges.len() - 1]))
+        let counts: Vec<u64> = Vec.filled(chances.len(), 0)
+        for x in Tensor.gamma<f64>([40000], alpha, 2.0, mut rng)?.as_slice() {
+            let cell: u64 = 0
+            while cell + 1 < edges.len() && x / 2.0 >= edges[cell + 1] { cell += 1 }
+            counts[cell] += 1
+        }
+        check_counts(counts, chances)
+    }
+}
+
+priv fn every_law() -> Vec<Law> {
+    [.Exponential(2.0), .Gamma(0.3, 2.0), .Gamma(1.0, 1.0), .Gamma(4.5, 0.1), .Poisson(3.0), .Poisson(50.0), .Binomial(20, 0.2), .Binomial(100, 0.3), .Binomial(100, 0.8)]
+}
+
+test "a shorter array is the start of a longer one, and f32 holds the rounded f64 values" {
+    for law in every_law() {
+        for n in 0..131u64 {
+            let a = std.rand.seeded(n)
+            let b = std.rand.seeded(n)
+            let c = std.rand.seeded(n)
+            let x = draw_law<f64>(law, [n], mut a)?
+            let single = draw_law<f32>(law, [n], mut b)?
+            let long = draw_law<f64>(law, [n + 65], mut c)?
+            assert x.len() == n && single.len() == n
+            assert a == b
+            for i in 0..n {
+                assert same_value<f64>(x.as_slice()[i], long.as_slice()[i])
+                assert same_value<f32>(single.as_slice()[i], x.as_slice()[i].to_f32())
+            }
+        }
+        // Two halves of one stream are the whole.
+        let a = std.rand.seeded(12)
+        let b = std.rand.seeded(12)
+        let whole = draw_law<f64>(law, [2, 100], mut a)?
+        assert whole.shape() == [2, 100]
+        let first = draw_law<f64>(law, [100], mut b)?
+        let second = draw_law<f64>(law, [100], mut b)?
+        assert whole.as_slice()[0..100].to_vec() == first.into_vec() && whole.as_slice()[100..200].to_vec() == second.into_vec()
+        assert a == b
+    }
+}
+
+test "distributions check their settings before they draw" {
+    let rng = std.rand.seeded(13)
+    for bad in [std.f64.NAN, std.f64.INFINITY, -1.0, -5.0e-324, -std.f64.INFINITY] {
+        for shape in [3u64, 0] {
+            assert (try Tensor.exponential<f64>([shape], bad, mut rng)) is .Err(.InvalidBounds)
+            assert (try Tensor.gamma<f64>([shape], bad, 1.0, mut rng)) is .Err(.InvalidBounds)
+            assert (try Tensor.gamma<f64>([shape], 1.0, bad, mut rng)) is .Err(.InvalidBounds)
+            assert (try Tensor.poisson<f64>([shape], bad, mut rng)) is .Err(.InvalidBounds)
+            assert (try Tensor.binomial<f64>([shape], 3, bad, mut rng)) is .Err(.InvalidBounds)
+        }
+    }
+    assert (try Tensor.binomial<f64>([3], 3, 1.0000000000000002, mut rng)) is .Err(.InvalidBounds)
+    for law in every_law() {
+        assert (try draw_law<f64>(law, [std.u64.MAX], mut rng)) is .Err(.ShapeOverflow)
+        assert (try draw_law<f64>(law, [1 << 40, 1 << 40], mut rng)) is .Err(.ShapeOverflow)
+        assert draw_law<f32>(law, [3, 0], mut rng)?.shape() == [3, 0]
+        let scalar: Vec<u64> = []
+        let one = std.rand.seeded(1)
+        assert draw_law<f64>(law, scalar, mut one)?.rank() == 0
+    }
+    assert rng == std.rand.seeded(13)
+}
+
+test "settings of zero and certain outcomes give exact values" {
+    let rng = std.rand.seeded(14)
+    let laws: Vec<(Law, f64)> = [(.Exponential(0.0), 0.0), (.Exponential(-0.0), 0.0), (.Gamma(0.0, 2.0), 0.0), (.Gamma(3.0, -0.0), 0.0), (.Gamma(0.5, 0.0), 0.0), (.Poisson(0.0), 0.0),
+        (.Poisson(-0.0), 0.0), (.Poisson(1.0e-300), 0.0), (.Binomial(0, 0.4), 0.0), (.Binomial(7, 0.0), 0.0), (.Binomial(7, -0.0), 0.0), (.Binomial(7, 1.0), 7.0),
+        (.Binomial(std.u64.MAX, 1.0), 18446744073709551616.0), (.Binomial(std.u64.MAX, 1.0e-300), 0.0), (.Binomial(1000, 5.0e-324), 0.0)]
+    for (law, want) in laws {
+        for x in draw_law<f64>(law, [70], mut rng)?.as_slice() { assert x.to_bits() == want.to_bits() }
+    }
+}
+
+test "the smallest and largest settings give usable values" {
+    let rng = std.rand.seeded(15)
+    for alpha in [5.0e-324f64, 1.0e-300, 1.0e-5, 1.0e15, 1.0e30, 1.0e300, std.f64.MAX] {
+        for x in Tensor.gamma<f64>([500], alpha, 1.0, mut rng)?.as_slice() {
+            assert x >= 0.0
+            if alpha >= 1.0e15 { assert (x / alpha - 1.0).abs() <= 8.0 / alpha.sqrt() + 1.0e-15 }
+        }
+    }
+    for x in Tensor.exponential<f64>([500], std.f64.MAX, mut rng)?.as_slice() { assert x > 0.0 }
+    for x in Tensor.exponential<f64>([500], 5.0e-324, mut rng)?.as_slice() { assert x >= 0.0 && x < 1.0e-320 }
+    for mean in [1.0e12f64, 1.0e17, 1.0e25, 1.0e40, 1.0e100, 1.0e307, std.f64.MAX] {
+        let sum = 0.0f64
+        for x in Tensor.poisson<f64>([500], mean, mut rng)?.as_slice() {
+            assert (x / mean - 1.0).abs() <= 8.0 / mean.sqrt() + 4.0e-16
+            sum += (x - mean) / mean.sqrt()
+        }
+        // The mean of 500 draws, in standard deviations of one draw. Up to 1e25 the steps of f64 are small enough to see it.
+        if mean <= 1.0e25 { assert (sum / 500.0).abs() < 0.25 }
+    }
+    for chance in [1.0e-18f64, 1.0e-10, 0.5, 0.75, 0.9999999999999999] {
+        let n = std.u64.MAX.to_f64()
+        let spread = (n * chance * (1.0 - chance)).sqrt()
+        for x in Tensor.binomial<f64>([500], std.u64.MAX, chance, mut rng)?.as_slice() {
+            assert x >= 0.0 && x <= n && (x - n * chance).abs() <= 8.0 * spread + 4096.0
+        }
+    }
+}
+
+test "logarithms of chances keep their digits" {
+    // ln(1 + t) - t next to the change of formula, and where the plain formula has no correct digit.
+    for t in [0.3f64, -0.3, 0.2999, -0.2999, 0.25] { assert (log_rest(t) / (t.log1p() - t) - 1.0).abs() < 1.0e-14 }
+    for t in [1.0e-9f64, -1.0e-9, 1.0e-200] { assert (log_rest(t) / (-0.5 * t * t + t * t * t / 3.0) - 1.0).abs() < 1.0e-15 || t < 1.0e-100 }
+    // ln(k!) from its product.
+    let sum = 0.0f64
+    for i in 1..30u64 {
+        let k = i.to_f64()
+        sum += k.ln()
+        assert (stirling(k) - (sum - (0.5 * k.ln() + HALF_LOG_TAU + k * k.ln() - k))).abs() < 1.0e-13
+    }
+    // The chances of all counts add up to 1.
+    let poisson = 0.0f64
+    let binomial = 0.0f64
+    for i in 0..200u64 { poisson += log_poisson(i.to_f64(), 40.0).exp() }
+    for i in 0..31u64 { binomial += log_binomial(i.to_f64(), 30.0, 0.4).exp() }
+    assert (poisson - 1.0).abs() < 1.0e-13
+    assert (binomial - 1.0).abs() < 1.0e-13
+}
+
+@overflow(wrap)
+priv fn mix_bits(sum: u64, bits: u64) -> u64 { (sum ^ bits) * 1099511628211 }
+
+test "every system gives the same bits" {
+    let sums: Vec<u64> = []
+    for law in every_law() {
+        let rng = std.rand.seeded(2026)
+        let sum: u64 = 0
+        for x in draw_law<f64>(law, [2000], mut rng)?.as_slice() { sum = mix_bits(sum, x.to_bits()) }
+        sums.push(sum)
+    }
+    let rng = std.rand.seeded(2026)
+    let w = Tensor.uniform<f64>([300], mut rng)?
+    let lists: Vec<Vec<i64>> = [permutation(300, mut rng)?, choice(300, 300, .Allow, mut rng)?, choice(300, 9, .Never, mut rng)?,
+        weighted_choice(w.view(), 300, .Allow, mut rng)?, weighted_choice(w.view(), 200, .Never, mut rng)?]
+    for xs in lists {
+        let sum: u64 = 0
+        for x in xs { sum = mix_bits(sum, x.to_u64()) }
+        sums.push(sum)
+    }
+    assert sums == [6749879110179055135, 9432744528713443076, 6037953499386227873, 6929020812266455045, 77687093572141056,
+        5549138428362227712, 13455629786676199424, 12738431546017447936, 8329688985798443008, 9850942539070765562,
+        693704738065414794, 10307250315855909815, 12767397824877363897, 15848646317774149096]
+}

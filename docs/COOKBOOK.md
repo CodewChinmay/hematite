@@ -37,6 +37,28 @@ passing test with the same name in
 | a median or percentile that skips NaN | `x.select_where(x.is_finite())?.view().median()?`, also without infinities. For one column, start from `x.select(1, j)?` | median without missing values |
 | softmax over each row | `x.log_softmax()?.view().exp()`. For a loss use `x.cross_entropy(classes)?`, not the logarithm of a softmax | row probabilities |
 | filling an array from a random generator | `Tensor.normal(shape, mut rng)?` | repeatable random start |
+| a shuffled list of row numbers, cut into batches | `order = hematite.permutation(rows, mut rng)?`, then `x.take(0, order[at..end])?`. [Example](#shuffled-batches) | shuffled batches for training |
+| rows picked at random, some more often than others | `x.take(0, hematite.weighted_choice(w, count, .Allow, mut rng)?)?`, or `hematite.choice(rows, count, .Never, mut rng)?` for equal chances | random rows by weight |
+
+## Shuffled batches
+
+Each round of training sees every row once, in a new order. The last batch can be smaller. `x` and `y` are tensors with one row for each sample.
+
+```blood
+for _ in 0..rounds {
+    let order = hematite.permutation(rows, mut rng)?
+    let at: u64 = 0
+    while at < rows {
+        let batch = order[at..std.num.min(at + size, rows)]
+        let inputs = x.view().take(0, batch)?
+        let targets = y.view().take(0, batch)?
+        // Train on inputs and targets here.
+        at += size
+    }
+}
+```
+
+## Larger examples
 
 For a complete training loop with convolution, pooling and automatic gradients, see the
 [convolutional digit reader](../examples/images). It saves both weight tensors in one safetensors file.

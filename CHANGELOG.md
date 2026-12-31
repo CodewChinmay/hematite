@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- New: `hematite.permutation(n, mut rng)?` gives a random order for `take`, for example to shuffle the rows before each round of training. `hematite.choice` and
+  `hematite.weighted_choice` pick positions at random, with or without repeats. `Tensor.integers`, `exponential`, `gamma`, `poisson` and `binomial` draw from more
+  distributions. The same seed gives the same bits on every system. On an Apple M4, for 1,000,000 values, most take less time than NumPy, and none takes more than one and a half
+  times as long. See [the API](docs/API.md#random-numbers).
 - New: `x.interp(positions, values)?` reads values between known points, like `np.interp`. `a.convolve(v)?` and `a.correlate(v)?` slide one vector over another, with
   the modes `.Full`, `.Same` and `.Valid`. `average` and `average_axis` take weights, and `trapezoid_axis` and `trapezoid_axis_at` give the area under measured
   points. On an Apple M4 all of them take less than twice NumPy's time, and most take less than NumPy. See [the API](docs/API.md#interpolation-and-convolution).

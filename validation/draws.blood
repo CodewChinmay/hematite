@@ -1,0 +1,51 @@
+// Random draws for draws.py. Reads one NPY matrix with a row for each request: kind, two settings, count and seed.
+// Writes the values of all requests in f64, little-endian.
+namespace validation.draws
+
+fn draw<T: hematite.Element + Copy + std.Storable>(row: [f64], mut rng: std.rand.Rng) -> hematite.Tensor<f64> fails { hematite.Error } {
+    let shape = [row[3].to_u64()]
+    let x = match row[0].to_u64() % 10 {
+        0 => hematite.Tensor.exponential<T>(shape, row[1], mut rng)?,
+        1 => hematite.Tensor.gamma<T>(shape, row[1], row[2], mut rng)?,
+        2 => hematite.Tensor.poisson<T>(shape, row[1], mut rng)?,
+        3 => hematite.Tensor.binomial<T>(shape, row[1].to_u64(), row[2], mut rng)?,
+        _ => hematite.Tensor.integers<T>(shape, row[1].to_i64(), row[2].to_i64(), mut rng)?,
+    }
+    x.view().convert<T, f64>()
+}
+
+// Weights 1 to n, or n equal chances. The settings are n and the number of picks at once.
+fn picks(row: [f64], mut rng: std.rand.Rng) -> Vec<f64> fails { hematite.Error } {
+    let n = row[1].to_u64()
+    let group = row[2].to_u64()
+    let count = row[3].to_u64()
+    let weights = hematite.Tensor.arange<f64>(1, n.to_i64() + 1)?
+    let out: Vec<f64> = []
+    while out.len() < count {
+        let xs = match row[0].to_u64() {
+            5 => hematite.choice(n, group, .Allow, mut rng)?,
+            6 => hematite.choice(n, group, .Never, mut rng)?,
+            7 => hematite.weighted_choice(weights.view(), group, .Allow, mut rng)?,
+            8 => hematite.weighted_choice(weights.view(), group, .Never, mut rng)?,
+            _ => hematite.permutation(n, mut rng)?,
+        }
+        for x in xs { out.push(x.to_f64()) }
+    }
+    out
+}
+
+pub fn main() fails { std.sys.IoError, hematite.Error } {
+    provide { std.sys.Host } {
+        let requests = hematite.Tensor.from_npy<f64>(std.sys.Stdio.read_all_bytes(1024 * 1024)?)?
+        let width = requests.shape()[1]
+        for r in 0..requests.shape()[0] {
+            let row = requests.as_slice()[r * width..(r + 1) * width]
+            let rng = std.rand.seeded(row[4].to_u64())
+            // Kinds from 10 are the same distributions in f32.
+            let xs = if row[0] >= 10.0 { draw<f32>(row, mut rng)?.into_vec() } else if row[0] >= 5.0 { picks(row, mut rng)? } else { draw<f64>(row, mut rng)?.into_vec() }
+            let out: Vec<u8> = []
+            for x in xs { out.push_u64_le(x.to_bits()) }
+            std.sys.Stdio.write_out(out)?
+        }
+    }
+}
