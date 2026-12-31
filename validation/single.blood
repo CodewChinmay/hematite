@@ -39,6 +39,8 @@ pub fn main() fails { std.sys.IoError, hematite.Error } {
             put(mut out, x.stddev_axis(axis, 1)?)?
             put(mut out, x.cumsum(axis)?)?
         }
+        put(mut out, hematite.Tensor.scalar<f32>(x.sum()))?
+        put(mut out, hematite.Tensor.scalar<f32>(x.reduce(.Mean)?))?
         put(mut out, x.covariance()?)?
         std.sys.Stdio.write_out(out)?
     }

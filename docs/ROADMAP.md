@@ -67,6 +67,7 @@ Already done:
 
 - SIMD versions of `exp`, `log`, `sin` and `cos` with stated error limits, released in v0.5.1.
 - Arithmetic that updates an array in place, with `Tensor.apply`.
+- Sums and means over a whole array in several lanes.
 - Gradients of many slices of one array, without a full copy for each slice.
 - The full checks on Linux on ARM.
 - Large matrix products on several threads, with [a provider to copy](../examples/threads.blood).

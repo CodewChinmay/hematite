@@ -67,7 +67,7 @@ pub fn View.diff<T: Element + Copy + std.Storable>(v: View<T>, axis: i64 = -1) -
     right.sub(left)?
 }
 
-/// Inclusive compensated prefix sums. Every prefix uses the same order as sum().
+/// Inclusive compensated prefix sums. Values are added one after the other, so the last bit can differ from sum().
 pub fn View.cumsum<T: Element + Copy + std.Storable>(v: View<T>, axis: i64 = -1) -> Tensor<T> fails { Error } {
     let at = axis_index(axis, v.rank())?
     let out = v.zeros_like()
