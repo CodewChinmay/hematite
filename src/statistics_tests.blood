@@ -118,3 +118,87 @@ test "four-column moments keep the bits of each scalar column" (seed: u64, mut t
         assert p.to_bits() == q.to_bits() || (p.is_nan() && q.is_nan())
     }
 }
+
+test "whole variance beside a large offset is within a few units of the exact one" (seed: u64, mut t: std.Tape) {
+    // Values 2^53 + 2k, whose mean is often not an f64. Integers give the exact variance.
+    let n = 64 + t.pick(200)
+    let data = Vec.with_capacity<f64>(n)
+    let total: i64 = 0
+    let squares: i64 = 0
+    let wide = 1 + t.pick(30)
+    for i in 0..n {
+        let k = t.pick(wide + 1).to_i64()
+        if i < 2 { k = i.to_i64() }
+        data.push(9007199254740992.0 + (2 * k).to_f64())
+        total += k
+        squares += k * k
+    }
+    let count = n.to_i64()
+    let exact = 4.0 * (count * squares - total * total).to_f64() / (count * count).to_f64()
+    let v = View.from_slice([n], data)?
+    assert (v.variance()? - exact).abs() <= 4.0 * std.f64.EPSILON * exact
+    assert (v.stddev()? - exact.sqrt()).abs() <= 4.0 * std.f64.EPSILON * exact.sqrt()
+}
+
+priv fn check_equal_values<T: Element + Copy + std.Storable>() fails { Error } {
+    for x in [0.0f64, -0.0, 0.1, -1.0 / 3.0, 1e16, 1e-300, 1e300, std.f64.MAX] {
+        for n in [64u64, 77, 1000, 4099] {
+            let same = Tensor.full<T>([n], Element.narrow<T>(x))?
+            let result = Element.wide<T>(same.view().variance()?)
+            if Element.wide<T>(Element.narrow<T>(x)).is_finite() { assert result == 0.0 } else { assert result.is_nan() }
+        }
+    }
+}
+
+test "many equal values have a variance of zero" {
+    check_equal_values<f64>()?
+    check_equal_values<f32>()?
+}
+
+// n values that alternate between a and b.
+priv fn two_values(n: u64, a: f64, b: f64) -> Vec<f64> {
+    let xs = Vec.filled(n, a)
+    for i in 0..n / 2 { xs[2 * i + 1] = b }
+    xs
+}
+
+test "whole variance of many values keeps its range" {
+    let m = std.f64.MAX
+    // The squares overflow or underflow, or the sum does.
+    for s in [m, 1e200, 1e-160, 1e-200] {
+        let xs = two_values(80, s, -s)
+        let v = View.from_slice([80], xs)?
+        assert v.stddev()? == s
+        assert v.variance()? == s * s
+    }
+    // Only the last step of the sum of squares overflows, and the variance is finite.
+    let edge = (m / 40.0).sqrt()
+    let wide = two_values(64, edge, -edge)
+    assert (View.from_slice([64], wide)?.variance()? / (edge * edge) - 1.0).abs() < 1e-15
+    let large = two_values(80, m, 0.5 * m)
+    assert View.from_slice([80], large)?.stddev()? == 0.25 * m
+    // One step between neighbouring numbers.
+    let near = two_values(80, 1.0, 1.0 + std.f64.EPSILON)
+    assert View.from_slice([80], near)?.stddev()? == 0.5 * std.f64.EPSILON
+    let single = Tensor.full<f32>([100], std.f32.MAX)?
+    for i in 0..50 { single.data[i] = -std.f32.MAX }
+    assert single.view().stddev()? == std.f32.MAX
+    assert single.view().variance()? == std.f32.INFINITY
+    assert (try single.view().variance(100)) is .Err(.DegreesOfFreedom { count: 100, ddof: 100 })
+}
+
+test "a NaN or an infinity at any position gives a NaN variance" {
+    for bad in [std.f64.NAN, std.f64.INFINITY, std.f64.NEG_INFINITY] {
+        for i in 0..83 {
+            let xs = two_values(83, 1.0, 2.0)
+            xs[i] = bad
+            assert View.from_slice([83], xs)?.variance()?.is_nan()
+        }
+    }
+}
+
+test "whole variance uses the lanes from 64 values on" {
+    let xs = two_values(64, 1.0, 2.0)
+    assert lane_moments(View.from_slice([64], xs)?).is_some()
+    assert lane_moments(View.from_slice([63], xs[0..63])?).is_none()
+}

@@ -101,11 +101,18 @@ test "column kernels preserve scalar order for offsets, padding, reverse rows an
 
 // The whole-array sum as docs/API.md defines it, with one scalar for each lane.
 priv fn sum_by_lanes<T: Element + Copy + std.Storable>(xs: [T]) -> f64 {
+    let wide = Vec.with_capacity<f64>(xs.len())
+    for x in xs { wide.push(Element.wide<T>(x)) }
     let one = initial(.Sum)
-    for x in xs { accumulate(mut one, .Sum, Element.wide<T>(x)) }
+    for x in wide { accumulate(mut one, .Sum, x) }
     if xs.len() < 64 { return finish(one, .Sum, 0) }
+    let sum = finish(scalar_lanes(wide, Element.size<T>() == 4), .Sum, 0)
+    if sum.is_finite() { sum } else { finish(one, .Sum, 0) }
+}
+
+priv fn scalar_lanes(xs: [f64], single: bool) -> Accumulator {
     let lanes = Vec.filled(16, initial(.Sum))
-    for i in 0..xs.len() { accumulate(mut lanes[i % 16], .Sum, Element.wide<T>(xs[i])) }
+    for i in 0..xs.len() { accumulate(mut lanes[i % 16], .Sum, xs[i]) }
     let ends = initial(.Sum)
     let small = [0.0f64; 4]
     for k in 0..4 {
@@ -115,15 +122,29 @@ priv fn sum_by_lanes<T: Element + Copy + std.Storable>(xs: [T]) -> f64 {
         accumulate(mut all, .Sum, left.value)
         accumulate(mut all, .Sum, right.value)
         accumulate(mut ends, .Sum, all.value)
-        let single = Element.size<T>() == 4
         let before = if single { 0.0 } else {
             (lanes[k].correction + lanes[k + 4].correction) + (lanes[k + 8].correction + lanes[k + 12].correction)
         }
         small[k] = before + ((left.correction + right.correction) + all.correction)
     }
     for x in small { ends.correction += x }
-    let sum = finish(ends, .Sum, 0)
-    if sum.is_finite() { sum } else { finish(one, .Sum, 0) }
+    ends
+}
+
+// Sum of the squared distances from the mean, with one scalar for each lane. At least 64 values.
+priv fn squares_by_lanes<T: Element + Copy + std.Storable>(xs: [T]) -> f64 {
+    let single = Element.size<T>() == 4
+    let wide = Vec.with_capacity<f64>(xs.len())
+    for x in xs { wide.push(Element.wide<T>(x)) }
+    let sum = scalar_lanes(wide, single)
+    let n = xs.len().to_f64()
+    let mean = (sum.value + sum.correction) / n
+    let low = (std.f64.fma(-mean, n, sum.value) + sum.correction) / n
+    for i in 0..wide.len() {
+        let d = (wide[i] - mean) - low
+        wide[i] = d * d
+    }
+    finish(scalar_lanes(wide, single), .Sum, 0)
 }
 
 priv fn join_two(x: Accumulator, y: Accumulator) -> Accumulator {
@@ -167,6 +188,10 @@ priv fn check_sum_layouts<T: Element + Copy + std.Storable>(xs: Vec<T>, m: u64, 
     let nan = Element.narrow<T>(std.f64.NAN)
     let want = sum_by_lanes(xs.view_of())
     let mean = Element.narrow<T>(want / (m * n).to_f64())
+    let plain = View.from_slice([m, n], xs)?
+    let variance = plain.variance()?
+    let deviation = plain.stddev()?
+    if lane_moments(plain) is .Some(found) { assert found.squares.to_bits() == squares_by_lanes(xs.view_of()).to_bits() }
     for layout in 0..6 {
         let rows = if layout == 1 { [n, m] } else if layout == 2 { [m, n + 5] } else if layout == 3 { [2 * m, 3 * n] } else { [m, n] }
         let store = Tensor.full<T>(rows, nan)?
@@ -188,6 +213,8 @@ priv fn check_sum_layouts<T: Element + Copy + std.Storable>(xs: Vec<T>, m: u64, 
             else { v }
         assert same_number(x.sum(), Element.narrow<T>(want))
         assert same_number(x.reduce(.Mean)?, mean)
+        assert same_number(x.variance()?, variance)
+        assert same_number(x.stddev()?, deviation)
     }
 }
 
