@@ -1,6 +1,6 @@
 # From NumPy to Hematite
 
-Find a function by name or jump to [creation](#create-arrays), [shapes](#inspect-and-reshape),
+Find a function by name or jump to [operators and indexing](#operators-and-indexing), [creation](#create-arrays), [shapes](#inspect-and-reshape),
 [joins](#join-and-repeat), [math](#math-on-each-element), [masks](#masks-positions-and-ordering),
 [statistics](#summaries-and-statistics) or [linear algebra](#products-and-linear-algebra).
 
@@ -14,7 +14,30 @@ A tensor owns its data. The `?` passes a Blood error to the caller.
   The tests supply a local random stream `rng` and the reference BLAS provider.
 
 An issue number links to planned work. **Roadmap** means a release goal without a dedicated issue.
-**Left out** means the operation does not fit Blood or the array model. **Unplanned** marks a gap.
+**Left out** means the operation does not fit Blood or the array model, or that existing calls cover it.
+
+## Operators and indexing
+
+The ranks below count function calls only, so these have none. Blood has no operators for arrays.
+
+| Rank | NumPy | Hematite | Differences and limits |
+|---:|---|---|---|
+| – | `a + b` | `a.add(b)?` | Also `sub`, `mul` and `div`. Shapes broadcast. |
+| – | `a * 2.` | `a.scale(2.0)?` | A plain number. |
+| – | `a + 2.` | `a.shift(2.0)?` | A plain number. |
+| – | `-a` | `a.scale(-1.0)?` | A NaN can keep its sign. |
+| – | `a ** 2.` | `a.pow(2.0)` | One scalar exponent for the array. |
+| – | `a @ b` | `a.matmul(b)?` | Requires a BLAS provider. |
+| – | `a > 2.` | `a.compare(.Gt, hematite.Tensor.scalar<f64>(2.0).view())?` | Returns a Mask. Also `.Lt`, `.Ge`, `.Le`, `.Eq` and `.Ne`. |
+| – | `b.T` | `b.transpose()?` | Swaps the last two axes. Borrows. |
+| – | `a[1, 0]` | `a.get([1, 0])?` | One number. Negative positions count from the end. |
+| – | `a[1]` | `a.select(0, 1)?` | A view without that axis. |
+| – | `a[:, 1]` | `a.select(1, 1)?` | A view without that axis. |
+| – | `x[::-1]` | `x.slice(0, hematite.Slice { step: -1 })?` | One axis for each call. Set `start` and `stop` with `.Some(1)`. Borrows. |
+| – | `a[[1, 0]]` | `a.take(0, [1, 0])?` | Copies the rows. |
+| – | `a[m]` | `a.keep(0, m)?` | A mask of rows. Copies. |
+
+To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the tensor.
 
 ## Create arrays
 
@@ -69,9 +92,9 @@ An issue number links to planned work. **Roadmap** means a release goal without 
 | 65 | `np.stack([a, b])` | `hematite.stack([t.view(), u.view()])?` | Copies equal shapes along a new axis. Default is 0. |
 | 77 | `np.tile(x, 2)` | `hematite.concatenate([p.view(), p.view()])?` | Two copies of a vector. No repetition counts. |
 | 78 | `np.append(a, b, axis=0)` | `hematite.concatenate([t.view(), u.view()], 0)?` | Copies. NumPy flattens if you omit the axis. |
-| 80 | `np.meshgrid(x, y)` | Unplanned | No coordinate grid builder. |
-| 81 | `np.ix_([0, 1], [1])` | Unplanned | No open mesh of index arrays. |
-| 91 | `np.pad(a, 1)` | Unplanned | No general border padding. |
+| 80 | `np.meshgrid(x, y)` | [#110](https://github.com/desboisGIT/hematite/issues/110) | No coordinate grid builder. |
+| 81 | `np.ix_([0, 1], [1])` | Left out | Call `take` once for each axis. |
+| 91 | `np.pad(a, 1)` | [#109](https://github.com/desboisGIT/hematite/issues/109) | No general border padding. |
 
 ## Math on each element
 
@@ -86,14 +109,14 @@ An issue number links to planned work. **Roadmap** means a release goal without 
 | 39 | `np.sin(a)` | `a.sin()` | Radians. Computes in f64. |
 | 42 | `np.power(a, 3.)` | `a.pow(3.0)` | One scalar exponent for the array. |
 | 50 | `np.cos(a)` | `a.cos()` | Radians. Computes in f64. |
-| 56 | `np.ceil(a)` | Unplanned | No elementwise ceiling. |
-| 73 | `np.round(a)` | Unplanned | No array rounding to decimal places. |
-| 74 | `np.floor(a)` | Unplanned | No elementwise floor. |
-| 76 | `np.sign(x)` | Unplanned | No array sign function. |
+| 56 | `np.ceil(a)` | [#105](https://github.com/desboisGIT/hematite/issues/105) | No elementwise ceiling. |
+| 73 | `np.round(a)` | [#105](https://github.com/desboisGIT/hematite/issues/105) | No array rounding to decimal places. |
+| 74 | `np.floor(a)` | [#105](https://github.com/desboisGIT/hematite/issues/105) | No elementwise floor. |
+| 76 | `np.sign(x)` | [#105](https://github.com/desboisGIT/hematite/issues/105) | No array sign function. |
 | 79 | `np.deg2rad(a)` | `a.scale(std.f64.PI / 180.0)?` | Scale degrees by a scalar. Rounding can differ. |
 | 84 | `np.minimum(a, b)` | `a.minimum(b)?` | Propagates NaN. Prefers -0 over +0. |
 | 89 | `np.log10(a)` | `a.log().view().scale(1.0 / 10.0f64.ln())?` | Two passes. Rounding can differ. |
-| 90 | `np.hypot(a, b)` | Unplanned | No scaled pairwise length. |
+| 90 | `np.hypot(a, b)` | [#105](https://github.com/desboisGIT/hematite/issues/105) | No scaled pairwise length. |
 | 97 | `np.divide(a, b)` | `a.div(b)?` | Same element type. Division by zero gives infinity or NaN without a warning. |
 | 99 | `np.square(a)` | `a.mul(a)?` | Multiplies in the input type. |
 
@@ -108,13 +131,13 @@ An issue number links to planned work. **Roadmap** means a release goal without 
 | 31 | `np.where(m, x, y)` | `m.where(x, y)?` | Three inputs only. All broadcast. |
 | 32 | `np.argsort(x)` | [#8](https://github.com/desboisGIT/hematite/issues/8) | Stable indices along an axis. |
 | 37 | `np.sort(x)` | [#8](https://github.com/desboisGIT/hematite/issues/8) | Sorted copy along an axis. |
-| 38 | `np.bincount([1, 1, 2])` | Unplanned | No counts indexed by integer labels. |
-| 43 | `np.flatnonzero(x)` | Unplanned | No list of flat positions. |
+| 38 | `np.bincount([1, 1, 2])` | [#108](https://github.com/desboisGIT/hematite/issues/108) | No counts indexed by integer labels. |
+| 43 | `np.flatnonzero(x)` | [#107](https://github.com/desboisGIT/hematite/issues/107) | No list of flat positions. |
 | 44 | `np.isfinite(z)` | `z.is_finite()` | Mask excludes NaN and both infinities. |
-| 52 | `np.nonzero(a)` | Unplanned | No coordinate arrays for matches. |
+| 52 | `np.nonzero(a)` | [#107](https://github.com/desboisGIT/hematite/issues/107) | No coordinate arrays for matches. |
 | 63 | `np.argmax(a)` | `a.argmax()?` | Flat u64 index. First tie or first NaN wins. |
-| 66 | `np.searchsorted(y, 3.)` | Unplanned | No insertion positions in sorted arrays. |
-| 70 | `np.allclose(a, b)` | Unplanned | No combined relative and absolute tolerance test. |
+| 66 | `np.searchsorted(y, 3.)` | [#108](https://github.com/desboisGIT/hematite/issues/108) | No insertion positions in sorted arrays. |
+| 70 | `np.allclose(a, b)` | [#106](https://github.com/desboisGIT/hematite/issues/106) | No combined relative and absolute tolerance test. |
 | 86 | `np.argmin(a)` | `a.argmin()?` | Flat u64 index. Empty input gives an error. |
 
 ## Summaries and statistics
@@ -145,7 +168,7 @@ An issue number links to planned work. **Roadmap** means a release goal without 
 | 49 | `np.linalg.pinv(a)` | `a.least_squares(hematite.Tensor.eye<f64>(a.shape()[0])?.view())?.x` | Solve against the identity. Rank cutoffs may differ. |
 | 55 | `np.outer(x, y)` | `x.expand_dims(1)?.mul(y)?` | Broadcast two vectors. NumPy flattens higher ranks. |
 | 69 | `np.linalg.matrix_rank(a)` | `a.least_squares(x)?.rank` | Also solves a system. Supply a compatible right side. Cutoffs may differ. |
-| 82 | `np.kron(a, b)` | Unplanned | No Kronecker product. |
+| 82 | `np.kron(a, b)` | [#110](https://github.com/desboisGIT/hematite/issues/110) | No Kronecker product. |
 | 88 | `np.linalg.svd(a, compute_uv=False)` | `a.svd()?.values` | Also computes thin factors. Singular values descend. |
 | 95 | `np.linalg.cholesky(a)` | `a.cholesky()?` | Lower factor only. Ignores the upper triangle. |
 | 98 | `np.linalg.det(a)` | `a.determinant()?` | One square matrix. No batch axes. |
@@ -178,5 +201,6 @@ Large projects carry more weight. These ranks describe this sample, not runtime 
 
 `make check-docs` compares the rows and [Blood tests](../examples/numpy_tests.blood)
 with [NumPy 2.6.0 results](../validation/numpy_recipes.py) and runs the tests.
+The rows without a rank are checked in the same way.
 The check uses small inputs. For random draws it checks shape and finiteness only.
 It does not check every option or edge case in the notes.

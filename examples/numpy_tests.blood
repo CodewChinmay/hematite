@@ -8,6 +8,124 @@ priv fn close(actual: [f64], expected: [f64]) {
     }
 }
 
+test "numpy a + b" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let u = hematite.Tensor.from_vec<f64>([2, 2], [2.0, 3.0, 4.0, 5.0])?
+    let a = t.view()
+    let b = u.view()
+    let got = a.add(b)?
+    assert got.shape() == [2, 2]
+    close(got.as_slice(), [6.0, 4.0, 5.0, 8.0])
+}
+
+test "numpy a * 2." {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let a = t.view()
+    let got = a.scale(2.0)?
+    assert got.shape() == [2, 2]
+    close(got.as_slice(), [8.0, 2.0, 2.0, 6.0])
+}
+
+test "numpy a + 2." {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let a = t.view()
+    let got = a.shift(2.0)?
+    assert got.shape() == [2, 2]
+    close(got.as_slice(), [6.0, 3.0, 3.0, 5.0])
+}
+
+test "numpy -a" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let a = t.view()
+    let got = a.scale(-1.0)?
+    assert got.shape() == [2, 2]
+    close(got.as_slice(), [-4.0, -1.0, -1.0, -3.0])
+}
+
+test "numpy a ** 2." {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let a = t.view()
+    let got = a.pow(2.0)
+    assert got.shape() == [2, 2]
+    close(got.as_slice(), [16.0, 1.0, 1.0, 9.0])
+}
+
+test "numpy a @ b" {
+    provide { blas.Ref } {
+        let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+        let u = hematite.Tensor.from_vec<f64>([2, 2], [2.0, 3.0, 4.0, 5.0])?
+        let a = t.view()
+        let b = u.view()
+        let got = a.matmul(b)?
+        assert got.shape() == [2, 2]
+        close(got.as_slice(), [12.0, 17.0, 14.0, 18.0])
+    }
+}
+
+test "numpy a > 2." {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let a = t.view()
+    let got = a.compare(.Gt, hematite.Tensor.scalar<f64>(2.0).view())?
+    assert got.shape() == [2, 2]
+    assert got.as_slice() == [true, false, false, true]
+}
+
+test "numpy b.T" {
+    let u = hematite.Tensor.from_vec<f64>([2, 2], [2.0, 3.0, 4.0, 5.0])?
+    let b = u.view()
+    let got = b.transpose()?
+    assert got.shape() == [2, 2]
+    close(got.to_tensor().as_slice(), [2.0, 4.0, 3.0, 5.0])
+}
+
+test "numpy a[1, 0]" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let a = t.view()
+    let got = a.get([1, 0])?
+    assert (got - 1.0).abs() < 1.0e-11
+}
+
+test "numpy a[1]" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let a = t.view()
+    let got = a.select(0, 1)?
+    assert got.shape() == [2]
+    close(got.to_tensor().as_slice(), [1.0, 3.0])
+}
+
+test "numpy a[:, 1]" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let a = t.view()
+    let got = a.select(1, 1)?
+    assert got.shape() == [2]
+    close(got.to_tensor().as_slice(), [1.0, 3.0])
+}
+
+test "numpy x[::-1]" {
+    let p = hematite.Tensor.from_vec<f64>([2], [-2.0, 1.0])?
+    let x = p.view()
+    let got = x.slice(0, hematite.Slice { step: -1 })?
+    assert got.shape() == [2]
+    close(got.to_tensor().as_slice(), [1.0, -2.0])
+}
+
+test "numpy a[[1, 0]]" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let a = t.view()
+    let got = a.take(0, [1, 0])?
+    assert got.shape() == [2, 2]
+    close(got.as_slice(), [1.0, 3.0, 4.0, 1.0])
+}
+
+test "numpy a[m]" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let a = t.view()
+    let m = hematite.Mask.from_vec([2], [true, false])?
+    let got = a.keep(0, m)?
+    assert got.shape() == [1, 2]
+    close(got.as_slice(), [4.0, 1.0])
+}
+
 test "numpy array" {
     let values: Vec<f64> = [-2.0f64, 1.0f64]
     let got = hematite.Tensor.from_vec<f64>([2], move values)?
