@@ -190,6 +190,8 @@ priv fn convolve<T: Element + Copy + std.Storable>(w: Window, makes: Part, v: Pa
 /// `stride` is the step between places on both axes, and `padding` adds that many zeros on all four sides.
 pub fn View.conv2d<T: Element + Copy + std.Storable>(x: View<T>, filters: View<T>, stride: u64 = 1, padding: u64 = 0) -> Tensor<T> needs { blas.Blas } fails { Error, blas.Error } {
     let w = window(x.shape(), filters.shape(), stride, padding)?
+    // Broadcast filters may be too large to copy, and an empty batch does not need them.
+    if x.shape()[0] == 0 { return Tensor.zeros<T>([0, w.outputs, w.down, w.across])? }
     let f = filters.to_tensor()
     let images = View { data: x.data, layout: x.layout.clone() }
     convolve(w, .Outputs, Parts { images, filters: f.view(), outputs: f.view(), edge: 0.0 }, .None)?

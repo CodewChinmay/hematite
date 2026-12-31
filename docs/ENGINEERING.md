@@ -854,3 +854,20 @@ gradient descent, with a loss that uses `cholesky` and `solve`. The data is synt
   pixels. The Blood tests caught 27 at once. Adding the pixels of a mean column by column needed a new test, in which the order
   decides whether the sum overflows.
 - **A slow check.** `validation/images.py` took 25 s, because reading each array copied the rest of the stream. It now keeps a position and takes 1.2 s.
+
+## 2026-12-31 · Review of the v0.5 building blocks
+
+Two independent reviews read the new code after it was merged. They wrote their own formulas and ran 100 optimizer steps against PyTorch.
+
+- **Fixed.** `cross_entropy` of several rows whose losses are all the largest number gave infinity, because each division by the number of rows
+  rounds. The mean is now never above the largest loss.
+- **Fixed.** `conv2d` copied its filters also for an empty batch. Filters that were one value spread over 2^58 outputs then ran out of memory.
+- **The f32 limit of 1e-5 is for the sizes we test.** A `conv2d` with 257 channels and values chosen to round badly is off by 1.5e-5, because products are added in f32.
+  `matmul` does the same. The general limit is the number of terms times 2^-24. Compensated sums would cost most of the speed, so this is documented and
+  not changed. Contract checks 1 and 3 are read this way.
+- **Known limits, not changed.**
+  - The gradient of `cross_entropy` at the right class is softmax - 1. When that class has almost all the probability, for example for the f32 scores
+    `[20, 0]`, it is zero instead of -2.1e-9. The error is within the limit of the release contract, which counts the 1.
+  - The gradient of `log_softmax` adds its slopes. It overflows when slopes near the largest number arrive.
+  - `layer_norm` can have a nonfinite gradient when epsilon and the variance are both near the smallest number of the type.
+  - `Adam` loses a squared gradient below about 1e-324, which matters only for an epsilon that small, and overflows for a rate near 1e200.
