@@ -39,8 +39,8 @@ are no faster than f64 ones. Memory halves and arithmetic uses twice the SIMD la
 | `Tensor.arange(start, stop, step)?` | Integer half-open range stored as floats. The step defaults to 1. A step pointing away from the stop gives shape `[0]`. |
 | `Tensor.linspace(start, stop, n, endpoint)?` | Evenly spaced values between finite bounds. The endpoint is included by default. One sample is the start. |
 | `Tensor.uniform(shape, mut rng)?`, `normal(shape, mut rng)?` | Draw from [0, 1) or the standard normal using your own `std.rand` stream. The same seed gives the same values. |
-| `Tensor.he_normal(shape, mut rng)?` | Starting weights for a layer followed by `relu`: normal, with standard deviation sqrt(2 / inputs). `.Rank` for fewer than two axes. |
-| `Tensor.xavier_uniform(shape, mut rng)?` | Starting weights for a layer followed by tanh or sigmoid: uniform between plus and minus sqrt(6 / (inputs + outputs)). `.Rank` for fewer than two axes. |
+| `Tensor.he_normal(shape, mut rng)?` | Starting weights for a layer followed by `relu`: normal, with standard deviation sqrt(2 / inputs). Two axes are `[inputs, outputs]`, the reverse of PyTorch. More are filters, `[outputs, channels, rows, columns]`, where inputs are channels × rows × columns. `.Rank` for fewer than two axes. |
+| `Tensor.xavier_uniform(shape, mut rng)?` | Starting weights for a layer followed by tanh or sigmoid: uniform between plus and minus sqrt(6 / (inputs + outputs)). Same axes, and the outputs of a filter are also multiplied by rows × columns. `.Rank` for fewer than two axes. |
 | `t.shape()`, `rank()`, `len()`, `is_empty()` | Borrow the extents, count axes, count elements, or test whether any extent is zero. Also available on views. |
 | `t.get(indices)?`, `t.set(indices, value)?` | Read or write one element using exactly one signed index per axis. Views support reads. |
 | `t.as_slice()`, `t.as_slice_mut()` | Borrow the dense buffer. For a mutable slice, bind the result to a local before writing an element. |
