@@ -1272,3 +1272,14 @@ Giving the buffer its type fixed it. Changing the first expected value from -2 t
 failed both the comparison with NumPy 2.6.0 and the Blood assertion.
 We keep 13 significant digits and allow absolute error below 1e-11 for these small
 floating results so the last bits of different math libraries can vary.
+
+## 2026-12-31 · Starting weights
+
+`he_normal` and `xavier_uniform` draw in f64 and round once, so f32 and f64 weights come from the same draws.
+
+- **Which axis is which.** A matrix is `[inputs, outputs]`, because our dense layers are `x.matmul(w)`. PyTorch stores `[outputs, inputs]`. A caller who
+  copies a PyTorch shape gets the wrong He size without an error, so the API, the training guide and the skill all name the axes.
+- **Bounds in f32.** The Xavier bound is rounded to the element type like the values, so an f32 value can equal the rounded bound but not pass it.
+- **Empty layers** return an empty array and draw nothing. They never divide by zero.
+- The next-letter model now uses `he_normal` for its hidden layer and keeps its exact weights. The image example keeps its own function: it rounds the size to
+  f32 before multiplying, and its published accuracy was measured with those bits.

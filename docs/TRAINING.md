@@ -27,11 +27,11 @@ The order matters: `w[0]` in the graph is the first tensor of the list. The name
 
 ## Choose the starting weights
 
-Start a scale at one, and a shift or bias at zero, as above. Draw matrices from a normal distribution:
+Start a scale at one, and a shift or bias at zero, as above. Draw matrices at random:
 
 ```blood
 hematite.NamedTensor { name: "embedding", value: random<T>([letters, EMBEDDING], 1.0, mut rng)? }
-hematite.NamedTensor { name: "hidden", value: random<T>([inputs, width], (2.0 / inputs.to_f64()).sqrt(), mut rng)? }
+hematite.NamedTensor { name: "hidden", value: hematite.Tensor.he_normal<T>([inputs, width], mut rng)? }
 ```
 
 `random` is a function of the example. It multiplies normal values by a size:
@@ -41,7 +41,9 @@ let values = hematite.Tensor.normal<f64>(shape, mut rng)?
 values.view().mul(hematite.Tensor.scalar<f64>(size).view())?.view().convert<f64, T>()
 ```
 
-For a layer followed by `relu`, sqrt(2 / inputs) is a common size. The generator comes from `std.rand.seeded(seed)`, so
+`he_normal` is for a layer followed by `relu`, and draws normal values of size sqrt(2 / inputs). `xavier_uniform` is for tanh or sigmoid.
+Both read a matrix as `[inputs, outputs]`, for `x.matmul(w)`. PyTorch stores dense weights the other way round, as
+`[outputs, inputs]`. Filters are `[outputs, channels, rows, columns]`, as in PyTorch. The generator comes from `std.rand.seeded(seed)`, so
 the same seed gives the same weights.
 
 ## Take one training step

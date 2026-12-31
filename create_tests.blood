@@ -64,3 +64,64 @@ test "half-open integer ranges obey direction and cardinality" (seed: u64, mut t
     }
     assert Tensor.arange<f64>(start, stop, step)?.into_vec() == want
 }
+
+priv fn starting_weights_match<T: Element + Copy + std.Storable>(shape: [u64], inputs: f64, outputs: f64) fails { Error } {
+    // At least a million draws from repeated layers of this shape.
+    let rng = std.rand.seeded(34)
+    let deviation = (2.0 / inputs).sqrt()
+    let bound = (6.0 / (inputs + outputs)).sqrt()
+    let limit = Element.wide<T>(Element.narrow<T>(bound))
+    let n: u64 = 0
+    let he: (f64, f64) = (0.0, 0.0)
+    let xavier: (f64, f64) = (0.0, 0.0)
+    while n < 1_000_000 {
+        let a = Tensor.he_normal<T>(shape, mut rng)?
+        assert a.shape().to_vec() == shape.to_vec()
+        for value in a.as_slice() {
+            let x = Element.wide<T>(value)
+            he = (he.0 + x, he.1 + x * x)
+        }
+        let b = Tensor.xavier_uniform<T>(shape, mut rng)?
+        assert b.shape().to_vec() == shape.to_vec()
+        for value in b.as_slice() {
+            let x = Element.wide<T>(value)
+            assert x.abs() <= limit
+            xavier = (xavier.0 + x, xavier.1 + x * x)
+        }
+        n += a.len()
+    }
+    let count = n.to_f64()
+    let spread = (bound * bound / 3.0).sqrt()
+    assert (he.0 / count).abs() < 0.01 * deviation
+    assert ((he.1 / count).sqrt() / deviation - 1.0).abs() < 0.01
+    assert (xavier.0 / count).abs() < 0.01 * spread
+    assert ((xavier.1 / count).sqrt() / spread - 1.0).abs() < 0.01
+}
+
+test "starting weights have the spread of their layer" {
+    starting_weights_match<f64>([784, 128], 784.0, 128.0)?
+    starting_weights_match<f32>([10, 250], 10.0, 250.0)?
+    starting_weights_match<f32>([32, 8, 3, 5], 120.0, 480.0)?
+}
+
+test "starting weights repeat with their seed and check their shape" {
+    let a = std.rand.seeded(5)
+    let b = std.rand.seeded(5)
+    let he = Tensor.he_normal<f64>([8, 3], mut a)?
+    for x in he.as_slice() { assert x == b.normal() * 0.5 }
+    let xavier = Tensor.xavier_uniform<f64>([4, 2], mut a)?
+    for x in xavier.as_slice() { assert x == 2.0 * b.unit() - 1.0 }
+    assert a == b
+    // A refused or empty shape draws nothing.
+    let none: Vec<u64> = []
+    assert (try Tensor.he_normal<f64>(none, mut a)) is .Err(.Rank { expected: 2, actual: 0 })
+    assert (try Tensor.he_normal<f64>([3], mut a)) is .Err(.Rank { expected: 2, actual: 1 })
+    assert (try Tensor.he_normal<f64>([0], mut a)) is .Err(.Rank { expected: 2, actual: 1 })
+    assert (try Tensor.xavier_uniform<f64>([3], mut a)) is .Err(.Rank { expected: 2, actual: 1 })
+    assert (try Tensor.xavier_uniform<f64>([std.u64.MAX, 2], mut a)) is .Err(.ShapeOverflow)
+    assert (try Tensor.he_normal<f64>([std.u64.MAX, 2], mut a)) is .Err(.ShapeOverflow)
+    assert Tensor.he_normal<f64>([0, 4], mut a)?.shape().to_vec() == [0, 4]
+    assert Tensor.xavier_uniform<f32>([0, 0], mut a)?.is_empty()
+    assert Tensor.he_normal<f32>([4, 0, 3, 3], mut a)?.shape().to_vec() == [4, 0, 3, 3]
+    assert a == b
+}
