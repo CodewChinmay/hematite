@@ -4,7 +4,8 @@ Common f64 loops and the call that replaces each one. Every row has a
 passing test with the same name in
 [cookbook_tests.blood](../examples/cookbook_tests.blood). In the table `a`,
 `b` and `x` are views, from `tensor.view()` or
-`hematite.View.from_slice<f64>(shape, values)?`. Everything here works in v0.4.0.
+`hematite.View.from_slice<f64>(shape, values)?`. Everything here works in v0.4.0,
+except `log_softmax`, which comes with v0.5.
 
 | The loop computes | Use | Test |
 |---|---|---|
@@ -25,7 +26,7 @@ passing test with the same name in
 | pairwise column covariances | `x.covariance()?`, or `covariance_blas()?` for speed | covariance of columns |
 | rows of several arrays pushed into one | `hematite.concatenate([t.view(), u.view()])?` for tensors `t` and `u` | join rows |
 | parsing or writing `.npy` bytes | `Tensor.from_npy(bytes)?`, `x.to_npy()?` | exchange a NumPy file |
-| softmax over each row | subtract the row maximum, `exp`, divide by the row sum | row probabilities |
+| softmax over each row | `x.log_softmax()?.view().exp()`. For a loss use `x.cross_entropy(classes)?`, not the logarithm of a softmax | row probabilities |
 | filling an array from a random generator | `Tensor.normal(shape, mut rng)?` | repeatable random start |
 
 For distances between two sets of points, see the complete

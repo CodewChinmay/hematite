@@ -59,7 +59,7 @@ test "wrong image size is refused" {
 }
 
 // Change one parameter at a time and compare the slope of the loss.
-fn check_slopes(n: digits.network.Network<f64>, p: hematite.Tensor<f64>, g: hematite.Tensor<f64>, which: u64, x: hematite.View<f64>, target: hematite.View<f64>)
+fn check_slopes(n: digits.network.Network<f64>, p: hematite.Tensor<f64>, g: hematite.Tensor<f64>, which: u64, x: hematite.View<f64>, classes: [i64])
     needs { blas.Blas } fails { hematite.Error, blas.Error } {
     for i in 0..p.len() {
         let ends: Vec<f64> = []
@@ -73,7 +73,7 @@ fn check_slopes(n: digits.network.Network<f64>, p: hematite.Tensor<f64>, g: hema
                 w2: if which == 2 { q.view().to_tensor() } else { n.w2.view().to_tensor() }
                 b2: if which == 3 { q.view().to_tensor() } else { n.b2.view().to_tensor() }
             }
-            ends.push(digits.network.loss(m, x, target)?)
+            ends.push(digits.network.loss(m, x, classes)?)
         }
         assert ((ends[1] - ends[0]) / 2.0e-5 - g.as_slice()[i]).abs() < 1.0e-8
     }
@@ -84,12 +84,12 @@ test "network gradients match finite differences for every parameter" {
         let rng = std.rand.seeded(3)
         let n = digits.network.create<f64>(5, 7, 3, mut rng)?
         let x = hematite.Tensor.normal<f64>([11, 5], mut rng)?
-        let target = hematite.Tensor.eye<f64>(3)?.view().take(0, [0, 1, 2, 2, 1, 0, 0, 2, 1, 1, 0])?
-        let g = digits.network.gradient(n, x.view(), target.view())?
-        check_slopes(n, n.w1, g.w1, 0, x.view(), target.view())?
-        check_slopes(n, n.b1, g.b1, 1, x.view(), target.view())?
-        check_slopes(n, n.w2, g.w2, 2, x.view(), target.view())?
-        check_slopes(n, n.b2, g.b2, 3, x.view(), target.view())?
+        let classes: Vec<i64> = [0, 1, 2, 2, 1, 0, 0, 2, 1, 1, 0]
+        let g = digits.network.gradient(n, x.view(), classes)?
+        check_slopes(n, n.w1, g.w1, 0, x.view(), classes)?
+        check_slopes(n, n.b1, g.b1, 1, x.view(), classes)?
+        check_slopes(n, n.w2, g.w2, 2, x.view(), classes)?
+        check_slopes(n, n.b2, g.b2, 3, x.view(), classes)?
     }
 }
 
