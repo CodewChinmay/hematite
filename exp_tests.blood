@@ -1,6 +1,6 @@
 namespace hematite
 
-priv fn check_exp_layout<T: Element + Copy + std.Storable>(v: View<T>) fails { Error } {
+priv fn check_exp_layout<T: Element + Copy + std.Storable>(v: View<T>) {
     let dense = v.to_tensor()
     let expected = dense.view().exp()
     let actual = v.exp()
@@ -18,10 +18,10 @@ priv fn check_exp_layout<T: Element + Copy + std.Storable>(v: View<T>) fails { E
 
 priv fn check_exp_slices<T: Element + Copy + std.Storable>(v: View<T>) fails { Error } {
     let offset = v.slice(0, Slice { start: .Some(1) })?
-    check_exp_layout(offset)?
-    check_exp_layout(offset.slice(0, Slice { step: -1 })?)?
-    check_exp_layout(offset.slice(0, Slice { step: 2 })?)?
-    check_exp_layout(offset.expand_dims(0)?.slice(0, Slice { step: -1 })?)?
+    check_exp_layout(offset)
+    check_exp_layout(offset.slice(0, Slice { step: -1 })?)
+    check_exp_layout(offset.slice(0, Slice { step: 2 })?)
+    check_exp_layout(offset.expand_dims(0)?.slice(0, Slice { step: -1 })?)
 }
 
 test "exp lanes tails and strided output agree with one value at a time" (seed: u64, mut t: std.Tape) {
@@ -52,7 +52,7 @@ test "exp has fixed bits in mixed lanes and graph values" {
         assert flat(g.value(node)?, i).to_bits() == bits[i]
     }
     let empty = Tensor.zeros<f64>([0, 3])?
-    check_exp_layout(empty.view())?
+    check_exp_layout(empty.view())
 }
 
 test "the expm1 slope recomputes the array exponential bit for bit" {
