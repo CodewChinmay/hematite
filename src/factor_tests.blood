@@ -310,3 +310,77 @@ test "the largest value is the first of its size" (seed: u64, mut t: std.Tape) {
     for i in 1..n { if x[i].abs() > x[best].abs() { best = i } }
     assert largest_at(x) == best
 }
+
+test "mirrors and lengths survive very small and very large numbers" {
+    for power in [0i64, -500, -900, -1020, 500, 900] {
+        let unit = std.f64.pow(2.0, power.to_f64())
+        let x = [3.0 * unit, 4.0 * unit, 0.0, 12.0 * unit]
+        assert (length_of(x) / unit - 13.0).abs() < 1.0e-14
+        let v = x
+        let (left, tau) = mirror(mut v)
+        assert (left / unit + 13.0).abs() < 1.0e-14 && v[0] == 1.0
+        // x - tau v (v . x) is (left, 0, 0, 0).
+        let sum = 0.0f64
+        for i in 0..4u64 { sum += v[i] * (x[i] / unit) }
+        for i in 0..4u64 { assert (x[i] / unit - tau * v[i] * sum - (if i == 0 { left / unit } else { 0.0 })).abs() < 1.0e-14 }
+    }
+}
+
+test "uneven matrices are those with rows or columns of very different size" {
+    let n: u64 = 6
+    let even = Vec.filled(n * n, 1.0f64)
+    assert !uneven(even, n, n, false)
+    for i in 0..n {
+        let row = even.clone()
+        let column = even.clone()
+        for j in 0..n {
+            row[i * n + j] = 1.0e-4
+            column[j * n + i] = 1.0e-4
+        }
+        assert uneven(row, n, n, false) && uneven(column, n, n, false)
+        for j in 0..n {
+            row[i * n + j] = 0.0
+            row[j * n + i] = 0.0
+        }
+        assert !uneven(row, n, n, false)
+    }
+    // The upper triangle of a symmetric matrix: its last row is short, but the column above it is not small.
+    let half = even.clone()
+    for i in 0..n { for j in 0..i { half[i * n + j] = 0.0 } }
+    half[n * n - 1] = 1.0e-9
+    assert !uneven(half, n, n, true)
+    for i in 0..n { half[i * n + n - 1] = 1.0e-9 }
+    assert uneven(half, n, n, true)
+}
+
+test "columns and rows of very different size keep the digits of small singular values" {
+    let n: u64 = 40
+    let q = normal_matrix(n, n, 2)?.view().qr()?.q
+    let sizes: Vec<f64> = []
+    for i in 0..n { sizes.push(std.f64.pow(10.0, -0.75 * i.to_f64())) }
+    let a = q.view().mul(Tensor.from_vec<f64>([n], sizes.clone())?.view())?
+    for v in [a.view(), a.view().transpose()?] {
+        let s = v.svd()?.values
+        for i in 0..n { assert (s.as_slice()[i] / sizes[i] - 1.0).abs() < 1.0e-12 }
+    }
+}
+
+test "scaled systems and a last pivot of zero" {
+    let n: u64 = 30
+    let a = normal_matrix(n, n, 12)?
+    let b = normal_matrix(n, 2, 13)?
+    let x = a.view().solve(b.view())?
+    for power in [-900.0f64, 900.0] {
+        let unit = Tensor.scalar<f64>(std.f64.pow(2.0, power))
+        let y = a.view().mul(unit.view())?.view().solve(b.view().mul(unit.view())?.view())?
+        assert gap(x.view(), y.view())? <= 1.0e-10 * largest(x.view())?
+        let i = a.view().mul(unit.view())?.view().inverse()?.view().mul(unit.view())?
+        assert gap(a.view().inverse()?.view(), i.view())? <= 1.0e-10 * largest(i.view())?
+    }
+    // Ones on the diagonal and one zero: the pivot is exactly zero, so the matrix is not positive definite.
+    for at in [0u64, 13, 29] {
+        let data = Tensor.eye<f64>(n)?.into_vec()
+        data[at * n + at] = 0.0
+        assert (try Tensor.from_vec<f64>([n, n], data)?.view().cholesky()) is .Err(.NotPositiveDefinite)
+    }
+}
