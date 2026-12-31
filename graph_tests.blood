@@ -1445,3 +1445,72 @@ test "a column of solve with an infinite slope keeps the second derivatives of t
         }
     }
 }
+
+test "many slice gradients share one full result" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let x = g.input(Tensor.ones<f64>([64, 17])?.view())
+        let rows: Vec<Node> = []
+        for i in 0..64 {
+            rows.push(g.slice(x, 0, Slice { start: .Some(i.to_i64()), stop: .Some(i.to_i64() + 1) })?)
+        }
+        let loss = g.sum(g.concatenate(rows)?)?
+        let before = g.entries.len()
+        let d = g.gradient(loss, [x])?[0]
+        for v in g.value(d)?.data { assert v == 1.0 }
+        // The broadcast seed and the result are the only full arrays.
+        let full: u64 = 0
+        for i in before..g.entries.len() { if g.entries[i].value.len() == 64 * 17 { full += 1 } }
+        assert full <= 2
+    }
+}
+
+test "many slices skip singular slopes and keep higher derivatives" {
+    provide { Portable } {
+        let g = Graph.new<f32>()
+        let x = g.input(View.from_slice<f32>([5], [4.0, 0.0, 4.0, -1.0, 4.0])?)
+        let y = g.sqrt(x)?
+        let a = g.slice(y, 0, Slice { step: -2 })?
+        let b = g.slice(y, 0, Slice { step: -2 })?
+        let c = g.slice(a, 0, Slice { start: .Some(1) })?
+        let empty = g.slice(y, 0, Slice { stop: .Some(0) })?
+        let loss = g.sum(g.concatenate([a, b, c, empty])?)?
+        let d = g.gradient(loss, [x])?[0]
+        let dd = g.gradient(g.sum(d)?, [x])?[0]
+        let third = g.gradient(g.sum(dd)?, [x])?[0]
+        assert g.value(d)?.as_slice() == .Some([0.75, 0.0, 0.75, 0.0, 0.5])
+        assert g.value(dd)?.as_slice() == .Some([-0.09375, 0.0, -0.09375, 0.0, -0.0625])
+        assert g.value(third)?.as_slice() == .Some([0.03515625, 0.0, 0.03515625, 0.0, 0.0234375])
+    }
+}
+
+test "many slices and whole uses keep the order of addition" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let x = number(mut g, 2.0)
+        let y = g.reshape(x, [1])?
+        let a = g.slice(y, 0, Slice {})?
+        let middle = g.mul(y, number(mut g, -1.0e16))?
+        let b = g.slice(y, 0, Slice {})?
+        let last = g.mul(b, number(mut g, 1.0e16))?
+        let loss = g.sum(g.concatenate([a, middle, last])?)?
+        assert g.value(g.gradient(loss, [x])?[0])?.get([])? == 1.0
+    }
+}
+
+test "many slices on different axes pass the gradient check twice" {
+    provide { Portable } {
+        let data = Tensor.ones<f64>([2, 4])?
+        for order in 1..3 {
+            let report = check_gradient(data.view(), |mut g, x| {
+                let a = g.slice(x, 0, Slice { stop: .Some(1) })?
+                let b = g.slice(x, 1, Slice { step: 3 })?
+                let y = g.add(g.reshape(a, [2, 2])?, b)?
+                let loss = total(mut g, g.mul(y, y)?)?
+                if order == 2 { loss = total(mut g, g.gradient(loss, [x])?[0])? }
+                loss
+            })?
+            assert report.error < 1.0e-4
+        }
+    }
+}
