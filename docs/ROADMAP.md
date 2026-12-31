@@ -72,20 +72,20 @@ Already done:
 - The full checks on Linux on ARM.
 - Large matrix products on several threads, with [a provider to copy](../examples/threads.blood).
 - Large reductions on several threads, with [a file to copy](../examples/reductions.blood). The program chooses the number of threads.
+- SIMD versions of `tan`, `log1p` and `pow`, and f32 math in eight lanes.
+- Views of up to four axes without an allocation, so small arrays are faster.
 - [Slowdowns shown in the pull request](../benchmarks/README.md#speed-of-a-pull-request) that causes them.
 
 Still to do:
 
-- Faster `concatenate`, `compare`, `where`, `maximum` and extremes. [34 of 55 everyday functions](../benchmarks/README.md#everyday-functions-against-numpy)
-  still take more than twice NumPy's time.
-- A SIMD version of `tan` with a stated error limit.
-- Fewer allocations for small arrays.
+- Faster `concatenate`, `compare`, `where`, extremes, `abs`, `sqrt`, `clip`, squares and sums of rows. [In v0.5.1, 34 of 55 everyday functions](../benchmarks/README.md#everyday-functions-against-numpy)
+  took more than twice NumPy's time.
 
 ### v0.7 More kinds of data
 
 - Integer and boolean arrays with written rules for overflow and conversion.
-- Sorting, unique values, histograms, quantiles and set operations. `einsum` is already in v0.6.
-- `.npz` archives (done), more `.npy` types, and reading a CSV straight into an array.
+- Sorting, unique values, histograms and set operations. Quantiles and `einsum` are already in v0.6.
+- More `.npy` types, and reading a CSV straight into an array. `.npz` archives are already in v0.6.
 - Close the gaps in the [100 NumPy calls](NUMPY.md) or explain why we leave them out.
 
 ### v0.8 GPU and other backends
