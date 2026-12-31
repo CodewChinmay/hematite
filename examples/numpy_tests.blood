@@ -586,6 +586,27 @@ test "numpy any" {
     assert got == true
 }
 
+test "numpy np.any(n, axis=0)" {
+    let n = hematite.Mask.from_vec([2, 2], [true, false, true, true])?
+    let got = n.any_axis(0)?
+    assert got.shape() == [2]
+    assert got.as_slice() == [true, true]
+}
+
+test "numpy np.all(n, axis=0)" {
+    let n = hematite.Mask.from_vec([2, 2], [true, false, true, true])?
+    let got = n.all_axis(0)?
+    assert got.shape() == [2]
+    assert got.as_slice() == [true, false]
+}
+
+test "numpy np.count_nonzero(n, axis=0)" {
+    let n = hematite.Mask.from_vec([2, 2], [true, false, true, true])?
+    let got = n.count_true_axis(0)?
+    assert got.shape() == [2]
+    assert got.as_slice() == [2, 1]
+}
+
 test "numpy isnan" {
     let special = hematite.Tensor.from_vec<f64>([3], [std.f64.NAN, std.f64.INFINITY, 1.0])?
     let z = special.view()
@@ -647,6 +668,21 @@ test "numpy sum" {
     let a = t.view()
     let got = a.sum()
     assert (got - 9.0).abs() < 1.0e-11
+}
+
+test "numpy np.prod(a)" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let a = t.view()
+    let got = a.product()
+    assert (got - 12.0).abs() < 1.0e-11
+}
+
+test "numpy np.prod(a, axis=0)" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let a = t.view()
+    let got = a.product_axis(0)?
+    assert got.shape() == [2]
+    close(got.as_slice(), [4.0, 3.0])
 }
 
 test "numpy max" {
@@ -795,6 +831,48 @@ test "numpy var" {
     let a = t.view()
     let got = a.variance()?
     assert (got - 1.6875).abs() < 1.0e-11
+}
+
+test "numpy np.nansum(w)" {
+    let gaps = hematite.Tensor.from_vec<f64>([3], [2.0, std.f64.NAN, 5.0])?
+    let w = gaps.view()
+    let got = w.nan_sum()
+    assert (got - 7.0).abs() < 1.0e-11
+}
+
+test "numpy np.nanmean(w)" {
+    let gaps = hematite.Tensor.from_vec<f64>([3], [2.0, std.f64.NAN, 5.0])?
+    let w = gaps.view()
+    let got = w.nan_reduce(.Mean)?
+    assert (got - 3.5).abs() < 1.0e-11
+}
+
+test "numpy np.nanmin(w)" {
+    let gaps = hematite.Tensor.from_vec<f64>([3], [2.0, std.f64.NAN, 5.0])?
+    let w = gaps.view()
+    let got = w.nan_reduce(.Min)?
+    assert (got - 2.0).abs() < 1.0e-11
+}
+
+test "numpy np.nanmax(w)" {
+    let gaps = hematite.Tensor.from_vec<f64>([3], [2.0, std.f64.NAN, 5.0])?
+    let w = gaps.view()
+    let got = w.nan_reduce(.Max)?
+    assert (got - 5.0).abs() < 1.0e-11
+}
+
+test "numpy np.nanvar(w)" {
+    let gaps = hematite.Tensor.from_vec<f64>([3], [2.0, std.f64.NAN, 5.0])?
+    let w = gaps.view()
+    let got = w.nan_variance()?
+    assert (got - 2.25).abs() < 1.0e-11
+}
+
+test "numpy np.nanstd(w)" {
+    let gaps = hematite.Tensor.from_vec<f64>([3], [2.0, std.f64.NAN, 5.0])?
+    let w = gaps.view()
+    let got = w.nan_stddev()?
+    assert (got - 1.5).abs() < 1.0e-11
 }
 
 test "numpy percentile" {

@@ -6,6 +6,7 @@
   the modes `.Full`, `.Same` and `.Valid`. `average` and `average_axis` take weights, and `trapezoid_axis` and `trapezoid_axis_at` give the area under measured
   points. On an Apple M4 all of them take less than twice NumPy's time, and most take less than NumPy. See [the API](docs/API.md#interpolation-and-convolution).
   `hematite.Error` has a new variant, `ZeroWeight`.
+- New: `len()` on `Indices` and `Mask`, as on tensors and views.
 - New: `Tensor.from_text<f64>(text)?` reads a table of numbers such as a CSV file into a matrix, like `np.loadtxt`, and `v.to_text()?` writes one, like
   `np.savetxt`. You choose the separator and the number of lines to skip. Written numbers read back to the same bits. Errors name the line and the
   column. On an Apple M4, reading takes between a fifth and a third of NumPy's time. See [the API](docs/API.md#tables-as-text). `hematite.Error`
@@ -47,6 +48,11 @@
 - New: `unique`, `unique_counts`, `intersect1d`, `union1d`, `setdiff1d` and `isin`, with the rules of NumPy for NaN. New: `histogram` with a number of bins and
   an optional range, and `histogram_edges` with your own edges. On an Apple M4 with 1,048,576 values they take less time than NumPy 2.6.0, except `isin` with ten
   values to find or fewer. See [the API](docs/API.md#unique-values-and-sets).
+- New: `nan_sum`, `nan_reduce`, `nan_variance` and `nan_stddev` leave NaN out, like `np.nansum`, `np.nanmean`, `np.nanmin`, `np.nanmax`, `np.nanvar` and `np.nanstd`.
+  The last three also work along an axis, as `nan_reduce_axis`, `nan_variance_axis` and `nan_stddev_axis`. Without NaN they give the bits of the functions
+  without `nan_`. See [the API](docs/API.md#without-nan).
+- New: `product` and `product_axis`, like `np.prod`. Only the result can overflow or underflow, not a step before it.
+- New: `any_axis`, `all_axis` and `count_true_axis` for masks.
 
 ## v0.5.1 · Faster math
 

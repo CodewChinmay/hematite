@@ -1,10 +1,12 @@
 # From loops to Hematite
 
+> This page describes `main`, which becomes v0.6. `blood pkg add` gives you v0.5.1, so read [the page for v0.5.1](https://github.com/desboisGIT/hematite/blob/v0.5.1/docs/COOKBOOK.md).
+
 Common f64 loops and the call that replaces each one. Every row has a
 passing test with the same name in
 [cookbook_tests.blood](../examples/cookbook_tests.blood). In the table `a`,
 `b` and `x` are views, from `tensor.view()` or
-`hematite.View.from_slice<f64>(shape, values)?`. Everything here works in v0.5.0.
+`hematite.View.from_slice<f64>(shape, values)?`.
 
 | The loop computes | Use | Test |
 |---|---|---|
@@ -31,7 +33,8 @@ passing test with the same name in
 | rows of several arrays pushed into one | `hematite.concatenate([t.view(), u.view()])?` for tensors `t` and `u` | join rows |
 | parsing or writing `.npy` bytes | `Tensor.from_npy(bytes)?`, `x.to_npy()?` | exchange a NumPy file |
 | unpacking an `.npz` file of several arrays | `Tensor.from_npz(bytes, "x")?` for one, `hematite.from_npz(bytes)?` for all, `hematite.to_npz(arrays)?` | exchange several arrays in one NumPy file |
-| splitting lines of a CSV file and parsing each number | `Tensor.from_text(text, ',', 1)?` skips one header line, `x.to_text()?` writes | read and write a table as text |
+| splitting lines of a CSV file and parsing each number | `Tensor.from_text<f64>(text, ',', 1)?` skips one header line, `x.to_text()?` writes | read and write a table as text |
+| a median or percentile that skips NaN | `x.select_where(x.is_finite())?.view().median()?`, also without infinities. For one column, start from `x.select(1, j)?` | median without missing values |
 | softmax over each row | `x.log_softmax()?.view().exp()`. For a loss use `x.cross_entropy(classes)?`, not the logarithm of a softmax | row probabilities |
 | filling an array from a random generator | `Tensor.normal(shape, mut rng)?` | repeatable random start |
 

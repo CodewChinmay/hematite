@@ -150,6 +150,8 @@ compare-numerics: | build
 	$(PYTHON) validation/sets.py
 	blood build --release --frozen validation.samples.main -o build/samples-check
 	$(PYTHON) validation/samples.py
+	blood build --release --frozen validation.nan.main -o build/nan-check
+	$(PYTHON) validation/nan.py
 	blood build --frozen validation.files.main -o build/files
 	$(PYTHON) validation/files.py
 

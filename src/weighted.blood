@@ -158,7 +158,7 @@ priv fn areas_of<T: Element + Copy + std.Storable, F: Factor + Copy>(mut s: Lane
 }
 
 // The sum of `count` terms, one after the other.
-priv fn careful_sum(count: u64, term: |u64| -> f64) -> f64 {
+priv fn sum_of_terms(count: u64, term: |u64| -> f64) -> f64 {
     let s = initial(.Sum)
     for i in 0..count { accumulate(mut s, .Sum, term(i)) }
     finish(s, .Sum, count)
@@ -203,8 +203,8 @@ pub fn View.average<T: Element + Copy + std.Storable>(v: View<T>, weights: View<
     let n = v.len()
     // As for sum(), lanes from 64 values on, and all values in order if a lane overflows.
     let (sum, total): (f64, f64) = if n >= FEW { lane_average(v, weights) } else { (std.f64.NAN, std.f64.NAN) }
-    if !sum.is_finite() { sum = careful_sum(n, |i| Element.wide<T>(flat(v, i)) * Element.wide<T>(flat(weights, i))) }
-    if !total.is_finite() { total = careful_sum(n, |i| Element.wide<T>(flat(weights, i))) }
+    if !sum.is_finite() { sum = sum_of_terms(n, |i| Element.wide<T>(flat(v, i)) * Element.wide<T>(flat(weights, i))) }
+    if !total.is_finite() { total = sum_of_terms(n, |i| Element.wide<T>(flat(weights, i))) }
     if total == 0.0 { fail .ZeroWeight }
     Element.narrow<T>(sum / total)
 }
@@ -270,8 +270,8 @@ pub fn View.average_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64
         for k in 0..t.used {
             let a = t.bases[k]
             let b = u.bases[if line { 0 } else { k }]
-            let sum = lane_total(sums, k) ?? careful_sum(g.size, |i| value_at(v, a, g.stride, i) * value_at(weights, b, h.stride, i))
-            let total = shared ?? (lane_total(totals, k) ?? careful_sum(g.size, |i| value_at(weights, b, h.stride, i)))
+            let sum = lane_total(sums, k) ?? sum_of_terms(g.size, |i| value_at(v, a, g.stride, i) * value_at(weights, b, h.stride, i))
+            let total = shared ?? (lane_total(totals, k) ?? sum_of_terms(g.size, |i| value_at(weights, b, h.stride, i)))
             if total == 0.0 { fail .ZeroWeight }
             data.push(Element.narrow<T>(sum / total))
         }
@@ -291,7 +291,7 @@ priv fn line_total<T: Element + Copy + std.Storable>(w: View<T>, h: Groups) -> f
         products_of<T, Fixed>(mut sums, Fixed { x: 1.0 }, ws, rows, 1)
         from += rows
     }
-    lane_total(sums, 0) ?? careful_sum(h.size, |i| value_at(w, t.bases[0], h.stride, i))
+    lane_total(sums, 0) ?? sum_of_terms(h.size, |i| value_at(w, t.bases[0], h.stride, i))
 }
 
 /// The area under each group of measured points along the axis, like `np.trapezoid` with `dx`. The points are `step` apart and joined by straight
@@ -343,7 +343,7 @@ priv fn areas<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, p: View<T
         for k in 0..t.used {
             let a = t.bases[k]
             let b = u.bases[if line { 0 } else { k }]
-            let area = lane_total(sums, k) ?? careful_sum(intervals, |i| {
+            let area = lane_total(sums, k) ?? sum_of_terms(intervals, |i| {
                 let gap = step ?? (value_at(p, b, h.stride, i + 1) - value_at(p, b, h.stride, i))
                 gap * (value_at(v, a, g.stride, i + 1) + value_at(v, a, g.stride, i)) * 0.5
             })

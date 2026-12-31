@@ -38,7 +38,7 @@ priv fn gives<T: Element + Copy + std.Storable>(got: T, want: f64) -> bool {
 }
 
 // Ordinary numbers, or also NaN and infinities, or numbers so large that sums overflow.
-priv fn numbers<T: Element + Copy + std.Storable>(n: u64, kind: u64, mut t: std.Tape) -> Vec<T> {
+priv fn mixed_numbers<T: Element + Copy + std.Storable>(n: u64, kind: u64, mut t: std.Tape) -> Vec<T> {
     let big = if Element.size<T>() == 4 { std.f32.MAX.to_f64() } else { std.f64.MAX }
     let out: Vec<T> = []
     for _ in 0..n {
@@ -70,10 +70,10 @@ priv fn group_place(at: [u64], axis: u64, i: u64) -> Vec<i64> {
     out
 }
 
-priv fn check_groups<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+priv fn check_weighted<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
     let shape = [1 + t.pick(4), 1 + t.pick(if t.pick(2) == 0 { 4 } else { 40 }), 1 + t.pick(if t.pick(2) == 0 { 4 } else { 40 })]
     let n = shape[0] * shape[1] * shape[2]
-    let a = Tensor.from_vec<T>(shape, numbers<T>(n, t.pick(3), mut t))?
+    let a = Tensor.from_vec<T>(shape, mixed_numbers<T>(n, t.pick(3), mut t))?
     let v = stacked(a, t.pick(5))?
     let axis = t.pick(3)
     let size = v.shape()[axis]
@@ -122,16 +122,16 @@ priv fn check_groups<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { 
 
 test "averages and areas along an axis agree with plain loops in every layout" (seed: u64, mut t: std.Tape) {
     for _ in 0..4 {
-        check_groups<f64>(mut t)?
-        check_groups<f32>(mut t)?
+        check_weighted<f64>(mut t)?
+        check_weighted<f32>(mut t)?
     }
 }
 
 priv fn check_average<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
     let shape = [2 + t.pick(30), 2 + t.pick(50)]
     let n = shape[0] * shape[1]
-    let a = Tensor.from_vec<T>(shape, numbers<T>(n, t.pick(3), mut t))?
-    let b = Tensor.from_vec<T>(shape, numbers<T>(n, 0, mut t))?
+    let a = Tensor.from_vec<T>(shape, mixed_numbers<T>(n, t.pick(3), mut t))?
+    let b = Tensor.from_vec<T>(shape, mixed_numbers<T>(n, 0, mut t))?
     let layout = t.pick(6)
     let v = arranged(a, layout)?
     let w = arranged(b, layout)?.abs().view().shift(1.0)?

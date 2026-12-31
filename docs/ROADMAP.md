@@ -77,6 +77,7 @@ Already done:
 - [Tables of numbers as text](API.md#tables-as-text), such as CSV files, read straight into an array and written.
 - Unique values with counts, set operations and histograms.
 - Interpolation, convolution and correlation of vectors, weighted averages and the trapezoid rule.
+- Reductions that skip NaN, products, and `any`, `all` and counts along one axis of a mask.
 - [Slowdowns shown in the pull request](../benchmarks/README.md#speed-of-a-pull-request) that causes them.
 
 Still to do:
