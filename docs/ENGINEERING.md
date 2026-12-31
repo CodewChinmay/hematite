@@ -1103,6 +1103,9 @@ inputs each in [-745, -708], [-708, -1], [-1, 1], [1, 708] and [708, 710]
 differed from Blood by at most one step. The largest error in 50,000 samples
 against 80-digit Decimal was 0.80113961 ulp. Count overflow separately by
 classification. This is a measurement, not an exhaustive proof.
+An independent review tried 591,072 more inputs. The largest error it found was
+0.857 ulp in f64 and 0.500 ulp in f32.
+Equal scores in `log_softmax` can now have a gradient of 2.2e-16 instead of 0.
 Tests failed separately for a reversed ln(2) sign, multiplying q by itself
 instead of r, loading every block at zero, zeroing exceptional results and
 calling the old scalar function in the tail. Each fault was removed.
@@ -1283,3 +1286,26 @@ floating results so the last bits of different math libraries can vary.
 - **Empty layers** return an empty array and draw nothing. They never divide by zero.
 - The next-letter model now uses `he_normal` for its hidden layer and keeps its exact weights. The image example keeps its own function: it rounds the size to
   f32 before multiplying, and its published accuracy was measured with those bits.
+
+## 2026-12-31 · v0.5.0 pages
+
+- **Why.** A coding agent with only the public pages built a working text model. Yet the README, `llms.txt` and the skill still said that Hematite has no
+  layers and no optimizers, and the skill did not name `Adam`, `conv2d`, `layer_norm`, `dropout` or safetensors. The agent found them by luck.
+- **The header of the skill was not valid YAML.** Its description held a colon and was not quoted, so a strict parser refused the file. It is now quoted.
+- **Tested snippets.** The gradient snippets in the README and the skill were marked as text, and nothing compiled them. Both pages now show
+  [one complete program](../examples/xor.blood) instead. `make examples` compares both pages with the source and runs it, and `make consumer` runs it as a dependent project.
+- **Public functions.** `blood map` lists 28 new functions and no changed or removed signature since v0.4.0.
+- **Old programs.** Ten v0.4.0 example programs compile without edits. Eight give the same output and weights, bit for bit. The decay fit changes in the last digit of its RMSE
+  and the Gaussian process fit around the 15th digit, both through `exp`.
+
+### Speed against v0.4.0
+
+Commit `5824fc6` against `v0.4.0` (`39b2628`), on an Apple M4 that was in normal use. Only pages changed after it.
+
+- **Arrays, statistics and products.** `python3 benchmarks/pull_request.py --base v0.4.0` timed 30 workloads that both versions can run. The largest ratio was 1.04, for
+  `center` at 1024, and nothing passed the limit of 1.10. `exp` took 0.41 times as long. Training the dense digit reader took 0.76 times as long, with each version running its own program.
+- **Elementwise arithmetic.** `benchmarks.elements` ran 66 times for each version, in alternating order, at `6474a1a`. These loops have not changed since. Every median was between 0.99 and 1.02 times v0.4.0.
+  A single pair of runs had shown `add` at 128 as 1.32 and `div` at 2048 as 1.20. Eleven pairs still left two doubtful cases. One pair of runs is not enough here.
+- **Pure Blood products.** `benchmarks.products` ran three times for each version, also at `6474a1a`. No best time and no median was more than 5% slower.
+- **Digit reader.** The graph took 0.85 times as long as the hand-written gradient. The limit is 1.5.
+- **Long tests.** Every part of `make extended` passed on the same commit.

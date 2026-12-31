@@ -1,15 +1,14 @@
 # Train a network
 
-This guide needs Hematite v0.5, which is not released yet. Until then, install one commit in a new project:
+This guide needs Hematite v0.5.0 or newer and Blood 0.0.28. In a new project:
 
 ```sh
-git ls-remote https://github.com/desboisGIT/hematite.git main   # prints the newest commit
 blood new demo && cd demo
-blood pkg add github:desboisGIT/hematite --rev FULL_SHA
+blood pkg add github:desboisGIT/hematite@v0.5.0
 blood pkg add blas
 ```
 
-Replace `FULL_SHA` with all 40 characters of the commit. Blood refuses a shorter one.
+New to Hematite? Run [the small complete program](../README.md#train-a-network) first. This guide explains the steps of a larger one.
 
 Every Blood snippet below is copied from [the letters example](../examples/letters), a small model that guesses the next letter of a
 text. `make check-docs` compares them with its source. The [API](API.md#training-a-model) has the exact rules of each call.
@@ -38,7 +37,7 @@ hematite.NamedTensor { name: "hidden", value: hematite.Tensor.he_normal<T>([inpu
 
 ```blood
 let values = hematite.Tensor.normal<f64>(shape, mut rng)?
-values.view().mul(hematite.Tensor.scalar<f64>(size).view())?.view().convert<f64, T>()
+values.view().scale(size)?.view().convert<f64, T>()
 ```
 
 `he_normal` is for a layer followed by `relu`, and draws normal values of size sqrt(2 / inputs). `xavier_uniform` is for tanh or sigmoid.
@@ -163,3 +162,14 @@ for i in 0..chances.len() {
 // Rounding can leave a tiny rest.
 chances.view().argmax()?.to_i64()
 ```
+
+## Try a change that is not released yet
+
+To use something that is on `main` and not in a release, install one commit instead of a version:
+
+```sh
+git ls-remote https://github.com/desboisGIT/hematite.git main   # prints the newest commit
+blood pkg add github:desboisGIT/hematite --rev FULL_SHA
+```
+
+Replace `FULL_SHA` with all 40 characters of the commit. Blood refuses a shorter one.

@@ -1,42 +1,67 @@
 # Changelog
 
-## Unreleased · Neural networks
+## v0.5.0 · Neural networks
 
-**Added**
+Hematite can now train small and medium networks on the CPU. A model is a list of named tensors. The graph, the optimizer and the file
+all take the same list. Start with [a small complete program](README.md#train-a-network), then read [Train a network](docs/TRAINING.md).
 
-- A [convolutional digit reader](examples/images) that trains, saves, loads and predicts in Blood, with a five-seed PyTorch comparison.
-- `Tensor.apply` updates an array in place, like `x += y` in NumPy. It adds, subtracts, multiplies or divides and allocates nothing.
-- `log_softmax` and `cross_entropy` for arrays and graphs. Both are safe for large scores.
+**Training**
+
+- `Adam`, and `GradientDescent` with optional momentum. One optimizer updates all weights of a model in place, with the same steps as
+  `torch.optim`. A refused step, such as one with a NaN gradient, changes nothing.
+- `NamedTensor`, a name and a tensor. `Graph.inputs` passes a list of them into a graph, and `Graph.values` passes the gradients out.
+- `cross_entropy` and `log_softmax`, for arrays and graphs. Both are safe for large scores.
+- `Graph.relu`, with slope zero at zero.
+- `Tensor.he_normal` and `Tensor.xavier_uniform` draw starting weights with the usual size for a layer, dense or convolutional.
+
+**Layers**
+
 - `conv2d` for arrays and graphs: two-dimensional convolution with a stride and padding, and gradients for the images and the filters.
 - `max_pool2d` and `mean_pool2d` for arrays and graphs: the largest or mean pixel of each square of an image, with a stride.
-- `Graph.relu`, with slope zero at zero.
 - `Graph.layer_norm` over the last axes, with the formula of PyTorch. Learned scales and shifts are ordinary weights.
 - `Graph.dropout`, with a random generator that you pass in. Leave the call out to predict.
-- `GradientDescent`, with optional momentum, and `Adam`. One optimizer updates all weights of a model in place, with the same steps as
-  `torch.optim`. A refused step, such as one with a NaN gradient, changes nothing.
-- `Tensor.he_normal` and `Tensor.xavier_uniform` draw starting weights with the usual size for a layer, dense or convolutional.
-- `NamedTensor`, a name and a tensor. A model is a list of them.
-- `Graph.inputs` and `Graph.values` pass a whole list of weights into a graph and their gradients out of it.
-- `from_safetensors` and `to_safetensors` read and write the weights of a model in f32 or f64. Python's `safetensors` package uses the
+- Dense layers and embeddings need no new function. Use `matmul` and `add`, or `take`.
+
+**Files**
+
+- `to_safetensors` and `from_safetensors` write and read the weights of a model in f32 or f64. Python's `safetensors` package uses the
   same files.
-- `hematite.Error` has three new variants: `InvalidSafetensors`, `UnsupportedSafetensors`, and `WindowSize` for a filter or pool that does not fit in its image.
+
+**Arrays**
+
+- `scale` and `shift` multiply an array by a plain number or add one to it, for arrays and graphs. Contributed by
+  [Saksham576](https://github.com/Saksham576) in [#101](https://github.com/desboisGIT/hematite/pull/101).
+- `Tensor.apply` updates an array in place, like `x += y` in NumPy. It adds, subtracts, multiplies or divides and allocates nothing.
+- `exp` computes four values at a time and has a stated error limit of one unit in the last place.
+  See [the method and the timings](docs/ENGINEERING.md#2026-12-31--four-exponentials-at-a-time-41).
+
+**Examples and guides**
+
+- [From NumPy to Hematite](docs/NUMPY.md), a table of 100 common NumPy functions. 72 have a tested call, and the others say what is planned.
 - [Train a network](docs/TRAINING.md), a guide whose snippets come from a tested [next-letter model](examples/letters).
+- A [convolutional digit reader](examples/images) that trains, saves, loads and predicts in Blood. Over five seeds it read 336 to 341 of 360
+  unseen digits, 93.83% on average, the same as the same network in PyTorch. PyTorch was faster: 227 ms of training against 262 ms, at the
+  median on one thread of an Apple M4 ([raw results](benchmarks/results/apple-m4-images.json)).
+- A [small training program](examples/xor.blood), complete in 38 lines.
 
-**Performance**
+**Speed and memory**
 
-- Slices of one graph node now share a gradient array. For 2,000 rows of 100 f64 values, peak resident memory fell
-  from 3.90 GB to 20.87 MB on Apple M4. Higher derivatives can round differently when branches share a node.
+- A [provider to copy](examples/threads.blood) runs large matrix products on several threads, with the same bits as `hematite.Portable`. Four threads
+  multiplied two 1024 × 1024 f64 matrices in 13.4 ms instead of 44.6 ms on an Apple M4. The package itself never starts a thread.
+- Slices of one graph node share one gradient array. For 2,000 rows of 100 f64 values, peak memory fell from 3.90 GB to 20.87 MB on an
+  Apple M4. This matters when a program cuts one large array into many slices. Higher derivatives can round differently.
 
-- A [provider to copy](examples/threads.blood) runs large matrix products on several threads, with the same bits as `hematite.Portable`.
-- [Image training](docs/ENGINEERING.md#2026-12-31--image-training-profile) took 261.41 ms instead of 864.81 ms
-  at the median on Apple M4. ReLU, scalar selection, max pooling and gradients of `take` do less work.
-  All five score files and weight files stayed identical.
+**Not included:** GPU support, batch normalization, and recurrent and attention layers. The state of an optimizer cannot be saved yet.
 
 **Upgrading from v0.4.0**
 
-- Array and graph `exp` now process four values at once. Results can differ from v0.4.0 in the last bit.
-  The error limit is one unit in the last place. Gradients that use `exp` can also change.
-- If you `match` every variant of `hematite.Error`, add `InvalidSafetensors`, `UnsupportedSafetensors` and `WindowSize`.
+- No function was renamed or removed, and no signature changed.
+- If you `match` every variant of `hematite.Error`, add `InvalidSafetensors`, `UnsupportedSafetensors` and `WindowSize`. The last one is
+  for a filter or pool that does not fit in its image.
+- `exp` can differ from v0.4.0 in the last bit, for arrays and graphs. So can gradients of `exp` and `expm1`. Results that build on them can
+  differ a little more. Update tests that compare such results bit for bit.
+- We ran ten v0.4.0 example programs with both versions. Eight give the same results bit for bit. The exponential decay fit changes in the last
+  digit of one value, and the Gaussian process fit around the 15th digit. Both use `exp`.
 
 ## v0.4.0 · Automatic differentiation
 

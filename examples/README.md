@@ -100,6 +100,7 @@ At each step the sine mode is multiplied by
 ## Tensor basics
 
 - [Column centering and Gram products](main.blood) uses portable BLAS.
+- [Exclusive or](xor.blood) trains a small network with Adam and predicts with it.
 - [Interleaved channels](views.blood) uses borrowed views and checks a
   recoverable shape error.
 - [Batched predictions](native/main.blood) uses the separate native
