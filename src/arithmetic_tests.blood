@@ -449,3 +449,146 @@ test "one number beside an array keeps the larger rank" {
     assert none.view().add(one.view())?.shape() == [1, 0]
     assert none.view().add(one.view().select(0, 0)?)?.shape() == [0]
 }
+
+test "hypot handles ordinary values, broadcasting and empty tensors" {
+    let a = Tensor.from_vec<f64>([2, 1], [3.0, 5.0])?
+    let b = Tensor.from_vec<f64>([3], [4.0, 12.0, 0.0])?
+
+    let result = a.view().hypot(b.view())?
+    assert result.shape().to_vec() == [2, 3]
+    assert result.into_vec() == [5.0, 12.36931687685298, 3.0, 6.4031242374328485, 13.0, 5.0]
+
+    let none = Tensor.zeros<f64>([0, 3])?
+    assert none.view().hypot(b.view())?.shape().to_vec() == [0, 3]
+
+    let one = Tensor.scalar<f64>(3.0)
+    let four = Tensor.scalar<f64>(4.0)
+    assert one.view().hypot(four.view())?.get([])? == 5.0
+
+    let incompatible = Tensor.ones<f64>([2])?
+    assert (try b.view().hypot(incompatible.view())) is .Err(.Broadcast)
+}
+
+test "hypot avoids overflow and handles IEEE special values" {
+    let large_a = Tensor.scalar<f64>(3.0e200)
+    let large_b = Tensor.scalar<f64>(4.0e200)
+    let large_result = large_a.view().hypot(large_b.view())?.get([])?
+    assert (large_result - 5.0e200).abs() <= 1.0e185
+
+    let x = Tensor.from_vec<f64>(
+        [7],
+        [
+            0.0,
+            -0.0,
+            std.f64.INFINITY,
+            std.f64.NEG_INFINITY,
+            std.f64.NAN,
+            3.0,
+            std.f64.NEG_INFINITY
+        ]
+    )?
+    let y = Tensor.from_vec<f64>(
+        [7],
+        [
+            -0.0,
+            0.0,
+            std.f64.NAN,
+            0.0,
+            4.0,
+            std.f64.NAN,
+            std.f64.INFINITY
+        ]
+    )?
+
+    let result = x.view().hypot(y.view())?
+    assert result.get([0])?.to_bits() == 0
+    assert result.get([1])?.to_bits() == 0
+    assert result.get([2])? == std.f64.INFINITY
+    assert result.get([3])? == std.f64.INFINITY
+    assert result.get([4])?.is_nan()
+    assert result.get([5])?.is_nan()
+    assert result.get([6])? == std.f64.INFINITY
+}
+
+test "hypot supports f32 and reversed views" {
+    let a = Tensor.from_vec<f32>([3], [3.0, 5.0, 8.0])?
+    let b = Tensor.from_vec<f32>([3], [4.0, 12.0, 15.0])?
+
+    let reversed_a = a.view().slice(0, Slice { step: -1 })?
+    let reversed_b = b.view().slice(0, Slice { step: -1 })?
+    let result = reversed_a.hypot(reversed_b)?
+
+    assert result.as_slice() == [17.0, 13.0, 5.0]
+
+    let large_a = Tensor.scalar<f32>(3.0e20)
+    let large_b = Tensor.scalar<f32>(4.0e20)
+    let large_result = large_a.view().hypot(large_b.view())?.get([])?
+    assert (large_result - 5.0e20).abs() <= 5.0e14
+
+    let x = Tensor.from_vec<f32>(
+        [7],
+        [
+            0.0,
+            -0.0,
+            std.f32.INFINITY,
+            std.f32.NEG_INFINITY,
+            std.f32.NAN,
+            3.0,
+            std.f32.NEG_INFINITY
+        ]
+    )?
+    let y = Tensor.from_vec<f32>(
+        [7],
+        [
+            -0.0,
+            0.0,
+            std.f32.NAN,
+            0.0,
+            4.0,
+            std.f32.NAN,
+            std.f32.INFINITY
+        ]
+    )?
+
+    let special = x.view().hypot(y.view())?
+
+    assert special.get([0])?.to_bits() == 0
+    assert special.get([1])?.to_bits() == 0
+    assert special.get([2])? == std.f32.INFINITY
+    assert special.get([3])? == std.f32.INFINITY
+    assert special.get([4])?.is_nan()
+    assert special.get([5])?.is_nan()
+    assert special.get([6])? == std.f32.INFINITY
+}
+
+test "hypot handles transposed and reversed views" {
+    let a = Tensor.from_vec<f64>(
+        [2, 3],
+        [3.0, 4.0, 5.0, 6.0, 8.0, 10.0]
+    )?
+
+    let b = Tensor.from_vec<f64>(
+        [3, 2],
+        [4.0, 3.0, 12.0, 5.0, 0.0, 24.0]
+    )?
+
+    let reversed = a.view().slice(1, Slice { step: -1 })?
+    let transposed = b.view().transpose()?
+
+    let result = reversed.hypot(transposed)?
+
+    assert result.shape().to_vec() == [2, 3]
+
+    let expected = [
+        std.f64.hypot(5.0, 4.0),
+        std.f64.hypot(4.0, 12.0),
+        std.f64.hypot(3.0, 0.0),
+        std.f64.hypot(10.0, 3.0),
+        std.f64.hypot(8.0, 5.0),
+        std.f64.hypot(6.0, 24.0)
+    ]
+
+    for i in 0..6 {
+        assert (result.as_slice()[i] - expected[i]).abs() < 1.0e-12
+    }
+}

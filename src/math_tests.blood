@@ -40,3 +40,76 @@ test "negative infinity to a positive fractional power differs from square root"
     assert a.view().pow(0.5).get([])? == std.f64.INFINITY
     assert a.view().sqrt().get([])?.is_nan()
 }
+
+test "floor ceil round and sign follow NumPy semantics for f64" {
+    let a = Tensor.from_vec<f64>(
+        [7],
+        [-2.7, -0.3, 0.0, 2.5, 3.5, std.f64.INFINITY, std.f64.NEG_INFINITY]
+    )?
+    let v = a.view()
+
+    assert v.floor().into_vec()[0..5] == [-3.0, -1.0, 0.0, 2.0, 3.0]
+    assert v.ceil().into_vec()[0..5] == [-2.0, -0.0, 0.0, 3.0, 4.0]
+    assert v.round().into_vec()[0..5] == [-3.0, -0.0, 0.0, 2.0, 4.0]
+    assert v.sign().into_vec()[0..5] == [-1.0, -1.0, 0.0, 1.0, 1.0]
+
+    assert v.floor().get([5])? == std.f64.INFINITY
+    assert v.ceil().get([6])? == std.f64.NEG_INFINITY
+    assert v.round().get([5])? == std.f64.INFINITY
+    assert v.sign().get([5])? == 1.0
+    assert v.sign().get([6])? == -1.0
+
+    let negative_zero = Tensor.scalar<f64>(-0.0)
+    assert negative_zero.view().sign().get([])?.to_bits() == 0
+}
+
+test "floor ceil round and sign handle f32 and NaN" {
+    let a = Tensor.from_vec<f32>(
+        [5],
+        [-2.7, -0.3, 2.5, 3.5, std.f32.NAN]
+    )?
+    let v = a.view()
+
+    assert v.floor().into_vec()[0..4] == [-3.0, -1.0, 2.0, 3.0]
+    assert v.ceil().into_vec()[0..4] == [-2.0, -0.0, 3.0, 4.0]
+    assert v.round().into_vec()[0..4] == [-3.0, -0.0, 2.0, 4.0]
+    assert v.sign().into_vec()[0..4] == [-1.0, -1.0, 1.0, 1.0]
+
+    assert v.floor().get([4])?.is_nan()
+    assert v.ceil().get([4])?.is_nan()
+    assert v.round().get([4])?.is_nan()
+    assert v.sign().get([4])?.is_nan()
+}
+
+test "rounding and sign preserve signed zero and support reversed and empty views" {
+    let a = Tensor.from_vec<f64>(
+        [5],
+        [-0.3, -0.0, 2.5, 3.5, std.f64.NAN]
+    )?
+
+    let reversed = a.view().slice(0, Slice { step: -1 })?
+
+    assert reversed.floor().get([3])?.to_bits() == std.f64.SIGN
+    assert reversed.ceil().get([4])?.to_bits() == std.f64.SIGN
+    assert reversed.round().get([4])?.to_bits() == std.f64.SIGN
+    assert reversed.sign().get([3])?.to_bits() == 0
+    assert reversed.sign().get([0])?.is_nan()
+
+    let empty = Tensor.zeros<f64>([0, 3])?
+    assert empty.view().floor().shape().to_vec() == [0, 3]
+    assert empty.view().ceil().shape().to_vec() == [0, 3]
+    assert empty.view().round().shape().to_vec() == [0, 3]
+    assert empty.view().sign().shape().to_vec() == [0, 3]
+
+    let b = Tensor.from_vec<f32>(
+        [3],
+        [-0.3, -0.0, std.f32.INFINITY]
+    )?
+    let bv = b.view()
+
+    assert bv.ceil().get([0])?.to_bits() == std.f32.SIGN
+    assert bv.round().get([0])?.to_bits() == std.f32.SIGN
+    assert bv.floor().get([1])?.to_bits() == std.f32.SIGN
+    assert bv.sign().get([1])?.to_bits() == 0
+    assert bv.sign().get([2])? == 1.0
+}
