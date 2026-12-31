@@ -71,6 +71,12 @@ pub fn Graph.sub<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, b: 
 pub fn Graph.mul<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, b: Node) -> Node fails { Error } { pair(mut g, a, .Mul, b)? }
 /// Elementwise a / b. Shapes broadcast. Dividing by zero gives an infinity or NaN, here and in the gradient.
 pub fn Graph.div<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, b: Node) -> Node fails { Error } { pair(mut g, a, .Div, b)? }
+/// Every element multiplied by one plain number, which has no gradient of its own. As `View.scale`, and for f32
+/// the number is first rounded to the nearest f32.
+pub fn Graph.scale<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, by: f64) -> Node fails { Error } { g.mul(a, number(mut g, by))? }
+/// Every element plus one plain number, which has no gradient of its own. As `View.shift`, and for f32
+/// the number is first rounded to the nearest f32.
+pub fn Graph.shift<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, by: f64) -> Node fails { Error } { g.add(a, number(mut g, by))? }
 
 /// Each element with its sign changed.
 pub fn Graph.neg<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } {
