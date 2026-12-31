@@ -303,3 +303,36 @@ test "a mean of the largest losses does not round up to infinity" {
         assert single.view().cross_entropy(classes)? == std.f32.MAX
     }
 }
+
+priv fn training_choices<T: Element + Copy + std.Storable>(n: u64, mut rng: std.rand.Rng) needs { blas.Blas } fails { Error, blas.Error } {
+    let source = Tensor.normal<T>([n + 2], mut rng)?
+    let special: [f64; 5] = [-0.0, std.f64.NAN, std.f64.NEG_INFINITY, std.f64.INFINITY, 0.0]
+    for i in 0..std.num.min(n, special.len()) { source.data[i + 1] = Element.narrow<T>(special[i]) }
+    let middle = source.view().slice(0, Slice { start: .Some(1), stop: .Some(-1) })?
+    let zero = Tensor.scalar<T>(Element.narrow<T>(0.0))
+    let fixed = Tensor.scalar<T>(Element.narrow<T>(-3.5))
+    for v in [middle, middle.slice(0, Slice { step: -1 })?] {
+        let g = Graph.new<T>()
+        let x = g.input(v)
+        let mask = v.compare(.Le, zero.view())?
+        let y = g.relu(x)?
+        let z = g.where(mask, g.input(fixed.view()), x)?
+        let dx = g.gradient(g.sum(y)?, [x])?[0]
+        for i in 0..n {
+            let value = Element.wide<T>(flat(v, i))
+            let off = value <= 0.0
+            assert Element.wide<T>(flat(g.value(y)?, i)).to_bits() == (if off { 0.0f64 } else { value }).to_bits()
+            assert Element.wide<T>(flat(g.value(z)?, i)).to_bits() == (if off { -3.5f64 } else { value }).to_bits()
+            assert Element.wide<T>(flat(g.value(dx)?, i)) == (if off { 0.0 } else { 1.0 })
+        }
+    }
+}
+
+test "training choices preserve bits and ReLU slopes" (seed: u64, mut t: std.Tape) {
+    provide { Portable } {
+        let rng = std.rand.seeded(seed)
+        let n = t.pick(34)
+        training_choices<f32>(n, mut rng)?
+        training_choices<f64>(n, mut rng)?
+    }
+}

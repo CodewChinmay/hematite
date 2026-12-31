@@ -126,6 +126,30 @@ priv fn choose_values<T: Element + Copy + std.Storable>(m: Mask, a: View<T>, b: 
     let scalar_a = a.rank() == 0
     let scalar_b = b.rank() == 0
     if (scalar_a || std.slice.eq(a.shape(), m.dims)) && (scalar_b || std.slice.eq(b.shape(), m.dims)) {
+        // With a scalar first branch (including the reverse of ReLU), select bits
+        // without branching on the mask. Keep signed zeros and NaN payloads.
+        if scalar_a && !scalar_b {
+            let data = Vec.filled(m.data.len(), Element.narrow<T>(0.0))
+            let buffer = Element.hold<T>(data)
+            match (Element.values<T>(a.data), Element.values<T>(b.data)) {
+                (.Single(x), .Single(y)) => {
+                    let yes = x[0].to_bits()
+                    for i in 0..m.data.len() {
+                        let bits = if m.data[i] { std.u32.MAX } else { 0 }
+                        buffer.single[i] = std.f32.from_bits((yes & bits) | (y[i].to_bits() & (bits ^ std.u32.MAX)))
+                    }
+                },
+                (.Double(x), .Double(y)) => {
+                    let yes = x[0].to_bits()
+                    for i in 0..m.data.len() {
+                        let bits = if m.data[i] { std.u64.MAX } else { 0 }
+                        buffer.double[i] = std.f64.from_bits((yes & bits) | (y[i].to_bits() & (bits ^ std.u64.MAX)))
+                    }
+                },
+                _ => { assert false },
+            }
+            return Tensor.from_vec<T>(m.dims, Element.release<T>(buffer))?
+        }
         let data = Vec.with_capacity<T>(m.data.len())
         for i in 0..m.data.len() {
             data.push(if m.data[i] { a.data[if scalar_a { 0 } else { i }] } else { b.data[if scalar_b { 0 } else { i }] })
@@ -193,9 +217,24 @@ pub fn Graph.cholesky<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node
 
 /// The larger of each element and zero, with slope zero at zero. NaN stays NaN and passes its slope through.
 pub fn Graph.relu<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } {
-    let zero = Tensor.scalar<T>(Element.narrow<T>(0.0))
-    let off = g.value(a)?.compare(.Le, zero.view())?
-    g.where(off, g.input(zero.view()), a)?
+    let (y, off) = relu_values(g.value(a)?)
+    let mask = g.masks.len()
+    g.masks.push(Mask { dims: y.dims.clone(), data: off })
+    let zero = number(mut g, 0.0)
+    record(mut g, y, .Choose { mask, a: zero, b: a })
+}
+
+priv fn relu_values<T: Element + Copy + std.Storable>(x: View<T>) -> (Tensor<T>, Vec<bool>) {
+    let zero = Element.narrow<T>(0.0)
+    let off = Vec.filled(x.len(), false)
+    let data = Vec.filled(x.len(), zero)
+    for i in 0..x.len() {
+        let v = x.data[i]
+        let inactive = Element.wide<T>(v) <= 0.0
+        off[i] = inactive
+        data[i] = if inactive { zero } else { v }
+    }
+    (Tensor { dims: x.shape().to_vec(), data }, off)
 }
 
 /// Logarithm of the softmax along an axis, as `View.log_softmax`. Large scores are safe.
