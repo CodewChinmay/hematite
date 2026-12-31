@@ -19,6 +19,8 @@ pub trait Element {
     fn descriptor() -> str
     fn load(bytes: [u8], at: u64) -> Self
     fn store(x: Self, mut out: Vec<u8>)
+    fn parse(text: [u8]) -> Self fails { std.Malformed }
+    fn print(x: Self, mut out: str)
     fn values(xs: [Self]) -> Values
     fn hold(move xs: Vec<Self>) -> Buffer
     fn release(move b: Buffer) -> Vec<Self>
@@ -91,6 +93,8 @@ pub impl Element for f64 {
     fn descriptor() -> str { "<f8" }
     fn load(bytes: [u8], at: u64) -> f64 { std.f64.from_bits(std.bytes.load_u64_le(bytes, at)) }
     fn store(x: f64, mut out: Vec<u8>) { out.push_u64_le(x.to_bits()) }
+    fn parse(text: [u8]) -> f64 fails { std.Malformed } { std.num.parse_f64_bytes(text)? }
+    fn print(x: f64, mut out: str) { if x.is_nan() { out.push("nan") } else { std.text.push_f64_shortest_compact(mut out, x) } }
     fn values(xs: [f64]) -> Values { .Double(xs) }
     fn hold(move xs: Vec<f64>) -> Buffer { Buffer { double: xs, single: [] } }
     fn release(move b: Buffer) -> Vec<f64> { b.double }
@@ -224,6 +228,22 @@ pub impl Element for f32 {
     fn descriptor() -> str { "<f4" }
     fn load(bytes: [u8], at: u64) -> f32 { std.f32.from_bits(std.bytes.load_u32_le(bytes, at)) }
     fn store(x: f32, mut out: Vec<u8>) { out.push_u32_le(x.to_bits()) }
+    fn parse(text: [u8]) -> f32 fails { std.Malformed } { std.num.parse_f32_bytes(text)? }
+    fn print(x: f32, mut out: str) {
+        if x.is_nan() { out.push("nan"); return }
+        // Whole numbers lose the ".0", as in f64. Below 2^24 every whole number is exact.
+        if x == 0.0f32 {
+            out.push(if x.to_bits() == 0 { "0" } else { "-0" })
+        } else if x != x.trunc() || x.is_infinite() {
+            std.text.push_f32_shortest(mut out, x)
+        } else if x.abs() < 16777216.0f32 {
+            std.text.push_i64(mut out, x.to_i64())
+        } else {
+            let text = ""
+            std.text.push_f32_shortest(mut text, x)
+            out.push(std.text.strip_suffix(text, ".0") catch { _ => text })
+        }
+    }
     fn values(xs: [f32]) -> Values { .Single(xs) }
     fn hold(move xs: Vec<f32>) -> Buffer { Buffer { single: xs, double: [] } }
     fn release(move b: Buffer) -> Vec<f32> { b.single }

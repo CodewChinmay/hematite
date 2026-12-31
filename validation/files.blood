@@ -8,6 +8,43 @@ fn rewrite<T: hematite.Element + Copy + std.Storable>(bytes: [u8]) -> Vec<u8> fa
     hematite.to_safetensors(tensors)?
 }
 
+// One record for each table: element size, separator, lines to skip, and a u32 length before the text. The answer is a u32 length
+// and an NPY file, then a u32 length and the array written as text. A refused text gives a zero length and the error.
+fn table<T: hematite.Element + Copy + std.Storable>(text: [u8], separator: u8, skip: u64, mut out: Vec<u8>) fails { hematite.Error } {
+    let x = match try hematite.Tensor.from_text<T>(text, separator, skip) {
+        .Ok(x) => x,
+        .Err(e) => {
+            let message = "$e"
+            out.push_u32_le(0)
+            out.push_u32_le(message.len().to_u32())
+            out.push_str(message)
+            return
+        },
+    }
+    let raw = x.view().to_npy()?
+    out.push_u32_le(raw.len().to_u32())
+    for b in raw { out.push(b) }
+    let written = x.view().to_text(separator)?
+    out.push_u32_le(written.len().to_u32())
+    out.push_str(written)
+}
+
+fn tables(bytes: [u8]) -> Vec<u8> fails { hematite.Error } {
+    let out: Vec<u8> = []
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = at + 7 + std.bytes.load_u32_le(bytes, at + 3).to_u64()
+        let text = bytes[at + 7..end]
+        if bytes[at] == 4 {
+            table<f32>(text, bytes[at + 1], bytes[at + 2].to_u64(), mut out)?
+        } else {
+            table<f64>(text, bytes[at + 1], bytes[at + 2].to_u64(), mut out)?
+        }
+        at = end
+    }
+    out
+}
+
 pub fn main() fails { std.sys.IoError, hematite.Error } {
     provide { std.sys.Host } {
         let args = std.os.args()
@@ -24,6 +61,9 @@ pub fn main() fails { std.sys.IoError, hematite.Error } {
         } else if args[0] == "F32" || args[0] == "F64" {
             let bytes = std.sys.Stdio.read_all_bytes(16 * 1024 * 1024)?
             std.sys.Stdio.write_out(if args[0] == "F32" { rewrite<f32>(bytes)? } else { rewrite<f64>(bytes)? })?
+        } else if args[0] == "tables" {
+            let bytes = std.sys.Stdio.read_all_bytes(256 * 1024 * 1024)?
+            std.sys.Stdio.write_out(tables(bytes)?)?
         } else {
             let rng = std.rand.seeded(20261230)
             let x = if args[0] == "uniform" {

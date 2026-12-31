@@ -38,6 +38,9 @@ pub enum Error {
     EinsumOutput { at: u64 },
     EinsumInputs { expected: u64, actual: u64 },
     EinsumSize { input: u64, axis: u64, expected: u64, actual: u64 },
+    TextNumber { line: u64, column: u64 },
+    TextColumns { line: u64, expected: u64, actual: u64 },
+    TextSeparator,
 }
 
 /// Owned, dense, row-major values of one element type, f32 or f64. The empty shape denotes one scalar.
