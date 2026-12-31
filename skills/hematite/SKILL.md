@@ -108,7 +108,7 @@ pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError } {
 | Weights to file bytes and back | `hematite.to_safetensors(weights)?`, `hematite.from_safetensors<f32>(bytes)?` |
 
 - Create the optimizer once, before the loop. Keep weights and gradients in the same order.
-- Draw starting weights with `Tensor.normal`. For a layer before `relu`, multiply them by sqrt(2 / inputs). Biases start at zero.
+- Draw starting weights with `Tensor.he_normal` for a layer before `relu`, or `Tensor.xavier_uniform` before tanh or sigmoid. Biases start at zero.
 - Graph operations take nodes, not views. `gradient` needs a `blas` provider, and the loss must hold one value.
 - To predict, build a graph, leave out dropout and read `g.value(scores)?`.
 - Views have `conv2d`, `max_pool2d`, `mean_pool2d`, `log_softmax` and `cross_entropy` too. There is no `softmax`: use `x.log_softmax()?.view().exp()`.
@@ -160,6 +160,7 @@ Use another package for broader SciPy-style routines
 | Gradient of a loss | See [training](#train-a-network) |
 | Join or stack tensors `a`, `b` | `hematite.concatenate([a.view(), b.view()], 0)?`, `hematite.stack([a.view(), b.view()], 0)?` |
 | Ranges and random values | `Tensor.arange<f64>(0, 10)?`, `Tensor.linspace<f64>(0.0, 1.0, 5)?`, `Tensor.normal<f32>([2, 3], mut rng)?` |
+| Starting weights of a layer, `[inputs, outputs]` | `Tensor.he_normal<f32>([784, 128], mut rng)?` before relu, `Tensor.xavier_uniform<f32>([784, 128], mut rng)?` before tanh or sigmoid |
 | NumPy file bytes | `Tensor.from_npy<f64>(bytes)?`, `x.to_npy()?` |
 
 Math methods return a `Tensor`, so chain through `.view()`:

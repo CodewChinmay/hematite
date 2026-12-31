@@ -12,6 +12,7 @@ all take the same list. Start with [a small complete program](README.md#train-a-
 - `NamedTensor`, a name and a tensor. `Graph.inputs` passes a list of them into a graph, and `Graph.values` passes the gradients out.
 - `cross_entropy` and `log_softmax`, for arrays and graphs. Both are safe for large scores.
 - `Graph.relu`, with slope zero at zero.
+- `Tensor.he_normal` and `Tensor.xavier_uniform` draw starting weights with the usual size for a layer, dense or convolutional.
 
 **Layers**
 

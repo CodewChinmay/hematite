@@ -1276,6 +1276,17 @@ failed both the comparison with NumPy 2.6.0 and the Blood assertion.
 We keep 13 significant digits and allow absolute error below 1e-11 for these small
 floating results so the last bits of different math libraries can vary.
 
+## 2026-12-31 · Starting weights
+
+`he_normal` and `xavier_uniform` draw in f64 and round once, so f32 and f64 weights come from the same draws.
+
+- **Which axis is which.** A matrix is `[inputs, outputs]`, because our dense layers are `x.matmul(w)`. PyTorch stores `[outputs, inputs]`. A caller who
+  copies a PyTorch shape gets the wrong He size without an error, so the API, the training guide and the skill all name the axes.
+- **Bounds in f32.** The Xavier bound is rounded to the element type like the values, so an f32 value can equal the rounded bound but not pass it.
+- **Empty layers** return an empty array and draw nothing. They never divide by zero.
+- The next-letter model now uses `he_normal` for its hidden layer and keeps its exact weights. The image example keeps its own function: it rounds the size to
+  f32 before multiplying, and its published accuracy was measured with those bits.
+
 ## 2026-12-31 · v0.5.0 pages
 
 - **Why.** A coding agent with only the public pages built a working text model. Yet the README, `llms.txt` and the skill still said that Hematite has no
@@ -1283,7 +1294,7 @@ floating results so the last bits of different math libraries can vary.
 - **The header of the skill was not valid YAML.** Its description held a colon and was not quoted, so a strict parser refused the file. It is now quoted.
 - **Tested snippets.** The gradient snippets in the README and the skill were marked as text, and nothing compiled them. Both pages now show
   [one complete program](../examples/xor.blood) instead. `make examples` compares both pages with the source and runs it, and `make consumer` runs it as a dependent project.
-- **Public functions.** `blood map` lists 26 new functions and no changed or removed signature since v0.4.0.
+- **Public functions.** `blood map` lists 28 new functions and no changed or removed signature since v0.4.0.
 - **Old programs.** Ten v0.4.0 example programs compile without edits. Eight give the same output and weights, bit for bit. The decay fit changes in the last digit of its RMSE
   and the Gaussian process fit around the 15th digit, both through `exp`.
 
