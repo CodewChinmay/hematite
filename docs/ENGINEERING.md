@@ -2150,3 +2150,60 @@ The order of the columns alternated.
 The library tests compare blocks with scalar lanes in four layouts, at sizes around one and two blocks, with values that cancel, NaN, infinities, zeros of both signs and overflow, and check
 the error against an exact sum. The example tests compare 1, 2, 3, 4 and 8 threads bit for bit, with every operation and axis, for offsets, steps, reversed, transposed and repeated views.
 We planted seven faults: a lost correction, wrong limits of blocks and cuts, a missing second try after overflow, and others. All seven made a test fail.
+
+## Einsum
+
+`einsum(text, views)` takes one or two arrays and a written result, for [#139](https://github.com/desboisGIT/hematite/issues/139). The inputs are a list, as in
+`concatenate`, so one function takes one or two of them.
+
+- **Provider.** `einsum` needs `blas.Blas`, also for a trace. What a function needs is part of its type, but the text is only known when the program runs.
+  Using `Portable` inside would hide the choice, and programs with Accelerate or OpenBLAS would lose their speed.
+- **Strides.** A letter gets the sum of the strides of its axes, which gives diagonals for free, and stride zero in an input without it. No position is
+  computed from scratch: a counter moves both offsets from one position to the next.
+- **Matrix products.** Letters form four groups: batch, rows, inner and columns. Neighbouring axes of a group join into one without a copy if their strides
+  allow it. Otherwise that input is copied once. `matmul` does the rest. If the result names the columns first, the transposed product is computed instead.
+- **Accuracy.** The text alone decides which kind of sum is used, never the sizes or the layout. Sums over one
+  input are those of `reduce_axis` and `sum()`. Dot products are compensated in the lanes of `sum()`. Matrix products round as `matmul`.
+- **Errors.** Four new cases of `Error` give the byte in the text, or the input and the axis. A `match` over all cases of `Error` without `_` needs them too.
+
+### Times
+
+Median µs of 9 samples on an Apple M4 with Blood 0.0.28, Accelerate on one thread, against NumPy 2.6.0. NumPy ran with and without `optimize=True`, and the table
+has the faster of the two. Run `blood build --release benchmarks.einsum.main -o build/einsum`, then `python benchmarks/einsum.py`.
+
+| Text | Shapes | Type | Hematite | NumPy | Hematite / NumPy |
+|---|---|---|---:|---:|---:|
+| `ij,jk->ik` | 128 × 128 twice | f32 | 5.2 | 16.1 | 0.32 |
+| `ij,jk->ik` | 128 × 128 twice | f64 | 12.8 | 26.6 | 0.48 |
+| `ij,jk->ik` | 512 × 512 twice | f32 | 162 | 311 | 0.52 |
+| `ij,jk->ik` | 512 × 512 twice | f64 | 613 | 817 | 0.75 |
+| `bij,bjk->bik` | 64 × 32 × 32 twice | f32 | 16.5 | 41.4 | 0.40 |
+| `bij,bjk->bik` | 64 × 32 × 32 twice | f64 | 27.3 | 49.5 | 0.55 |
+| `ijk,jkl->il` | 64 × 32 × 32 and 32 × 32 × 64 | f64 | 26.6 | 31.9 | 0.83 |
+| `ij,jk->k` | 128 × 128 twice | f64 | 8.3 | 11.4 | 0.73 |
+| `ij->j` | 1024 × 1024 | f64 | 229 | 176 | 1.30 |
+| `ijk->j` | 128 × 64 × 128 | f64 | 249 | 82.7 | 3.01 |
+| `i,i->` | 1,000,000 twice | f32 | 124 | 16.0 | 7.76 |
+| `i,i->` | 1,000,000 twice | f64 | 254 | 145 | 1.75 |
+| `bi,bi->b` | 100,000 × 3 twice | f64 | 960 | 250 | 3.83 |
+| `ib,ib->b` | 1024 × 1024 twice | f32 | 1,788 | 94.1 | 19.0 |
+| `ib,ib->b` | 1024 × 1024 twice | f64 | 2,601 | 188 | 13.8 |
+
+Slow cases that remain: dot products of columns (`ib,ib->b`) walk down one column after the other. `x.mul(y)?.view().reduce_axis(0, .Sum)?` is faster, but in f32 it
+rounds each product. Dot products in f32 add in f64, which costs time and keeps digits.
+
+### What did not work
+
+- **BLAS for dot products**, as a row times a column. A million values took 462 µs in f32 and 706 in f64, more than the compensated lanes. 100,000 products
+  of three values took 2,900 µs instead of 960.
+- **One loop over all letters** if only one input has a summed letter. `ij,jk->k` for 128 × 128 took 2,200 µs instead of 8. Now that input is summed first, as NumPy
+  does with `optimize=True`. Zero times infinity can then drop out, so infinity can stand where the loop gives NaN. Running the loop again for such results was no way
+  out: `i,j->` over two arrays of a million values would take 10^12 steps because of one NaN.
+- **One compensated sum in order** for several letters of one input. `ijk->j` took 1,135 µs in f64 instead of 249 with the lanes of `sum()`.
+- **The summed axis last** for `reduce_axis`. The fast path for neighbouring columns needs it first: 984 µs became 229 for `ij->j`, with the same bits.
+
+### Tests
+
+Generated tests compare random texts, sizes from 0 to 3 and layouts with plain loops over every letter, in both types: transposed, reversed, spaced and repeated
+values, offsets, NaN and infinities. Dot products are compared with `sum()` of the products, bit for bit. 4,096 seeds passed. `validation/einsum.py` compares 3,000 cases
+with NumPy, half of them exactly, and 16 refused texts. We planted eleven faults, and each made a test fail. Four of them did not at first, and got a test of their own.

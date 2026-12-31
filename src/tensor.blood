@@ -34,6 +34,10 @@ pub enum Error {
     WindowSize { axis: u64, window: u64, size: u64 },
     InvalidSafetensors,
     UnsupportedSafetensors,
+    EinsumText { at: u64 },
+    EinsumOutput { at: u64 },
+    EinsumInputs { expected: u64, actual: u64 },
+    EinsumSize { input: u64, axis: u64, expected: u64, actual: u64 },
 }
 
 /// Owned, dense, row-major values of one element type, f32 or f64. The empty shape denotes one scalar.

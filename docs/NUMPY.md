@@ -18,7 +18,7 @@ An issue number links to planned work. **Roadmap** means a release goal without 
 
 ## Operators and indexing
 
-The ranks below count function calls only, so these have none. Blood has no operators for arrays.
+The ranks below count calls of the 100 most used functions, so these have none. Blood has no operators for arrays.
 
 | Rank | NumPy | Hematite | Differences and limits |
 |---:|---|---|---|
@@ -28,6 +28,7 @@ The ranks below count function calls only, so these have none. Blood has no oper
 | – | `-a` | `a.scale(-1.0)?` | A NaN can keep its sign. |
 | – | `a ** 2.` | `a.pow(2.0)` | One scalar exponent for the array. |
 | – | `a @ b` | `a.matmul(b)?` | Requires a BLAS provider. |
+| – | `np.einsum("ij,jk->ik", a, b)` | `hematite.einsum("ij,jk->ik", [t.view(), u.view()])?` | One or two inputs. Always write `->`. No `...`. Requires a BLAS provider. |
 | – | `a > 2.` | `a.compare(.Gt, hematite.Tensor.scalar<f64>(2.0).view())?` | Returns a Mask. Also `.Lt`, `.Ge`, `.Le`, `.Eq` and `.Ne`. |
 | – | `b.T` | `b.transpose()?` | Swaps the last two axes. Borrows. |
 | – | `a[1, 0]` | `a.get([1, 0])?` | One number. Negative positions count from the end. |

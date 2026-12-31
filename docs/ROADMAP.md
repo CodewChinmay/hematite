@@ -84,7 +84,7 @@ Still to do:
 ### v0.7 More kinds of data
 
 - Integer and boolean arrays with written rules for overflow and conversion.
-- Sorting, unique values, histograms, quantiles, set operations and `einsum`.
+- Sorting, unique values, histograms, quantiles and set operations. `einsum` is already in v0.6.
 - `.npz` archives, more `.npy` types, and reading a CSV straight into an array.
 - Close the gaps in the [100 NumPy calls](NUMPY.md) or explain why we leave them out.
 
