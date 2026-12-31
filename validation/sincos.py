@@ -47,31 +47,36 @@ def unpack(bits):
     return struct.unpack(">d", int(bits).to_bytes(8, "big"))[0]
 
 
-getcontext().prec = 80
-sin1, cos1 = reference(1)
-assert abs(sin1 - Decimal("0.84147098480789650665250232163029899962256306079837")) < Decimal("1e-50")
-assert abs(cos1 - Decimal("0.54030230586813971740093660744297660373231042061792")) < Decimal("1e-50")
-huge_sin, _ = reference(sys.float_info.max)
-assert abs(huge_sin - Decimal("0.00496195478918406179050267119707470575076469995679")) < Decimal("1e-50")
-count = int(sys.argv[1])
-rows = iter(subprocess.check_output(["build/check-sincos", str(count)], text=True).splitlines())
-for group in ("pi/4", "10", "8192", "near multiples", "large", "subnormal"):
-    for width in (64, 32):
-        worst = [Decimal(0), Decimal(0)]
-        for i in range(0, count, 101):
-            x, s, c = map(unpack, next(rows).split())
-            for j, exact in enumerate(reference(x)):
-                nearest = float(exact)
-                if width == 32:
-                    nearest = struct.unpack(">f", struct.pack(">f", nearest))[0]
-                    spacing = max(2.0 ** -149, math.ulp(nearest) * 2**29)
-                else:
-                    spacing = math.ulp(nearest)
-                y = (s, c)[j]
-                error = abs(Decimal(y) - exact) / Decimal(spacing)
-                assert error <= 1, (x, y, error)
-                worst[j] = max(worst[j], error)
-        steps = int(next(rows))
-        print(f"f{width} {group}: {count} scalar pairs (max {steps} steps), "
-              f"{(count + 100) // 101} Decimal pairs (sin {worst[0]:.8f}, cos {worst[1]:.8f} ulp)")
-assert next(rows, None) is None
+def main():
+    getcontext().prec = 80
+    sin1, cos1 = reference(1)
+    assert abs(sin1 - Decimal("0.84147098480789650665250232163029899962256306079837")) < Decimal("1e-50")
+    assert abs(cos1 - Decimal("0.54030230586813971740093660744297660373231042061792")) < Decimal("1e-50")
+    huge_sin, _ = reference(sys.float_info.max)
+    assert abs(huge_sin - Decimal("0.00496195478918406179050267119707470575076469995679")) < Decimal("1e-50")
+    count = int(sys.argv[1])
+    rows = iter(subprocess.check_output(["build/check-sincos", str(count)], text=True).splitlines())
+    for group in ("pi/4", "10", "8192", "near multiples", "large", "subnormal"):
+        for width in (64, 32):
+            worst = [Decimal(0), Decimal(0)]
+            for i in range(0, count, 101):
+                x, s, c = map(unpack, next(rows).split())
+                for j, exact in enumerate(reference(x)):
+                    nearest = float(exact)
+                    if width == 32:
+                        nearest = struct.unpack(">f", struct.pack(">f", nearest))[0]
+                        spacing = max(2.0 ** -149, math.ulp(nearest) * 2**29)
+                    else:
+                        spacing = math.ulp(nearest)
+                    y = (s, c)[j]
+                    error = abs(Decimal(y) - exact) / Decimal(spacing)
+                    assert error <= 1, (x, y, error)
+                    worst[j] = max(worst[j], error)
+            steps = int(next(rows))
+            print(f"f{width} {group}: {count} scalar pairs (max {steps} steps), "
+                  f"{(count + 100) // 101} Decimal pairs (sin {worst[0]:.8f}, cos {worst[1]:.8f} ulp)")
+    assert next(rows, None) is None
+
+
+if __name__ == "__main__":
+    main()

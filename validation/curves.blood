@@ -1,0 +1,87 @@
+// Send pow, log1p and tan results to Decimal, and compare every f32 math function with Blood's f64 functions.
+namespace validation.curves
+
+fn show(x: f64, exponent: f64, y: f64) needs { std.sys.Host } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("${x.to_bits()} ${exponent.to_bits()} ${y.to_bits()}\n")?
+}
+
+// Error in units of the last place of the f32 result.
+fn error(y: f32, exact: f64) -> f64 {
+    let near = exact.to_f32()
+    if near.is_nan() || near.abs() == std.f32.INFINITY || near == 0.0f32 && y == 0.0f32 {
+        return if y.to_bits() == near.to_bits() || y.is_nan() && near.is_nan() { 0.0 } else { std.f64.INFINITY }
+    }
+    let exponent = std.num.max((near.to_bits() >> 23) & 255, 1).to_u64()
+    (y.to_f64() - exact).abs() / std.f64.from_bits((exponent + 873) << 52)
+}
+
+fn single(job: u64, x: hematite.View<f32>) -> hematite.Tensor<f32> {
+    match job {
+        0 => x.exp(), 1 => x.log(), 2 => x.sin(), 3 => x.cos(), 4 => x.tan(), 5 => x.log1p(), 6 => x.pow(3.0),
+        7 => x.pow(0.7), _ => x.pow(-1.3),
+    }
+}
+
+fn plain(job: u64, x: f64) -> f64 {
+    match job {
+        0 => x.exp(), 1 => x.ln(), 2 => x.sin(), 3 => x.cos(), 4 => x.tan(), 5 => x.log1p(), 6 => x.pow(3.0),
+        7 => x.pow(0.7f32.to_f64()), _ => x.pow((-1.3f32).to_f64()),
+    }
+}
+
+// Every `stride`th bit pattern of f32, with both signs, all exponents, infinities and NaNs.
+fn sweep(job: u64, stride: u64) needs { std.sys.Host } fails { hematite.Error, std.sys.IoError } {
+    let worst = 0.0f64
+    let at = 0.0f32
+    let xs = Vec.filled(65536, 0.0f32)
+    let next: u64 = 0
+    while next < 4294967296 {
+        for i in 0..xs.len() { xs[i] = std.f32.from_bits(((next + i * stride) % 4294967296).to_u32()) }
+        next += xs.len() * stride
+        let ys = single(job, hematite.View.from_slice<f32>([xs.len()], xs)?)
+        for i in 0..xs.len() {
+            let e = error(ys.as_slice()[i], plain(job, xs[i].to_f64()))
+            if e > worst {
+                worst = e
+                at = xs[i]
+            }
+        }
+    }
+    std.sys.Stdio.write_out("$worst ${at.to_f64()}\n")?
+}
+
+// job 0 to 8: sweep f32. Job 9: f64 samples of pow. Job 10: log1p. Job 11: tan.
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow, hematite.Error } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let job = std.num.parse_u64(args[0])?
+        let count = std.num.parse_u64(args[1])?
+        if job < 9 { return sweep(job, count)? }
+        let rng = std.rand.seeded(job)
+        // Four values a call, each with its own exponent.
+        for i in 0..count / 4 {
+            let xs = [0.0f64, 0.0, 0.0, 0.0]
+            let exponent = 0.0f64
+            for j in 0..4 {
+                let u = rng.unit()
+                let any = std.f64.from_bits(((1 + rng.next() % 2046) << 52) | (rng.next() >> 12))
+                xs[j] = if job == 9 {
+                    [any, 0.5 + u, 12.4 * u, 1.0 + (u - 0.5) / 1048576.0][i % 4]
+                } else if job == 10 {
+                    [any, 4.0 * u - 1.0, (u - 0.5) / 64.0, std.f64.from_bits(((950 + rng.next() % 80) << 52) | (rng.next() >> 12))][i % 4]
+                } else {
+                    let near = (1 + rng.next() % 5215).to_f64() * 1.5707963267948966
+                    [(u - 0.5) * 1.6, 20.0 * u, 16384.0 * (u - 0.5), near, any][i % 5]
+                }
+            }
+            if job == 9 {
+                // Results over the whole range of f64, and ordinary exponents.
+                let largest = xs[0].ln().abs()
+                exponent = if i % 8 < 4 { (rng.unit() - 0.5) * 1416.0 / largest } else { [3.0f64, 0.7, -0.5, 2.0, 1.7, -1.0, 11.0][rng.next() % 7] }
+            }
+            let v = hematite.View.from_slice<f64>([4], xs)?
+            let ys = if job == 9 { v.pow(exponent) } else if job == 10 { v.log1p() } else { v.tan() }
+            for j in 0..4 { show(xs[j], exponent, ys.as_slice()[j])? }
+        }
+    }
+}

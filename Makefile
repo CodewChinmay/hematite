@@ -15,7 +15,7 @@ programs: examples compare consumer
 ci-tests: check-docs check-lint check-debug check-release
 ci-guard: check-guard
 ci-examples: examples consumer
-ci-compare: compare check-seeds check-exp check-log check-sincos
+ci-compare: compare check-seeds check-exp check-log check-sincos check-curves
 
 TEST_FILES = $(wildcard src/*_tests.blood examples/*_tests.blood examples/*/*_tests.blood)
 SLOW_FILES = src/convolve_tests.blood src/pool_tests.blood examples/digits/digits_tests.blood examples/letters/letters_tests.blood
@@ -31,6 +31,7 @@ extended: | build
 	$(MAKE) check-exp EXP_COUNT=1000000
 	$(MAKE) check-log LOG_COUNT=1000000
 	$(MAKE) check-sincos SINCOS_COUNT=1000000
+	$(MAKE) check-curves CURVES_COUNT=200000 CURVES_STRIDE=1
 	blood test --release --seeds 4096 --frozen
 	blood test --engine native --asan --frozen
 	blood test --engine native --guard=underflow --frozen
@@ -41,7 +42,7 @@ extended: | build
 
 # The parts are independent: `make -j4 verify` runs them side by side.
 .PHONY: check-docs check-lint check-debug check-release check-guard check-seeds
-check: check-docs check-lint check-debug check-release check-guard check-seeds check-exp check-log check-sincos
+check: check-docs check-lint check-debug check-release check-guard check-seeds check-exp check-log check-sincos check-curves
 
 # Public functions and types need a description, and functions a place in docs/API.md.
 # Snippets in docs/TRAINING.md must be copies of code in examples/letters.
@@ -204,3 +205,11 @@ SINCOS_COUNT ?= 10000
 check-sincos: | build
 	blood build --release --frozen validation.sincos.main -o build/check-sincos
 	$(PYTHON) validation/sincos.py $(SINCOS_COUNT)
+
+# CURVES_STRIDE=1 tries every f32 value.
+CURVES_COUNT ?= 10000
+CURVES_STRIDE ?= 4099
+.PHONY: check-curves
+check-curves: | build
+	blood build --release --frozen validation.curves.main -o build/check-curves
+	$(PYTHON) validation/curves.py $(CURVES_COUNT) $(CURVES_STRIDE)

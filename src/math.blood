@@ -7,29 +7,28 @@ priv enum MathOp {
     Clip { low: f64, high: f64 },
 }
 
+// The functions that `map_math` computes one value at a time.
 priv fn evaluate(x: f64, op: MathOp) -> f64 {
     match op {
         .Abs => x.abs(),
         .Sqrt => x.sqrt(),
-        .Exp => exp_one(x),
         .Expm1 => x.expm1(),
-        .Log => log_one<f64>(x),
-        .Log1p => x.log1p(),
-        .Sin => trig_one(x, false),
-        .Cos => trig_one(x, true),
-        .Tan => x.tan(),
-        .Pow { exponent } => x.pow(exponent),
         .Clip { low, high } => if x < low { low } else if x > high { high } else { x },
+        _ => x,
     }
 }
 
 priv fn map_math<T: Element + Copy + std.Storable>(v: View<T>, op: MathOp) -> Tensor<T> {
-    if op is .Exp || op is .Log || op is .Sin || op is .Cos {
-        let dst = Vec.filled(v.len(), Element.narrow<T>(0.0))
-        if op is .Exp { exp_write(v, mut dst) }
-        else if op is .Log { log_write(v, mut dst) }
-        else { trig_write(v, op is .Cos, mut dst) }
-        return Tensor { data: dst, dims: v.layout.dims.clone() }
+    let single = Element.size<T>() == 4
+    match op {
+        .Exp => return curve_or_single(v, Exp {}),
+        .Log => return curve_or_single(v, Log {}),
+        .Sin => return curve_or_single(v, Trig { cosine: false }),
+        .Cos => return curve_or_single(v, Trig { cosine: true }),
+        .Tan => return curve(v, Tan { single }),
+        .Log1p => return curve(v, Log1p { single }),
+        .Pow { exponent } => return curve(v, power(exponent, single)),
+        _ => {}
     }
     let data = Vec.with_capacity<T>(v.len())
     if v.as_slice() is .Some(xs) {
@@ -50,15 +49,15 @@ pub fn View.exp<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map
 pub fn View.expm1<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Expm1) }
 /// Natural logarithm within one unit in the last place. Zero maps to negative infinity. Negative inputs yield NaN.
 pub fn View.log<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Log) }
-/// Natural logarithm of 1 + x, accurate for x near zero.
+/// Natural logarithm of 1 + x within one unit in the last place, also for x near zero.
 pub fn View.log1p<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Log1p) }
-/// Sine of each element, in radians.
+/// Sine of each element, in radians, within one unit in the last place.
 pub fn View.sin<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Sin) }
-/// Cosine of each element, in radians.
+/// Cosine of each element, in radians, within one unit in the last place.
 pub fn View.cos<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Cos) }
-/// Tangent of each element, in radians.
+/// Tangent of each element, in radians, within one unit in the last place.
 pub fn View.tan<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> { map_math(v, .Tan) }
-/// Each element raised to one exponent. A negative base with a fractional exponent yields NaN.
+/// Each element raised to one exponent, within one unit in the last place. A negative base with a fractional exponent yields NaN.
 pub fn View.pow<T: Element + Copy + std.Storable>(v: View<T>, exponent: T) -> Tensor<T> { map_math(v, .Pow { exponent: Element.wide<T>(exponent) }) }
 
 /// Inclusive scalar bounds. Reject NaN or reversed bounds. Preserve NaN data.

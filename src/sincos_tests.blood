@@ -1,49 +1,5 @@
 namespace hematite
 
-priv fn check_trig_layout<T: Element + Copy + std.Storable>(v: View<T>) {
-    let dense = v.to_tensor()
-    for cosine in [false, true] {
-        let expected = if cosine { dense.view().cos() } else { dense.view().sin() }
-        let actual = if cosine { v.cos() } else { v.sin() }
-        assert std.slice.eq(v.shape(), actual.shape())
-        for i in 0..v.len() {
-            let x = Element.wide<T>(flat(v, i))
-            let y = Element.wide<T>(actual.as_slice()[i])
-            let scalar = Element.wide<T>(Element.narrow<T>(if cosine { x.cos() } else { x.sin() }))
-            assert y.to_bits() == Element.wide<T>(expected.as_slice()[i]).to_bits()
-            assert y.to_bits() == Element.wide<T>(Element.narrow<T>(trig_one(x, cosine))).to_bits()
-            if scalar.is_nan() {
-                assert y.is_nan()
-            } else if Element.size<T>() == 4 || x.abs() > 8192.0 || x.abs() < 2.2250738585072014e-308 {
-                assert y.to_bits() == scalar.to_bits()
-            } else {
-                assert y.to_bits() <= scalar.to_bits() + 1 && scalar.to_bits() <= y.to_bits() + 1
-            }
-        }
-    }
-}
-
-priv fn check_trig_slices<T: Element + Copy + std.Storable>(v: View<T>) fails { Error } {
-    let offset = v.slice(0, Slice { start: .Some(1) })?
-    check_trig_layout(offset)
-    check_trig_layout(offset.slice(0, Slice { step: -1 })?)
-    check_trig_layout(offset.slice(0, Slice { step: 2 })?)
-    check_trig_layout(offset.expand_dims(0)?.slice(0, Slice { step: -1 })?)
-}
-
-test "sincos matches scalar across offsets strides and tails" (seed: u64, mut t: std.Tape) {
-    let rng = std.rand.seeded(seed)
-    let n = 1 + t.pick(48)
-    let xs = Vec.with_capacity<f64>(n)
-    for i in 0..n {
-        xs.push(if i % 2 == 0 { (rng.unit() - 0.5) * 16384.0 } else { std.f64.from_bits(rng.next()) })
-    }
-    let a = Tensor.from_vec<f64>([n], move xs)?
-    let b = a.view().convert<f64, f32>()
-    check_trig_slices(a.view())?
-    check_trig_slices(b.view())?
-}
-
 test "sincos handles exceptional lanes in every position" {
     let xs: [f64; 9] = [0.5172494708435296, 0.0, -0.0, -1.401298464324817e-45, std.f64.NAN,
         std.f64.INFINITY, std.f64.NEG_INFINITY, std.f64.from_bits(1), -0.3599329267067586]
@@ -52,13 +8,16 @@ test "sincos handles exceptional lanes in every position" {
         for i in 0..9 { data.push(xs[(i + shift) % 9]) }
         let a = Tensor.from_vec<f64>([9], move data)?
         let b = a.view().convert<f64, f32>()
-        check_trig_layout(a.view())
-        check_trig_layout(b.view())
+        check_curve(a.view(), .Sin)?
+        check_curve(a.view(), .Cos)?
+        check_curve(b.view(), .Sin)?
+        check_curve(b.view(), .Cos)?
         assert a.view().sin().as_slice()[(9 - shift) % 9].to_bits() == 4602579583243818947
         assert a.view().cos().as_slice()[(9 - shift) % 9].to_bits() == 4606004120219103732
     }
     let empty = Tensor.zeros<f64>([0, 3])?
-    check_trig_layout(empty.view())
+    check_curve(empty.view(), .Sin)?
+    check_curve(empty.view(), .Cos)?
 }
 
 test "sincos near every multiple of half pi and at the cutoff" {
@@ -79,9 +38,11 @@ test "sincos near every multiple of half pi and at the cutoff" {
     }
     let edge = Tensor.from_vec<f64>([6], [8191.999999999999, 8192.0, 8192.000000000002,
         -8191.999999999999, -8192.0, -8192.000000000002])?
-    check_trig_layout(edge.view())
+    check_curve(edge.view(), .Sin)?
+    check_curve(edge.view(), .Cos)?
     let single = Tensor.from_vec<f32>([3], [8191.9995, 8192.0, 8192.001])?
-    check_trig_layout(single.view())
+    check_curve(single.view(), .Sin)?
+    check_curve(single.view(), .Cos)?
 }
 
 test "sincos graph values and gradients have fixed bits" {
