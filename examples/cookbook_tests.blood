@@ -163,6 +163,34 @@ test "repeatable random start" {
 }
 
 // Every call in the table of skills/hematite/SKILL.md, so the skill cannot drift from the API.
+test "weighted average" {
+    let x = hematite.Tensor.from_vec<f64>([2, 3], [1.0, 2.0, 3.0, 4.0, 5.0, 9.0])?
+    let w = hematite.Tensor.from_vec<f64>([3], [1.0, 0.0, 3.0])?
+    assert x.view().average_axis(1, w.view())?.as_slice() == [2.5, 7.75]
+    assert x.view().select(0, 0)?.average(w.view())? == 2.5
+}
+
+test "area under measured points" {
+    let t = hematite.Tensor.from_vec<f64>([4], [0.0, 1.0, 3.0, 4.0])?
+    let x = hematite.Tensor.from_vec<f64>([4], [0.0, 2.0, 2.0, 0.0])?
+    assert x.view().trapezoid_axis_at(0, t.view())?.as_slice() == [6.0]
+    assert x.view().trapezoid_axis(0, 0.5)?.as_slice() == [2.0]
+}
+
+test "read between known points" {
+    let positions = hematite.Tensor.from_vec<f64>([3], [0.0, 10.0, 20.0])?
+    let values = hematite.Tensor.from_vec<f64>([3], [1.0, 3.0, 2.0])?
+    let x = hematite.Tensor.from_vec<f64>([4], [-5.0, 5.0, 15.0, 99.0])?
+    assert x.view().interp(positions.view(), values.view())?.as_slice() == [1.0, 2.0, 2.5, 2.0]
+}
+
+test "smooth a signal" {
+    let x = hematite.Tensor.from_vec<f64>([5], [0.0, 0.0, 4.0, 0.0, 0.0])?
+    let f = hematite.Tensor.from_vec<f64>([3], [0.25, 0.5, 0.25])?
+    assert x.view().convolve(f.view(), .Same)?.as_slice() == [0.0, 1.0, 2.0, 1.0, 0.0]
+    assert x.view().correlate(f.view())?.as_slice() == [1.0, 2.0, 1.0]
+}
+
 test "agent skill calls" {
     let rng = std.rand.seeded(1)
     let a = hematite.Tensor.normal<f64>([2, 3], mut rng)?

@@ -1,0 +1,83 @@
+namespace hematite
+
+/// Which places `convolve` and `correlate` return, for inputs with m and n values. Full returns all m + n - 1 places where they overlap,
+/// Same the max(m, n) places in the middle, and Valid only those where the shorter one lies completely inside the longer one.
+@derive(Copy, std.Eq)
+pub enum Overlap { Full, Same, Valid }
+
+// Add short[j] * long[k - j] for the places k from `first`, one for each sum, and j from `from` up to `to`. Pairs that do not exist are skipped.
+priv fn slide_few(long: [f64], short: [f64], first: u64, mut sums: [f64], from: u64, to: u64) {
+    for i in 0..sums.len() {
+        let k = first + i
+        let start = std.num.max(from, if k >= long.len() { k + 1 - long.len() } else { 0 })
+        let sum = sums[i]
+        for j in start..std.num.max(start, std.num.min(to, k + 1)) { sum = std.f64.fma(short[j], long[k - j], sum) }
+        sums[i] = sum
+    }
+}
+
+// Sixteen places for which every j from `from` up to `to` exists. The same steps as slide_few, so the bits are the same.
+priv fn slide_sixteen(long: [f64], short: [f64], first: u64, mut sums: [f64], from: u64, to: u64) {
+    let s = [std.simd.f64x4.load_slice(sums, 0), std.simd.f64x4.load_slice(sums, 4), std.simd.f64x4.load_slice(sums, 8), std.simd.f64x4.load_slice(sums, 12)]
+    for j in from..to {
+        let y = std.simd.f64x4.splat(short[j])
+        let at = first - j
+        let xs = long[at..at + 16]
+        for i in 0..4 { s[i] = std.simd.f64x4.fma(y, std.simd.f64x4.load_slice(xs, 4 * i), s[i]) }
+    }
+    for i in 0..4 { std.simd.f64x4.store_slice(s[i], mut sums, 4 * i) }
+}
+
+// The places from `first` of the full convolution. Each sum adds its products in the order of the shorter input.
+priv fn slide<T: Element + Copy + std.Storable>(long: [f64], short: [f64], first: u64, count: u64) -> Tensor<T> {
+    let out = Vec.with_capacity<T>(count)
+    let n = short.len()
+    while out.len() < count {
+        let k = first + out.len()
+        let size = std.num.min(16, count - out.len())
+        let sums = [0.0f64; 16]
+        // The part of the shorter input that all sixteen places have in common.
+        let from = std.num.min(n, if k + 16 > long.len() { k + 16 - long.len() } else { 0 })
+        let to = std.num.min(n, k + 1)
+        if size == 16 && from < to {
+            slide_few(long, short, k, mut sums, 0, from)
+            slide_sixteen(long, short, k, mut sums, from, to)
+            slide_few(long, short, k, mut sums, to, n)
+        } else {
+            slide_few(long, short, k, mut sums[0..size], 0, n)
+        }
+        for i in 0..size { out.push(Element.narrow<T>(sums[i])) }
+    }
+    Tensor { data: out, dims: [count] }
+}
+
+priv fn overlapped<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>, mode: Overlap, correlates: bool) -> Tensor<T> fails { Error } {
+    for rank in [a.rank(), b.rank()] { if rank != 1 { fail .Rank { expected: 1, actual: rank } } }
+    if a.is_empty() || b.is_empty() { fail .EmptyInput }
+    let m = std.num.max(a.len(), b.len())
+    let n = std.num.min(a.len(), b.len())
+    let all = volume([m + n - 1])?
+    // With an even number of values there are two middles. NumPy computes a correlation with a longer second input the other
+    // way round and reverses it, so there it takes the other one.
+    let middle = if correlates && a.len() < b.len() { n / 2 } else { (n - 1) / 2 }
+    let (first, count): (u64, u64) = match mode {
+        .Full => (0, all),
+        .Same => (middle, m),
+        .Valid => (n - 1, m - n + 1),
+    }
+    let x = doubles(a)
+    let y = if correlates { doubles(b.slice(0, Slice { step: -1 })?) } else { doubles(b) }
+    if a.len() >= b.len() { slide(x, y, first, count) } else { slide(y, x, first, count) }
+}
+
+/// Slide the reversed `v` over `a` and add the products at each place, like `np.convolve`. Both have one axis. The result has
+/// all places by default. Swapping two inputs of the same length can change the last digit. Empty inputs fail with `EmptyInput`.
+pub fn View.convolve<T: Element + Copy + std.Storable>(a: View<T>, v: View<T>, mode: Overlap = .Full) -> Tensor<T> fails { Error } {
+    overlapped(a, v, mode, false)?
+}
+
+/// Slide `v` over `a` without reversing it and add the products at each place, like `np.correlate`. Both have one axis. By default the
+/// result has only the places where the shorter one lies completely inside the longer one. Empty inputs fail with `EmptyInput`.
+pub fn View.correlate<T: Element + Copy + std.Storable>(a: View<T>, v: View<T>, mode: Overlap = .Valid) -> Tensor<T> fails { Error } {
+    overlapped(a, v, mode, true)?
+}

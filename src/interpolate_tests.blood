@@ -1,0 +1,140 @@
+namespace hematite
+
+test "interp reads between known points and keeps the end values outside" {
+    let x = View.from_slice<f64>([2, 4], [-9.0, 0.0, 0.25, 1.0, 2.0, 2.5, 3.0, 99.0])?
+    let at = View.from_slice<f64>([3], [0.0, 1.0, 3.0])?
+    let values = View.from_slice<f64>([3], [10.0, 20.0, 0.0])?
+    let got = x.interp(at, values)?
+    assert got.shape().to_vec() == [2, 4]
+    assert got.as_slice().to_vec() == [10.0, 10.0, 12.5, 20.0, 10.0, 5.0, 0.0, 0.0]
+    let one = View.from_slice<f64>([1], [1.0])?
+    assert x.interp(one, View.from_slice<f64>([1], [7.0])?)?.as_slice().to_vec() == [7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0]
+    let point = Tensor.scalar<f64>(2.0)
+    let there = point.view().interp(at, values)?
+    assert there.rank() == 0 && there.as_slice().to_vec() == [10.0]
+}
+
+// Look at every line for every value, with the formula of NumPy and one rounding less.
+priv fn plain_line(at: Vec<f64>, values: Vec<f64>, x: f64) -> f64 {
+    let n = at.len()
+    if x.is_nan() { return x }
+    if x < at[0] { return values[0] }
+    if x > at[n - 1] { return values[n - 1] }
+    for i in 0..n { if x == at[i] { return values[i] } }
+    let i: u64 = 0
+    while !(at[i] < x && x < at[i + 1]) { i += 1 }
+    let slope = (values[i + 1] - values[i]) / (at[i + 1] - at[i])
+    let y = std.f64.fma(slope, x - at[i], values[i])
+    if y.is_nan() { y = slope * (x - at[i + 1]) + values[i + 1] }
+    if y.is_nan() && values[i] == values[i + 1] { values[i] } else { y }
+}
+
+priv fn check_interp<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    let n = 1 + t.pick(40)
+    let places: Vec<T> = []
+    let values: Vec<T> = []
+    let at = t.pick(9).to_f64() / 3.0 - 6.0
+    let odd = t.pick(3) == 0
+    for i in 0..n {
+        places.push(Element.narrow<T>(if odd && i == 0 { std.f64.NEG_INFINITY } else if odd && i == n - 1 { std.f64.INFINITY } else { at }))
+        let y = (t.pick(2001).to_f64() - 1000.0) / 7.0
+        values.push(Element.narrow<T>(if odd && t.pick(6) == 0 { [std.f64.NAN, std.f64.INFINITY, std.f64.NEG_INFINITY][t.pick(3)] } else { y }))
+        at += (1 + t.pick(8)).to_f64() / 5.0
+    }
+    let p = doubles(View.from_slice<T>([n], places)?)
+    let y = doubles(View.from_slice<T>([n], values)?)
+    let shape = [2 + t.pick(8), 2 + t.pick(12)]
+    let xs: Vec<T> = []
+    for _ in 0..shape[0] * shape[1] {
+        let k = t.pick(12)
+        let known = Element.wide<T>(places[t.pick(n)])
+        let odd = [std.f64.NAN, std.f64.INFINITY, std.f64.NEG_INFINITY][t.pick(3)]
+        xs.push(Element.narrow<T>(if k == 0 { known } else if k == 1 { odd } else { t.pick(1000).to_f64() / 1000.0 * (at + 8.0) - 7.0 }))
+    }
+    let a = Tensor.from_vec<T>(shape, move xs)?
+    let x = arranged(a, t.pick(6))?
+    let want: Vec<T> = []
+    for i in 0..x.len() { want.push(Element.narrow<T>(plain_line(p, y, Element.wide<T>(flat(x, i))))) }
+    // The known points as they are, and from views that run backwards through every second place.
+    let got = x.interp(View.from_slice<T>([n], places)?, View.from_slice<T>([n], values)?)?
+    assert got.shape().to_vec() == x.shape().to_vec()
+    assert same_values(Tensor.from_vec<T>([got.len()], got.as_slice().to_vec())?, want)
+    let back_places = Tensor.zeros<T>([2 * n])?
+    let back_values = Tensor.zeros<T>([2 * n])?
+    for i in 0..n {
+        back_places.data[2 * (n - 1 - i) + 1] = places[i]
+        back_values.data[2 * (n - 1 - i) + 1] = values[i]
+    }
+    let back = Slice { step: -2 }
+    let again = x.interp(back_places.view().slice(0, back)?, back_values.view().slice(0, back)?)?
+    assert same_values(Tensor.from_vec<T>([again.len()], again.into_vec())?, want)
+}
+
+test "interp agrees with a plain search in every layout" (seed: u64, mut t: std.Tape) {
+    check_interp<f64>(mut t)?
+    check_interp<f32>(mut t)?
+}
+
+test "interp finds the line whatever value came before" {
+    let at = Tensor.iota<f64>([50])?
+    let values = at.view().mul(at.view())?
+    let p = at.view()
+    for i in 0..49u64 {
+        for j in 0..49u64 {
+            let two = [i.to_f64() + 0.5, j.to_f64() + 0.5]
+            let got = View.from_slice<f64>([2], two)?.interp(p, values.view())?
+            let want = (j * j + (j + 1) * (j + 1)).to_f64() / 2.0
+            assert got.as_slice()[1] == want
+        }
+    }
+}
+
+test "interp stays finite between finite points that are very far apart" {
+    // 2^1023. The distance of -m and m overflows.
+    let m = std.f64.from_bits(0x7fe0000000000000)
+    let half = View.from_slice<f64>([3], [-m / 2.0, 0.0, m / 2.0])?
+    let ends = View.from_slice<f64>([2], [-m, m])?
+    let small = View.from_slice<f64>([2], [0.0, 1.0])?
+    assert half.interp(ends, small)?.as_slice().to_vec() == [0.25, 0.5, 0.75]
+    let x = View.from_slice<f64>([3], [0.25, 0.5, 0.75])?
+    assert x.interp(small, ends)?.as_slice().to_vec() == [-m / 2.0, 0.0, m / 2.0]
+    // The slope overflows here.
+    let tiny = std.f64.from_bits(1)
+    let near = View.from_slice<f64>([2], [0.0, 4.0 * tiny])?
+    let y = View.from_slice<f64>([1], [tiny])?.interp(near, View.from_slice<f64>([2], [0.0, 1.0])?)?
+    assert y.as_slice().to_vec() == [0.25]
+}
+
+test "interp with infinite points gives the values of NumPy" {
+    let inf = std.f64.INFINITY
+    let x = View.from_slice<f64>([3], [0.0, 0.5, 1.0])?
+    let unit = View.from_slice<f64>([2], [0.0, 1.0])?
+    assert x.interp(unit, View.from_slice<f64>([2], [0.0, inf])?)?.as_slice().to_vec() == [0.0, inf, inf]
+    assert x.interp(unit, View.from_slice<f64>([2], [inf, 0.0])?)?.as_slice().to_vec() == [inf, inf, 0.0]
+    assert x.interp(unit, View.from_slice<f64>([2], [inf, inf])?)?.as_slice().to_vec() == [inf, inf, inf]
+    assert x.interp(unit, View.from_slice<f64>([2], [-inf, inf])?)?.as_slice()[1].is_nan()
+    let far = View.from_slice<f64>([3], [-inf, 0.0, inf])?
+    let y = View.from_slice<f64>([5], [-inf, -5.0, 0.0, 5.0, inf])?
+    assert y.interp(far, View.from_slice<f64>([3], [1.0, 2.0, 3.0])?)?.as_slice().to_vec() == [1.0, 2.0, 2.0, 2.0, 3.0]
+}
+
+test "interp refuses points that it cannot use" {
+    let x = View.from_slice<f64>([1], [0.5])?
+    let two = View.from_slice<f64>([2], [0.0, 1.0])?
+    let none: [f64] = []
+    let empty = View.from_slice<f64>([0], none)?
+    let nan = std.f64.NAN
+    for bad in [[1.0f64, 0.0], [1.0, 1.0], [nan, 1.0], [0.0, nan], [-0.0, 0.0], [std.f64.INFINITY, std.f64.INFINITY]] {
+        assert (try x.interp(View.from_slice<f64>([2], bad)?, two)) is .Err(.InvalidBounds)
+        assert (try empty.interp(View.from_slice<f64>([2], bad)?, two)) is .Err(.InvalidBounds)
+    }
+    let one = View.from_slice<f64>([1], [nan])?
+    assert (try x.interp(one, x)) is .Err(.InvalidBounds)
+    assert (try x.interp(two, x)) is .Err(.Length { expected: 2, actual: 1 })
+    assert (try x.interp(empty, empty)) is .Err(.EmptyInput)
+    assert (try x.interp(two.expand_dims(0)?, two)) is .Err(.Rank { expected: 1, actual: 2 })
+    assert (try x.interp(two, two.expand_dims(0)?)) is .Err(.Rank { expected: 1, actual: 2 })
+    assert empty.interp(two, two)?.shape().to_vec() == [0]
+    let flat_empty = Tensor.zeros<f64>([3, 0])?
+    assert flat_empty.view().interp(two, two)?.shape().to_vec() == [3, 0]
+}
