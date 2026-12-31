@@ -200,6 +200,14 @@ def validate(got, expected, check):
         if not np.all(np.isfinite(actual)):
             raise AssertionError("unexpected nonfinite output")
         np.testing.assert_allclose(actual, expected, rtol=1e-12, atol=1e-12, equal_nan=False)
+    elif check == "ulp2":
+        np.testing.assert_array_equal(np.isfinite(actual), np.isfinite(expected))
+        np.testing.assert_array_equal(np.isnan(actual), np.isnan(expected))
+        finite = np.isfinite(expected)
+        if np.any(finite):
+            np.testing.assert_array_max_ulp(actual[finite], expected[finite], maxulp=2)
+        zeros = expected == 0
+        np.testing.assert_array_equal(actual[zeros].view(np.uint64), expected[zeros].view(np.uint64))
     elif check == "ieee":
         np.testing.assert_array_equal(np.isfinite(actual), np.isfinite(expected))
         np.testing.assert_array_equal(np.isnan(actual), np.isnan(expected))

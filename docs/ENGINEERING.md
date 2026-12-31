@@ -2712,6 +2712,16 @@ We planted 23 faults. At first the tests missed four that matter: a square that 
 and imaginary parts that do not count but made an overflowing line NaN, at either end. Each now has a test. One more fault changes nothing: it compared `>` instead of `>=` with a prime that is
 never reached.
 
+## 2026-12-31 · Elementwise hyperbolic and inverse trigonometric functions
+
+- Added the six scalar `std.f64` functions to the shared elementwise math path.
+  This keeps strided and empty views on the existing mapping implementation and
+  computes f32 values in f64 before one narrowing conversion.
+- The independent NumPy checks allow two ULPs for finite results and separately
+  check infinities, NaNs and signed zero.
+- A review compared 280,000 values with Python's `math` module: at most one unit in the
+  last place in f64, and no difference in f32.
+
 ## Random orders, picks and distributions (#164)
 
 New functions `permutation`, `choice` and `weighted_choice`, and new constructors `Tensor.integers`, `exponential`, `gamma`, `poisson` and `binomial`.

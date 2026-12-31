@@ -21,6 +21,7 @@
 - New: `a.allclose(b)?` compares two arrays with a relative and an absolute tolerance, like `np.allclose`. By [@CodewChinmay](https://github.com/CodewChinmay).
 - New: `floor`, `ceil`, `round` and `sign`, and `a.hypot(b)?` for pairs. `round` sends halfway values to the even number, like NumPy.
   By [@CodewChinmay](https://github.com/CodewChinmay).
+- New: `tanh`, `sinh`, `cosh`, `asin`, `acos` and `atan`, within two units in the last place. By [@CodewChinmay](https://github.com/CodewChinmay).
 - New: `median`, `quantile` and `quantile_axis`, like `np.median` and `np.quantile`. Infinities count as ordinary values.
   By [@Nitjsefnie](https://github.com/Nitjsefnie).
 - New: `hematite.einsum("bij,bjk->bik", [x.view(), y.view()])?` names axes with letters, like `np.einsum`, for one or two arrays: products, batches of
