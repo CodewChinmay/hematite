@@ -1,8 +1,11 @@
 """Compare Fourier transforms with NumPy and with sums in whole numbers of 200 bits.
 
 An error is the largest difference in one line, divided by the root of the summed squares of that line. It is printed as a
-multiple of the rounding error of the type, 2^-53 or 2^-24. In f64 the limit is 2 + log2(n) against the exact sums, and twice
-that against NumPy, which has errors of its own. In f32 the limit is 4.
+multiple of the rounding error of the type, 2^-53 or 2^-24. In f64 the limit is 2 * (2 + log2(n)) against the exact sums, and
+twice that against NumPy, which has errors of its own that depend on the processor. In f32 the limit is 4.
+
+These limits hold for normal values. A pure tone puts everything into one number, which is root(n) times larger, and so is its
+rounding error. There the limit is that factor times 2 + log2(n) in f64, and times 2 in f32, which is what docs/API.md states.
 """
 
 import io
@@ -82,6 +85,7 @@ def main():
     exact = [1000, 1009, 1024, 1125]
     long = [1 << 20, 1000003]
     cases += [(0, (n,)) for n in exact + long]
+    tones = [2, 3, 5, 18, 83, 101, 128, 211, 256, 1000, 1009, 1024]
     sent, raw = [], []
     for axis, shape in cases:
         # Sizes from 10^-6 to 10^6, one for each case.
@@ -90,11 +94,22 @@ def main():
             x, y = ((scale * rng.normal(size=shape)).astype(kind) for _ in range(2))
             sent.append((axis, kind, x, y))
             raw += [npy(np.array([float(axis)])), npy(x), npy(y)]
+    for i, n in enumerate(tones):
+        # Every third one is a constant.
+        angle = 2 * np.pi * ((n // 3 if i % 3 else 0) * np.arange(n) % n) / n
+        for kind in ("f8", "f4"):
+            x, y = np.cos(angle).astype(kind), np.sin(angle).astype(kind)
+            sent.append((0, kind, x, y))
+            raw += [npy(np.array([0.0])), npy(x), npy(y)]
     out = arrays(subprocess.run(["build/fourier-check"], check=True, capture_output=True, input=b"".join(raw)).stdout)
 
-    worst, checked = {}, {}
-    for axis, kind, x, y in sent:
+    worst, checked, short, pure = {}, {}, (0, 0), 0
+    for i, (axis, kind, x, y) in enumerate(sent):
         n = x.shape[axis]
+        tone = i >= len(sent) - 2 * len(tones)
+        bound = 2 if tone and kind == "f4" else 4 if kind == "f4" else (1 if tone else 2) * (2 + math.log2(n))
+        if tone:
+            bound *= math.sqrt(n)
         unit = UNIT[kind]
         got = [next(out) for _ in range(9)]
         assert all(g.dtype == x.dtype for g in got)
@@ -115,19 +130,32 @@ def main():
         for name, (ours, theirs, by) in results.items():
             assert ours.shape == theirs.shape, (name, ours.shape, theirs.shape)
             e = error(ours, theirs, by, unit)
-            assert e <= (4 if kind == "f4" else 2 * (2 + math.log2(n))), (name, kind, n, e)
-            worst[name, kind] = max(worst.get((name, kind), 0), e)
+            assert e <= (bound if kind == "f4" else 2 * bound), (name, kind, n, e)
+            if not tone:
+                worst[name, kind] = max(worst.get((name, kind), 0), e)
         for g, want in ((got[7], np.fft.rfftfreq(n, 0.1)), (got[8], np.fft.fftfreq(n, 0.1))):
             np.testing.assert_allclose(g, want, rtol=4 * unit, atol=0)
+        if n <= 256 and kind == "f8" and not tone:
+            # The first line of every short length, all numbers.
+            line = (0,) * (x.ndim - 1)
+            true = exact_numbers(a[line], b[line], range(n))
+            e = error((lines[2] + 1j * lines[3])[line], true, size[line], unit)
+            assert e <= bound, (n, e)
+            short = max(short, (e / (2 + math.log2(n)), n))
         if x.ndim == 1:
             places = range(n) if n < 2000 else [1, n // 3, n - 1]
             true = exact_numbers(a, b, places)
             ours = error((lines[2] + 1j * lines[3])[places], true, size, unit)
             theirs = error(np.fft.fft((x + 1j * y).astype(f"c{2 * x.itemsize}"))[places], true, size, unit)
-            assert ours <= (4 if kind == "f4" else 2 + math.log2(n)), (kind, n, ours)
-            checked[n, kind] = (round(ours, 2), round(theirs, 2))
+            assert ours <= bound, (kind, n, ours)
+            if tone:
+                pure = max(pure, ours / bound)
+            else:
+                checked[n, kind] = (round(ours, 2), round(theirs, 2))
     assert next(out, None) is None
     print(f"fourier: {len(sent)} arrays agree with NumPy; largest differences: " + ", ".join(f"{a} {b} {e:.1f}" for (a, b), e in worst.items()))
+    print(f"fourier: every length to 128, and 211, 243 and 256, against exact sums: at most {short[0]:.2f} times 2 + log2(n), at n = {short[1]}")
+    print(f"fourier: {len(tones)} pure tones and constants reach at most {pure:.2f} of their limit")
     print("fourier: error against exact sums, and that of NumPy: " + ", ".join(f"{n} {k} {a} ({b})" for (n, k), (a, b) in checked.items()))
 
 

@@ -2644,7 +2644,10 @@ Median microseconds of 15 samples on an Apple M4 with Blood 0.0.28 and NumPy 2.6
 
 All four transforms of every length from 1 to 200 are compared with direct sums, in f64 and f32, and so are 211, 422, 961, 1009, 1024, 1155 and 1369. Generated tests cover round trips, linearity,
 Parseval's theorem, and views with steps in both directions and in another order of the axes, against each line alone. NaN and both infinities are tried at every position of 13 lengths.
-`validation/fourier.py` compares 312 arrays with NumPy and 12 with exact sums.
+`validation/fourier.py` compares 336 arrays with NumPy, and one line of every length to 128 with exact sums.
+Its first limit was too tight and stopped the check on Linux, where NumPy's own errors are larger. It was also wrong in principle: it compared the error with
+the input. In a pure tone one number holds everything and is root(n) times larger, and so is its rounding error. The stated limit now uses the size of the
+results, and 12 pure tones and constants test it.
 We planted 23 faults. At first the tests missed four that matter: a square that is a multiple of 2n, first at n = 20402, which would have read outside of a list; a lost second half of the angle;
 and imaginary parts that do not count but made an overflowing line NaN, at either end. Each now has a test. One more fault changes nothing: it compared `>` instead of `>=` with a prime that is
 never reached.

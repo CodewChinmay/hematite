@@ -555,8 +555,9 @@ let back = z.irfft(n)?
 - **Several axes.** Call one after the other: `x.rfft(1)?.fft(0)?` is `np.fft.rfft2(x)` for a matrix, and `z.ifft(0)?.irfft(n, 1)?` goes back.
 - **Any length** takes time proportional to n log n. Lengths with only small prime factors, such as 1000 or 1024, are the fastest. A prime factor above
   100 makes a transform several times slower.
-- **Precision.** Everything is computed in f64 and rounded once, also for f32. In our tests, the error of each number was at most (2 + log2(n)) × 2^-53 times the
-  root of the summed squares of the n values in f64, and 4 × 2^-24 times that root in f32. Small numbers next to large ones therefore have fewer correct digits.
+- **Precision.** Everything is computed in f64 and rounded once, also for f32. In our tests, the error of each number of `fft` was at most (2 + log2(n)) × 2^-53 times
+  the root of the summed squares of all n results in f64, and 2 × 2^-24 times that root in f32. NumPy's errors are about as large. Small numbers next to
+  large ones therefore have fewer correct digits.
 - **Layouts.** Every layout of the same values gives the same bits, and a line gives the same bits alone and among others.
 - **NaN and infinity.** One of them makes every number of its own line NaN, and changes no other line. A line of one value is returned as it is.
   If the values are finite but a sum overflows, the result is infinite or NaN there.
