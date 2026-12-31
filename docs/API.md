@@ -420,6 +420,9 @@ let both = g.concatenate([head, g.take(x, 0, [-1, -1])?])?
 
 A position that `take` picks more than once, or a node that is joined more than once, adds up all its gradients. Elements
 left out by `slice` or `take` have gradient zero, even where the slope of an earlier operation is infinite or NaN.
+Slices of one node share a single gradient array. Overlapping slices add their slopes in reverse graph order.
+Each addition rounds to the element type. In higher derivatives, contributions from separate branches can
+reach a shared node in a different order than before, so rounding can differ.
 
 `solve(a, b)` and `cholesky(a)` accept the same shapes as the array methods and return the same errors, including
 `NotFinite`, `Singular` and `NotPositiveDefinite`. Neither gradient forms an inverse.
