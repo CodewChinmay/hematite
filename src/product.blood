@@ -68,79 +68,144 @@ priv fn row_product<T: Element + Copy + std.Storable>(r: Row<T>, size: u64, star
     p
 }
 
-// split for four products that are normal, zero, infinite or NaN.
+// Zero, infinity and NaN keep no digits. Once a product is one of them, it stays one of them.
 @inline(always)
-priv fn split_four(p: simd<f64, 4>) -> (simd<f64, 4>, simd<u64, 4>) {
+priv fn is_settled(p: simd<f64, 4>) -> simd<bool, 4> { (p == std.simd.f64x4.splat(0.0)) | (p - p != std.simd.f64x4.splat(0.0)) }
+
+// split for four products that are normal, or settled: zero, infinite or NaN. The mantissas get the size 2^64, in the middle
+// of the sizes that single_rows allows.
+@inline(always)
+priv fn split_four(p: simd<f64, 4>, settled: simd<bool, 4>) -> (simd<f64, 4>, simd<u64, 4>) {
     let a = p.to_array()
     let m = std.simd.f64x4.from_array([unit_mantissa(a[0]), unit_mantissa(a[1]), unit_mantissa(a[2]), unit_mantissa(a[3])])
+        * std.simd.f64x4.splat(std.f64.from_bits((1023 + 64) << 52))
     let e = std.simd.u64x4.from_array([exponent_bits(a[0]), exponent_bits(a[1]), exponent_bits(a[2]), exponent_bits(a[3])])
-    let normal = is_normal(p)
-    (std.simd.f64x4.select(normal, m, p), std.simd.u64x4.select(normal, e, std.simd.u64x4.splat(1023)))
+    // The exponent of a settled product is never read.
+    (std.simd.f64x4.select(settled, p, m), e)
 }
 
+// Sixteen products between two groups of rows. One that leaves the sizes from `small` to `large` has to be split.
+// Zero, infinity and NaN stay as they are, so they may have any size.
+priv struct Products {
+    p: [simd<f64, 4>; 4]
+    small: [simd<f64, 4>; 4]
+    large: [simd<f64, 4>; 4]
+}
+
+priv fn sixteen_ones() -> Products {
+    let small = std.simd.f64x4.splat(std.f64.from_bits((1023 - 128) << 52))
+    let large = std.simd.f64x4.splat(std.f64.from_bits((1023 + 255) << 52))
+    Products { p: [std.simd.f64x4.splat(1.0); 4], small: [small; 4], large: [large; 4] }
+}
+
+// False for NaN.
 @inline(always)
-priv fn is_normal(p: simd<f64, 4>) -> simd<bool, 4> {
-    let size = std.simd.f64x4.abs(p)
-    (size >= std.simd.f64x4.splat(std.f64.from_bits(1 << 52))) & (size <= std.simd.f64x4.splat(std.f64.MAX))
+priv fn must_split(p: [simd<f64, 4>; 4], small: [simd<f64, 4>; 4], large: [simd<f64, 4>; 4]) -> bool {
+    let out = small[0] != small[0]
+    for k in 0..4 {
+        let size = std.simd.f64x4.abs(p[k])
+        out = out | (size < small[k]) | (size > large[k])
+    }
+    std.simd.boolx4.any(out)
 }
 
-// The same product for 16 groups. A few rows at a time are multiplied as they are, and then the products are split.
-// Six f32 values between 2^-149 and 2^128 cannot leave the range of f64. For f64 the sizes are checked, and rows
-// that did leave it are multiplied again with every factor split.
-priv fn sixteen_products<T: Element + Copy + std.Storable>(v: View<T>, s: Sixteen) -> [f64; 16] {
-    let double = Element.size<T>() == 8
-    let rows: u64 = if double { 32 } else { 6 }
-    let one = std.simd.f64x4.splat(1.0)
+// Finds the products that are now zero, infinite or NaN.
+@inline(always)
+priv fn settle(mut s: Products, k: u64) -> simd<bool, 4> {
     let zero = std.simd.f64x4.splat(0.0)
-    let p = [one; 4]
-    let bits = [std.simd.u64x4.splat(0); 4]
-    let total = [0i64; 16]
-    let parts: i64 = 0
-    let i: u64 = 0
+    let settled = is_settled(s.p[k])
+    s.small[k] = std.simd.f64x4.select(settled, zero, s.small[k])
+    s.large[k] = std.simd.f64x4.select(settled, std.simd.f64x4.splat(std.f64.INFINITY), s.large[k])
+    settled
+}
+
+// Multiplies f32 rows from `first` on until a product must be split, and gives the next row. f32 values are between 2^-149
+// and 2^128 in size, so after a test six steps cannot leave the range of f64.
+// Not inlined, because then the products stay in registers.
+@inline(never)
+priv fn single_rows<T: Element + Copy + std.Storable>(v: View<T>, s: Sixteen, first: u64, mut out: Products) -> u64 {
+    let p = out.p
+    let small = out.small
+    let large = out.large
+    let i = first
     while i < s.size {
-        let stop = std.num.min(i + rows, s.size)
-        let q = p
-        let least = [one; 4]
-        let most = [one; 4]
+        let stop = std.num.min(i + 6, s.size)
         for r in i..stop {
             let xs = across(v, s, r)
-            for k in 0..4 {
-                q[k] = q[k] * xs[k]
-                if double {
-                    let size = std.simd.f64x4.abs(q[k])
-                    least[k] = std.simd.f64x4.min(size, least[k])
-                    most[k] = std.simd.f64x4.max(size, most[k])
-                }
-            }
+            for k in 0..4 { p[k] = p[k] * xs[k] }
         }
-        if double {
-            for k in 0..4 {
-                // A product that is already zero, infinite or NaN has no digits to lose. A new NaN fails the last test.
-                let fine = (is_normal(least[k]) & is_normal(most[k]) & (q[k] == q[k])) | (p[k] == zero) | (p[k] - p[k] != zero)
-                if std.simd.boolx4.all(fine) { continue }
-                let a = p[k].to_array()
-                for l in 0..4 {
-                    let c = 4 * k + l
-                    let r = Row { data: v.data, base: s.at[c] + s.stride * i.to_i64(), step: s.stride }
-                    let part = row_product(r, stop - i, Scaled { mantissa: a[l], exponent: 0 })
-                    a[l] = part.mantissa
-                    total[c] += part.exponent
-                }
-                q[k] = std.simd.f64x4.from_array(a)
-            }
+        i = stop
+        if must_split(p, small, large) { break }
+    }
+    out.p = p
+    i
+}
+
+// The same for up to 32 rows of f64, where a step can leave the range. An overflow stays infinite or turns into NaN, so
+// the end shows it. An underflow can hide, so the smallest size is kept. Such a group is multiplied again with every
+// factor split, and the powers of two go to `total`.
+priv fn double_rows<T: Element + Copy + std.Storable>(v: View<T>, s: Sixteen, first: u64, mut out: Products, mut total: [i64; 16]) -> u64 {
+    let one = std.simd.f64x4.splat(1.0)
+    let zero = std.simd.f64x4.splat(0.0)
+    let normal = std.simd.f64x4.splat(std.f64.from_bits(1 << 52))
+    let stop = std.num.min(first + 32, s.size)
+    let q = out.p
+    let least = [one; 4]
+    for r in first..stop {
+        let xs = across(v, s, r)
+        for k in 0..4 {
+            q[k] = q[k] * xs[k]
+            least[k] = std.simd.f64x4.min(std.simd.f64x4.abs(q[k]), least[k])
+        }
+    }
+    for k in 0..4 {
+        let fine = ((least[k] >= normal) & (q[k] - q[k] == zero)) | (out.small[k] == zero)
+        let from = out.p[k].to_array()
+        out.p[k] = q[k]
+        if std.simd.boolx4.all(fine) { continue }
+        let keep = std.simd.boolx4.to_array(fine)
+        let to = q[k].to_array()
+        for l in 0..4 {
+            if keep[l] { continue }
+            let c = 4 * k + l
+            let r = Row { data: v.data, base: s.at[c] + s.stride * first.to_i64(), step: s.stride }
+            let part = row_product(r, stop - first, Scaled { mantissa: from[l], exponent: 0 })
+            to[l] = part.mantissa
+            total[c] += part.exponent
+        }
+        out.p[k] = std.simd.f64x4.from_array(to)
+        let _ = settle(mut out, k)
+    }
+    stop
+}
+
+// The same product for 16 groups. Some rows are multiplied as they are, until one of the products gets small or large.
+// Then all of them are split.
+priv fn sixteen_products<T: Element + Copy + std.Storable>(v: View<T>, s: Sixteen) -> [f64; 16] {
+    let now = sixteen_ones()
+    let total = [0i64; 16]
+    let bits = [std.simd.u64x4.splat(0); 4]
+    let splits: i64 = 0
+    let i: u64 = 0
+    while i < s.size {
+        if Element.size<T>() == 4 {
+            i = single_rows(v, s, i, mut now)
+        } else {
+            i = double_rows(v, s, i, mut now, mut total)
+            if !must_split(now.p, now.small, now.large) { continue }
         }
         for k in 0..4 {
-            let (m, e) = split_four(q[k])
-            p[k] = m
+            let settled = settle(mut now, k)
+            let (m, e) = split_four(now.p[k], settled)
+            now.p[k] = m
             bits[k] = std.simd.u64x4.wrapping_add(bits[k], e)
         }
-        parts += 1
-        i = stop
+        splits += 1
     }
     let out = [0.0f64; 16]
     for c in 0..16 {
-        let e = std.simd.u64x4.to_array(bits[c / 4])[c % 4].to_i64() - 1023 * parts
-        out[c] = unscaled(Scaled { mantissa: lane(p, c), exponent: total[c] + e })
+        let e = std.simd.u64x4.to_array(bits[c / 4])[c % 4].to_i64() - (1023 + 64) * splits
+        out[c] = unscaled(Scaled { mantissa: lane(now.p, c), exponent: total[c] + e })
     }
     out
 }

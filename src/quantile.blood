@@ -9,11 +9,18 @@ priv fn between(a: f64, b: f64, t: f64) -> f64 {
     if t < 0.5 { a + gap * t } else { b - gap * (1.0 - t) }
 }
 
-// Copies the group to xs, which has its size, and sorts it there.
-priv fn group_quantile<T: Element + Copy + std.Storable>(v: View<T>, s: Series, q: f64, mut xs: Vec<f64>) -> f64 {
-    for i in 0..s.size { xs[i] = sample(v, s, i) }
-    std.slice.sort_f64(mut xs.view_of_mut())
-    let last = s.size - 1
+// Copies the group to xs, which has its size, and sorts it there. `skip` leaves NaN out.
+priv fn group_quantile<T: Element + Copy + std.Storable>(v: View<T>, s: Series, q: f64, skip: bool, mut xs: Vec<f64>) -> f64 {
+    let count: u64 = 0
+    for i in 0..s.size {
+        let x = sample(v, s, i)
+        xs[count] = x
+        // The next value takes the place of a NaN.
+        if !(skip && x.is_nan()) { count += 1 }
+    }
+    if count == 0 { return std.f64.NAN }
+    std.slice.sort_f64(mut xs[0..count])
+    let last = count - 1
     // NaN sorts after every number.
     if xs[last].is_nan() { return std.f64.NAN }
     let position = q * last.to_f64()
@@ -27,6 +34,24 @@ priv fn require_fraction(q: f64) fails { Error } {
     if !(q >= 0.0 && q <= 1.0) { fail .InvalidBounds }
 }
 
+priv fn whole_quantile<T: Element + Copy + std.Storable>(v: View<T>, q: f64, skip: bool) -> T fails { Error } {
+    require_fraction(q)?
+    if v.is_empty() { fail .EmptyReduction }
+    let xs = Vec.filled(v.len(), 0.0f64)
+    Element.narrow<T>(group_quantile(v, whole(v), q, skip, mut xs))
+}
+
+priv fn each_quantile<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, q: f64, dims: Dimensions, skip: bool) -> Tensor<T> fails { Error } {
+    require_fraction(q)?
+    let g = groups(v, axis, dims)?
+    if g.size == 0 && g.count != 0 { fail .EmptyReduction }
+    let data = Vec.with_capacity<T>(g.count)
+    // Without groups their size can be anything, even more than fits in memory.
+    let xs = Vec.filled(if g.count == 0 { 0 } else { g.size }, 0.0f64)
+    for i in 0..g.count { data.push(Element.narrow<T>(group_quantile(v, group_at(g, v, i), q, skip, mut xs))) }
+    Tensor { data, dims: g.shape }
+}
+
 /// The middle value, or the mean of the two middle ones. The same as quantile(0.5).
 pub fn View.median<T: Element + Copy + std.Storable>(v: View<T>) -> T fails { Error } {
     v.quantile(0.5)?
@@ -34,20 +59,25 @@ pub fn View.median<T: Element + Copy + std.Storable>(v: View<T>) -> T fails { Er
 
 /// The value below which a fraction q of all values lies, from 0 (smallest) to 1 (largest). Interpolates between neighbours, as NumPy does by default. NaN propagates.
 pub fn View.quantile<T: Element + Copy + std.Storable>(v: View<T>, q: f64) -> T fails { Error } {
-    require_fraction(q)?
-    if v.is_empty() { fail .EmptyReduction }
-    let xs = Vec.filled(v.len(), 0.0f64)
-    Element.narrow<T>(group_quantile(v, whole(v), q, mut xs))
+    whole_quantile(v, q, false)?
 }
 
 /// The quantile of each group along the axis. A NaN affects only its own group.
 pub fn View.quantile_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, q: f64, dims: Dimensions = .Drop) -> Tensor<T> fails { Error } {
-    require_fraction(q)?
-    let g = groups(v, axis, dims)?
-    if g.size == 0 && g.count != 0 { fail .EmptyReduction }
-    let data = Vec.with_capacity<T>(g.count)
-    // Without groups their size can be anything, even more than fits in memory.
-    let xs = Vec.filled(if g.count == 0 { 0 } else { g.size }, 0.0f64)
-    for i in 0..g.count { data.push(Element.narrow<T>(group_quantile(v, group_at(g, v, i), q, mut xs))) }
-    Tensor { data, dims: g.shape }
+    each_quantile(v, axis, q, dims, false)?
+}
+
+/// Like median, but leaves NaN out. If every value is NaN, the result is NaN.
+pub fn View.nan_median<T: Element + Copy + std.Storable>(v: View<T>) -> T fails { Error } {
+    v.nan_quantile(0.5)?
+}
+
+/// Like quantile, but leaves NaN out. If every value is NaN, the result is NaN.
+pub fn View.nan_quantile<T: Element + Copy + std.Storable>(v: View<T>, q: f64) -> T fails { Error } {
+    whole_quantile(v, q, true)?
+}
+
+/// Like quantile_axis, but leaves NaN out. A group where every value is NaN gives NaN.
+pub fn View.nan_quantile_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, q: f64, dims: Dimensions = .Drop) -> Tensor<T> fails { Error } {
+    each_quantile(v, axis, q, dims, true)?
 }

@@ -51,7 +51,9 @@
 - New: `nan_sum`, `nan_reduce`, `nan_variance` and `nan_stddev` leave NaN out, like `np.nansum`, `np.nanmean`, `np.nanmin`, `np.nanmax`, `np.nanvar` and `np.nanstd`.
   The last three also work along an axis, as `nan_reduce_axis`, `nan_variance_axis` and `nan_stddev_axis`. Without NaN they give the bits of the functions
   without `nan_`. See [the API](docs/API.md#without-nan).
+- New: `nan_median`, `nan_quantile` and `nan_quantile_axis`, like `np.nanmedian` and `np.nanquantile`. Infinities count as ordinary values.
 - New: `product` and `product_axis`, like `np.prod`. Only the result can overflow or underflow, not a step before it.
+  On an Apple M4, products of the columns of 1024 × 1024 values take at most twice NumPy's time.
 - New: `any_axis`, `all_axis` and `count_true_axis` for masks.
 
 ## v0.5.1 · Faster math

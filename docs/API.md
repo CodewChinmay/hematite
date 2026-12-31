@@ -320,8 +320,10 @@ Put `nan_` before the name to leave NaN out. The arguments stay the same.
 | `v.nan_reduce(op)?`, `v.nan_reduce_axis(axis, op, dims)?` | `reduce`, `reduce_axis` |
 | `v.nan_variance(ddof)?`, `v.nan_stddev(ddof)?` | `variance`, `stddev` |
 | `v.nan_variance_axis(axis, ddof, dims)?`, `v.nan_stddev_axis(axis, ddof, dims)?` | `variance_axis`, `stddev_axis` |
+| `v.nan_median()?`, `v.nan_quantile(q)?` | `median`, `quantile` |
+| `v.nan_quantile_axis(axis, q, dims)?` | `quantile_axis` |
 
-- **Nothing but NaN.** A sum is +0. A mean, minimum, maximum, variance or standard deviation is NaN. This is not an error, so one empty column does not
+- **Nothing but NaN.** A sum is +0. A mean, minimum, maximum, variance, standard deviation or quantile is NaN. This is not an error, so one empty column does not
   hide the results of the others. NumPy gives the same numbers, with a warning for all but the sum.
 - **Empty groups** follow the function without `nan_`: a sum is +0, and the others return `.EmptyReduction`.
 - **The divisor** is the count of numbers in the group minus `ddof`. If that is zero or less, the result is NaN. If `ddof` is not smaller than the group itself,
@@ -330,7 +332,7 @@ Put `nan_` before the name to leave NaN out. The arguments stay the same.
 - **Bits.** Without a NaN in the array, every result has the bits of the function without `nan_`. With NaN, each group along an axis has the bits that
   `reduce_axis`, `variance_axis` or `stddev_axis` give for the numbers that remain, in both types. Over a whole array a NaN keeps its place in the lanes, so
   `nan_sum()` has the bits of `sum()` after each NaN became zero. This can differ in the last digit from `sum()` over the numbers that remain. The same
-  holds for the whole mean, variance and standard deviation.
+  holds for the whole mean, variance and standard deviation. A quantile always has the bits that `quantile` gives for the numbers that remain.
 
 ### Products
 
@@ -409,7 +411,7 @@ and from `variance_axis` or `stddev_axis` over the same values. If the squares o
 
 A quantile between two values is interpolated, with the default method of `np.quantile`. For n values, `q` stands for position
 q × (n − 1) in sorted order. Groups are copied and sorted in f64, so the input never changes and an f32 result is rounded once. A group with a NaN gives
-NaN. Infinities are ordinary values: a point
+NaN, unless you use the functions [without NaN](#without-nan). Infinities are ordinary values: a point
 between a number and an infinity gives that infinity, and one between −∞ and +∞ gives NaN. A `q` outside 0 to 1, or NaN, returns `.InvalidBounds`, and no
 values at all is `.EmptyReduction`.
 

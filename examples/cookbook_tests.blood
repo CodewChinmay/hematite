@@ -123,9 +123,8 @@ test "read and write a table as text" {
 
 test "median without missing values" {
     let x = hematite.Tensor.from_vec<f64>([2, 2], [3.0, std.f64.NAN, 1.0, 8.0])?
-    assert x.view().select_where(x.view().is_finite())?.view().median()? == 3.0
-    let column = x.view().select(1, 1)?
-    assert column.select_where(column.is_finite())?.view().median()? == 8.0
+    assert x.view().nan_median()? == 3.0
+    assert x.view().nan_quantile_axis(0, 0.5)?.as_slice() == [2.0, 8.0]
 }
 
 test "exchange a NumPy file" {
