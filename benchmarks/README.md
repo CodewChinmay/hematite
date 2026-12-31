@@ -24,6 +24,17 @@ python3 benchmarks/pull_request.py --base origin/main --head HEAD
 
 This compares commits, so commit your work first. [The log](../docs/ENGINEERING.md) has the measurements behind the limit.
 
+## Linux on ARM
+
+First run on the hosted `ubuntu-24.04-arm` machine, on 2026-12-31 at
+[b37c7f3](https://github.com/desboisGIT/hematite/commit/b37c7f359172432d29b4e9036f3a3de31c78b856), one thread, OpenBLAS
+([raw samples](results/ci-linux-arm.json)). The machine is shared and does not name its processor. Medians against NumPy at n = 1024:
+
+- **Close to NumPy:** adding, adding a row and adding reversed arrays took 0.92 to 1.02 of its time, and `exp` 0.91.
+- **Slower:** the standard deviation by column took 5.3 times as long, column sums 6.7 times, a full sum 9.6 times, and a sum of a
+  transposed array 10.8 times. Hematite's sums are compensated, which costs time on every machine. The cost is larger here.
+- **Matrix products** with OpenBLAS took 0.99 of NumPy's time at n = 128 and 1.10 at n = 512.
+
 ## v0.4.0
 
 Measured on an Apple M4 on 2026-12-31 at [1dea289](https://github.com/desboisGIT/hematite/commit/1dea289a2377ddbe9d8ae6bd2406b2ba3bbd4c39), one thread.
