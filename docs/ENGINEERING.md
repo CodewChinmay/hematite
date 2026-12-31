@@ -1556,3 +1556,9 @@ on one of the two larger sizes. The v0.6 goal is that none does without a docume
 - `maximum` (21), `max` (26) and `abs` (19) handle one value at a time. NumPy uses SIMD for them.
 - Sums and standard deviations (6 to 8) are compensated. NumPy's are not.
 - At 8 × 8 most functions are close to NumPy or faster, because a NumPy call has a fixed cost.
+
+### Against raw Blood
+
+The picture in the README now shows how many times as fast v0.5.1 is as NumPy and as a plain Blood loop. `benchmarks/functions.blood` has the loops.
+In f64 they take 2.0 to 2.4 times as long as Hematite. In f32, `sin` and `cos` take 1.5 times as long. In v0.5.0 `log`, `sin` and `cos` were slower than such a
+loop, so a comparison with raw Blood belongs in the tests of speed for every kernel.
