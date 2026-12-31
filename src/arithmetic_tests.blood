@@ -392,14 +392,27 @@ test "scale and shift keep reversed and negative-stride order" {
     assert every_other.shift(1.0)?.into_vec() == [6.0, 4.0, 2.0]
 }
 
-// The result in blocks against one row over the whole array, at the ends of blocks and vectors.
-priv fn check_blocks<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+// One value at a time, in the element type.
+priv fn one_result<T: Element + Copy + std.Storable>(x: T, op: Binary, y: T) -> f64 {
+    match (Element.values<T>([x]), Element.values<T>([y])) {
+        (.Double(a), .Double(b)) => element_f64(a[0], op, b[0]),
+        (.Single(a), .Single(b)) => element_f32(a[0], op, b[0]).to_f64(),
+        _ => 0.0,
+    }
+}
+
+// New results against one row over the whole array and one value at a time, at every length around 16 and some long ones.
+priv fn check_new<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
     let special = [0.0f64, -0.0, std.f64.NAN, std.f64.INFINITY, std.f64.NEG_INFINITY, 1e300, 1e-300]
-    for n in [0u64, 1, 1023, 1024, 1025, 2048, 2049 + t.pick(1100), t.pick(70)] {
+    for pick in 0..53u64 {
+        let n = if pick < 50 { pick } else { 50 + t.pick(3000) }
         let rng = std.rand.seeded(t.pick(1000000))
         let a = Tensor.normal<T>([n + 3], mut rng)?
         let b = Tensor.normal<T>([n + 3], mut rng)?
-        for k in 0..n / 9 { a.data[t.pick(n + 3)] = Element.narrow<T>(special[k % special.len()]) }
+        for _ in 0..n / 5 {
+            a.data[t.pick(n + 3)] = Element.narrow<T>(special[t.pick(special.len())])
+            b.data[t.pick(n + 3)] = Element.narrow<T>(special[t.pick(special.len())])
+        }
         let part = Slice { start: .Some(2), stop: .Some(-1) }
         let x = a.view().slice(0, part)?
         let y = b.view().slice(0, part)?
@@ -413,14 +426,18 @@ priv fn check_blocks<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { 
                 let got = combine(x, op, z)?
                 assert got.shape() == [n]
                 assert apply_bytes(got.as_slice()) == apply_bytes(want.as_slice())
+                for i in 0..n {
+                    let right = if other == 0 { flat(y, i) } else { flat(one, 0) }
+                    assert Element.wide<T>(got.as_slice()[i]).to_bits() == one_result(flat(x, i), op, right).to_bits()
+                }
             }
         }
     }
 }
 
-test "new results have the bits of one row at every block edge" (seed: u64, mut t: std.Tape) {
-    check_blocks<f64>(mut t)?
-    check_blocks<f32>(mut t)?
+test "new results have the bits of one row and of one value at a time" (seed: u64, mut t: std.Tape) {
+    check_new<f64>(mut t)?
+    check_new<f32>(mut t)?
 }
 
 test "one number beside an array keeps the larger rank" {
