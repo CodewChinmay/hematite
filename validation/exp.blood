@@ -1,0 +1,24 @@
+// Check every result against Blood. Send a uniform subsample to Decimal.
+namespace validation.exp
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow, hematite.Error } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let count = std.num.parse_u64(args[0])?
+        let rng = std.rand.seeded(41)
+        for (lo, hi) in [(-745.0f64, -708.0f64), (-708.0, -1.0), (-1.0, 1.0), (1.0, 708.0), (708.0, 710.0)] {
+            let xs = Vec.with_capacity<f64>(count)
+            for i in 0..count { xs.push(lo + (hi - lo) * rng.unit()) }
+            let v = hematite.View.from_slice<f64>([count], xs)?
+            let ys = v.exp()
+            for i in 0..count {
+                let x = xs[i]
+                let a = ys.as_slice()[i].to_bits()
+                let b = x.exp().to_bits()
+                assert a <= b + 1 && b <= a + 1
+                if x.abs() > 708.0 { assert a == b }
+                if i % 100 == 0 { std.sys.Stdio.write_out("${x.to_bits()} $a $b\n")? }
+            }
+        }
+    }
+}
