@@ -220,6 +220,39 @@ supported. Anything else returns `.UnsupportedNpy`, and damaged input returns
 including NaN payloads. No Python objects are ever decoded. From NumPy,
 save with `np.save(path, np.ascontiguousarray(x, dtype="<f8"))`.
 
+## Safetensors files
+
+`to_safetensors(weights)?` turns the weights of [a model](#training-a-model) into the bytes of one file, and
+`from_safetensors<f32>(bytes)?` reads them back. Python's `safetensors` package reads and writes the same files. This saves a
+model and loads it again:
+
+```blood
+namespace demo
+
+pub fn main() fails { std.sys.IoError, hematite.Error } {
+    provide { std.sys.Host } {
+        let weights: Vec<hematite.NamedTensor<f32>> = [
+            hematite.NamedTensor { name: "slope", value: hematite.Tensor.ones<f32>([2, 3])? }
+            hematite.NamedTensor { name: "offset", value: hematite.Tensor.zeros<f32>([3])? }
+        ]
+        std.sys.Fs.write("model.safetensors", hematite.to_safetensors(weights)?)?
+        let loaded = hematite.from_safetensors<f32>(std.sys.Fs.read("model.safetensors")?)?
+        for w in loaded { std.sys.Stdio.write_out("${w.name}: ${w.value.len()} values\n")? }
+    }
+}
+```
+
+- **Order.** Tensors are written in the order of the list and returned in the order in which the header names them, so your own files keep
+  their order. Python's package sorts tensors by name. Compare names before you give its files to a graph or an optimizer.
+- **Element types.** f32 and f64. One tensor of another type gives `.UnsupportedSafetensors`, also when it is f64 and you asked for f32. Read the
+  file in its own type and use `convert`.
+- **Names.** Any text, but no name twice, and not `__metadata__`. Writing such a list gives `.InvalidSafetensors`.
+- **Metadata.** `__metadata__` may hold text for people or other programs. It is checked and skipped, and never written.
+- **Bits.** Every bit is preserved, including NaN payloads. Scalars and empty tensors are fine.
+- **Damaged files.** The whole header is checked before memory is allocated for values. Every byte must belong to exactly one tensor, and every size must
+  fit its shape. Otherwise you get `.InvalidSafetensors`, or `.ShapeOverflow` for an impossible shape.
+- **Limits.** A header of up to 100 MB, like Python's package, and 64 axes. Beyond them you get `.UnsupportedSafetensors`.
+
 ## Matrix products
 
 `x.matmul(y)?` allocates the result. `x.matmul_into(y, mut out)?`
@@ -467,6 +500,7 @@ A project that also uses its `linalg` package directly must pick the same versio
 | `.InvalidBounds` | NaN or reversed bounds in `clip`, a nonfinite end in `linspace`, a negative or NaN tolerance, or an optimizer setting outside its range |
 | `.DegreesOfFreedom` | Too few samples for the requested `ddof` |
 | `.InvalidNpy`, `.UnsupportedNpy` | Damaged NumPy data, or a valid format this version does not read |
+| `.InvalidSafetensors`, `.UnsupportedSafetensors` | A damaged safetensors file or names that it cannot hold, or an element type, rank or header size that this version does not read |
 
 The [views example](../examples/views.blood) handles a shape failure with
 `try` and verifies that the output is intact. For BLAS argument errors,

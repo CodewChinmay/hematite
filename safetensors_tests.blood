@@ -1,0 +1,241 @@
+namespace hematite
+
+// Correct framing around any header text and `values` bytes of data.
+priv fn framed(header: str, values: u64) -> Vec<u8> {
+    let out: Vec<u8> = [0, 0, 0, 0, 0, 0, 0, 0]
+    out.push_str(header)
+    out.put_u64_le(0, header.len())
+    for i in 0..values { out.push((i % 251).to_u8()) }
+    out
+}
+
+priv fn header_error(header: str, values: u64) -> Error fails { Error } {
+    match try from_safetensors<f64>(framed(header, values)) {
+        .Err(e) => e,
+        .Ok(_) => fail .UnknownNode,
+    }
+}
+
+priv fn weights_of<T: Element + Copy + std.Storable>() -> Vec<NamedTensor<T>> fails { Error } {
+    [
+        NamedTensor { name: "conv.weight", value: Tensor.iota<T>([2, 3])? }
+        NamedTensor { name: "a \"b\" \\ é \n 😀", value: Tensor.scalar<T>(Element.narrow<T>(-0.0)) }
+        NamedTensor { name: "", value: Tensor.zeros<T>([2, 0, 3])? }
+        NamedTensor { name: "bias", value: Tensor.iota<T>([3])? }
+    ]
+}
+
+test "safetensors keep names, order, shapes and every bit" {
+    let quiet = std.f64.from_bits(0x7ff8_1234_5678_4321)
+    let signaling = std.f64.from_bits(0xfff0_0000_0000_0001)
+    let weights = weights_of<f64>()?
+    weights[3].value = Tensor.from_vec<f64>([2, 2], [quiet, signaling, std.f64.INFINITY, -0.0])?
+    let raw = to_safetensors(weights)?
+    assert (8 + std.bytes.load_u64_le(raw, 0)) % 8 == 0
+    let read = from_safetensors<f64>(raw)?
+    assert read.len() == weights.len()
+    for k in 0..read.len() {
+        assert read[k].name == weights[k].name
+        assert read[k].value.shape() == weights[k].value.shape()
+        let a = read[k].value.as_slice()
+        let b = weights[k].value.as_slice()
+        for i in 0..b.len() { assert a[i].to_bits() == b[i].to_bits() }
+    }
+    let nan = std.f32.from_bits(0xffa0_1234)
+    let single = to_safetensors([NamedTensor { name: "x", value: Tensor.from_vec<f32>([1], [nan])? }])?
+    assert from_safetensors<f32>(single)?[0].value.as_slice()[0].to_bits() == 0xffa0_1234
+    assert from_safetensors<f32>(to_safetensors<f32>([])?)?.len() == 0
+}
+
+test "safetensors have the documented bytes" {
+    let raw = to_safetensors([NamedTensor { name: "w", value: Tensor.from_vec<f32>([1, 1], [1.0])? }])?
+    let header = "{\"w\":{\"dtype\":\"F32\",\"shape\":[1,1],\"data_offsets\":[0,4]}}"
+    assert header.len() % 8 == 0
+    let want: Vec<u8> = [header.len().to_u8(), 0, 0, 0, 0, 0, 0, 0]
+    want.push_str(header)
+    for b in [0u8, 0, 128, 63] { want.push(b) }
+    assert raw == want
+}
+
+test "safetensors read other key orders, escapes, metadata and unordered or unaligned data" {
+    let file = framed("{ \"b\\u00e9\\ud83d\\ude00\" : {\"data_offsets\":[8,16],\"shape\":[],\"dtype\":\"F64\"},\"__metadata__\":{\"format\":\"pt\",\"\":\"\"},\"e\":{\"dtype\":\"F64\",\"shape\":[0,5],\"data_offsets\":[8,8]},\"a\":{\"dtype\":\"F\\u00364\",\"shape\":[1],\"data_offsets\":[0,8]}} \n", 16)
+    let read = from_safetensors<f64>(file)?
+    assert read.len() == 3
+    assert read[0].name == "bé😀" && read[1].name == "e" && read[2].name == "a"
+    assert read[0].value.rank() == 0 && read[1].value.shape().to_vec() == [0, 5]
+    let end = file.len()
+    assert read[0].value.as_slice()[0].to_bits() == std.bytes.load_u64_le(file, end - 8)
+    assert read[2].value.as_slice()[0].to_bits() == std.bytes.load_u64_le(file, end - 16)
+    assert from_safetensors<f64>(framed("{}", 0))?.len() == 0
+}
+
+test "safetensors refuse offsets that overlap, leave holes, go backwards or miss the end" {
+    // Offsets of two tensors with one value each, in a file with 16 bytes of values.
+    let cases = [
+        ("0,8", "0,8"), ("0,8", "4,12"), ("0,8", "9,17"), ("1,9", "9,17"), ("8,16", "8,16"), ("0,8", "16,8"), ("0,8", "8,0"), ("8,0", "8,16"), ("0,8", "8,15")
+        ("0,8", "8,24"), ("0,8", "16,24"), ("0,16", "16,16"), ("0,8", "18446744073709551608,18446744073709551615")
+        ("0,8", "18446744073709551608,0"), ("0,8", "8"), ("0,8", "8,16,16"), ("0,8", ""), ("0,8", "8,-16"), ("0,8", "8,16.0"), ("0,8", "8,1.6e1")
+        ("0,8", "8,18446744073709551616"), ("0,8", "8,\"16\""), ("0,8", "8,null"), ("0,8", "08,16"), ("0,8", "8,16,")
+    ]
+    for c in cases {
+        let (a, b) = c
+        let header = "{\"a\":{\"dtype\":\"F64\",\"shape\":[1],\"data_offsets\":[$a]},\"b\":{\"dtype\":\"F64\",\"shape\":[1],\"data_offsets\":[$b]}}"
+        assert header_error(header, 16)? == .InvalidSafetensors
+    }
+    let good = "{\"a\":{\"dtype\":\"F64\",\"shape\":[1],\"data_offsets\":[0,8]},\"b\":{\"dtype\":\"F64\",\"shape\":[1],\"data_offsets\":[8,16]}}"
+    assert from_safetensors<f64>(framed(good, 16))?.len() == 2
+    for n in [0u64, 8, 15, 17, 24] { assert header_error(good, n)? == .InvalidSafetensors }
+    // An empty tensor inside another one, and data that no tensor owns.
+    let inside = "{\"a\":{\"dtype\":\"F64\",\"shape\":[2],\"data_offsets\":[0,16]},\"b\":{\"dtype\":\"F64\",\"shape\":[0],\"data_offsets\":[8,8]}}"
+    assert header_error(inside, 16)? == .InvalidSafetensors
+    assert header_error("{}", 1)? == .InvalidSafetensors
+}
+
+test "safetensors refuse sizes that do not fit the shape, before memory is allocated" {
+    for shape in ["2", "0", "1,2", "-1", "1.0", "1,", "01", "[1]", "null", "18446744073709551616"] {
+        assert header_error("{\"a\":{\"dtype\":\"F64\",\"shape\":[$shape],\"data_offsets\":[0,8]}}", 8)? == .InvalidSafetensors
+    }
+    for shape in ["18446744073709551615", "4294967296,4294967296", "0,4294967296,4294967296", "2305843009213693952,8"] {
+        assert header_error("{\"a\":{\"dtype\":\"F64\",\"shape\":[$shape],\"data_offsets\":[0,8]}}", 8)? == .ShapeOverflow
+    }
+    // A legal shape that would need nearly 8 EiB, with matching offsets.
+    let n = std.i64.MAX.to_u64() / 8
+    let bytes = n * 8
+    assert header_error("{\"a\":{\"dtype\":\"F64\",\"shape\":[$n],\"data_offsets\":[0,$bytes]}}", 8)? == .InvalidSafetensors
+    let ones = "1"
+    for _ in 1..64 { ones = "$ones,1" }
+    assert from_safetensors<f64>(framed("{\"a\":{\"dtype\":\"F64\",\"shape\":[$ones],\"data_offsets\":[0,8]}}", 8))?[0].value.rank() == 64
+    assert header_error("{\"a\":{\"dtype\":\"F64\",\"shape\":[$ones,1],\"data_offsets\":[0,8]}}", 8)? == .UnsupportedSafetensors
+}
+
+test "safetensors refuse a header length that is not possible" {
+    let raw = to_safetensors(weights_of<f64>()?)?
+    let length = std.bytes.load_u64_le(raw, 0)
+    for n in [0u64, 1, length - 8, length + 8, raw.len() - 8, raw.len() - 7, 99_999_999u64, 100_000_000] {
+        raw.put_u64_le(0, n)
+        assert (try from_safetensors<f64>(raw)) is .Err(.InvalidSafetensors)
+    }
+    for n in [100_000_001u64, std.i64.MAX.to_u64(), std.u64.MAX - 7, std.u64.MAX] {
+        raw.put_u64_le(0, n)
+        assert (try from_safetensors<f64>(raw)) is .Err(.UnsupportedSafetensors)
+    }
+    raw.put_u64_le(0, length)
+    for i in 0..raw.len() { assert (try from_safetensors<f64>(raw.view_of()[0..i])) is .Err(.InvalidSafetensors) }
+    raw.push(0)
+    assert (try from_safetensors<f64>(raw)) is .Err(.InvalidSafetensors)
+}
+
+test "safetensors refuse repeated names, other fields and text that is not the documented JSON" {
+    let one = "{\"dtype\":\"F64\",\"shape\":[0],\"data_offsets\":[0,0]}"
+    assert from_safetensors<f64>(framed("{\"a\":$one,\"b\":$one}", 0))?.len() == 2
+    let deep = "["
+    for _ in 0..12 { deep = "$deep$deep" }
+    let bad = [
+        "{\"a\":$one,\"a\":$one}", "{\"a\":$one,\"b\":$one,\"\\u0061\":$one}", "{\"a\":$one,}", "{\"a\":$one", "{\"a\":$one}}", "{\"a\":$one}{}"
+        " {\"a\":$one}", "[\"a\",$one]", "", "null", "{", "{\"a\":1}", "{\"a\":null}", "{\"a\":[]}", "{\"a\":{}}", "{a:$one}", "{'a':$one}"
+        "{\"\\ud800\":$one}", "{\"\\udc00\\ud800\":$one}", "{\"\\x41\":$one}", "{\"a\nb\":$one}", "{\"a\\u00\":$one}", "{\"a"
+        "{\"a\":{\"dtype\":\"F64\",\"dtype\":\"F64\",\"shape\":[0],\"data_offsets\":[0,0]}}"
+        "{\"a\":{\"dtype\":\"F64\",\"shape\":[0],\"shape\":[0],\"data_offsets\":[0,0]}}"
+        "{\"a\":{\"dtype\":\"F64\",\"shape\":[0],\"data_offsets\":[0,0],\"data_offsets\":[0,0]}}"
+        "{\"a\":{\"dtype\":\"F64\",\"shape\":[0],\"data_offsets\":[0,0],\"other\":1}}"
+        "{\"a\":{\"shape\":[0],\"data_offsets\":[0,0]}}", "{\"a\":{\"dtype\":\"F64\",\"data_offsets\":[0,0]}}", "{\"a\":{\"dtype\":\"F64\",\"shape\":[0]}}"
+        "{\"a\":{\"dtype\":64,\"shape\":[0],\"data_offsets\":[0,0]}}", "{\"a\":{\"dtype\":\"F64\",\"shape\":0,\"data_offsets\":[0,0]}}"
+        "{\"__metadata__\":{\"a\":1}}", "{\"__metadata__\":{\"a\":{}}}", "{\"__metadata__\":[]}", "{\"__metadata__\":null}", "{\"__metadata__\":{},\"__metadata__\":{}}"
+        "{\"__metadata__\":{\"a\":\"\",\"b\":\"\",\"a\":\"\"}}", "{\"__metadata__\":$one}"
+        "{\"a\":$deep", "{\"__metadata__\":$deep", "{\"a\":{\"dtype\":\"F64\",\"shape\":$deep"
+    ]
+    for header in bad { assert header_error(header, 0)? == .InvalidSafetensors }
+    let broken = framed("{\"a\":$one}", 0)
+    broken[10] = 255
+    assert (try from_safetensors<f64>(broken)) is .Err(.InvalidSafetensors)
+}
+
+test "safetensors refuse other element types and names that a file cannot hold" {
+    assert (try from_safetensors<f32>(to_safetensors(weights_of<f64>()?)?)) is .Err(.UnsupportedSafetensors)
+    assert (try from_safetensors<f64>(to_safetensors(weights_of<f32>()?)?)) is .Err(.UnsupportedSafetensors)
+    for kind in ["F16", "BF16", "I64", "BOOL", "f64", "F64 ", ""] {
+        assert header_error("{\"a\":{\"dtype\":\"$kind\",\"shape\":[0],\"data_offsets\":[0,0]}}", 0)? == .UnsupportedSafetensors
+    }
+    let weights = weights_of<f32>()?
+    weights[3].name = "conv.weight"
+    assert (try to_safetensors(weights)) is .Err(.InvalidSafetensors)
+    weights[3].name = "__metadata__"
+    assert (try to_safetensors(weights)) is .Err(.InvalidSafetensors)
+    let shape: Vec<u64> = Vec.filled(65, 1)
+    assert (try to_safetensors([NamedTensor { name: "a", value: Tensor.zeros<f32>(shape)? }])) is .Err(.UnsupportedSafetensors)
+}
+
+// A file that is read must survive another round without a change.
+priv fn check_safetensors<T: Element + Copy + std.Storable>(bytes: [u8]) -> bool fails { Error } {
+    let read = match try from_safetensors<T>(bytes) {
+        .Err(e) => {
+            assert e == .InvalidSafetensors || e == .UnsupportedSafetensors || e == .ShapeOverflow
+            return false
+        },
+        .Ok(list) => list,
+    }
+    let raw = to_safetensors(read)?
+    let again = from_safetensors<T>(raw)?
+    assert again.len() == read.len()
+    for k in 0..read.len() {
+        assert again[k].name == read[k].name
+        assert again[k].value.shape() == read[k].value.shape()
+    }
+    // Compares the bits of all values.
+    assert to_safetensors(again)? == raw
+    true
+}
+
+priv fn damage_safetensors<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    let weights = weights_of<T>()?
+    weights[0].value = Tensor.iota<T>([1 + t.pick(4), 1 + t.pick(5)])?
+    let raw = to_safetensors(weights)?
+    let end = 8 + std.bytes.load_u64_le(raw, 0)
+    let _ = check_safetensors<T>(t.bytes(256))?
+    let _ = check_safetensors<T>(damage_file(raw, mut t))?
+
+    // Keep the framing intact so damage reaches the header parser.
+    let header = damage_file(raw.view_of()[8..end], mut t)
+    let file: Vec<u8> = [0, 0, 0, 0, 0, 0, 0, 0]
+    for b in header { file.push(b) }
+    for i in end..raw.len() { file.push(raw[i]) }
+    file.put_u64_le(0, header.len())
+    let _ = check_safetensors<T>(file)?
+
+    // One changed digit in the numbers.
+    let digit = raw.clone()
+    let at = 8 + t.pick(end - 8)
+    while at < end && (digit[at] < 48 || digit[at] > 57) { at += 1 }
+    if at < end { digit[at] = 48 + t.pick(10).to_u8() }
+    let _ = check_safetensors<T>(digit)?
+
+    // Any payload bits are legal, including NaNs and signed zero.
+    for i in end..raw.len() { raw[i] = t.pick(256).to_u8() }
+    assert check_safetensors<T>(raw)?
+}
+
+test "safetensors reader is total on damaged files" (seed: u64, mut t: std.Tape) {
+    damage_safetensors<f32>(mut t)?
+    damage_safetensors<f64>(mut t)?
+}
+
+// Text that ends inside a number, a string, an escape or a character, with a correct length in front of it.
+priv fn cut_header<T: Element + Copy + std.Storable>() fails { Error } {
+    let raw = to_safetensors(weights_of<T>()?)?
+    let end = 8 + std.bytes.load_u64_le(raw, 0)
+    while raw[end - 1] == 32 { end -= 1 }
+    for cut in 8..end {
+        for values in [0u64, raw.len() - end] {
+            let file: Vec<u8> = [0, 0, 0, 0, 0, 0, 0, 0]
+            for i in 8..cut { file.push(raw[i]) }
+            for i in 0..values { file.push(raw[end + i]) }
+            file.put_u64_le(0, cut - 8)
+            assert (try from_safetensors<T>(file)) is .Err(.InvalidSafetensors)
+        }
+    }
+}
+
+test "safetensors refuse a header that is cut at any byte" {
+    cut_header<f32>()?
+    cut_header<f64>()?
+}

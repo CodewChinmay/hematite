@@ -705,3 +705,25 @@ gradient descent, with a loss that uses `cholesky` and `solve`. The data is synt
 - **Deliberate faults.** 20: signs, missing factors, both bias corrections, the place of epsilon, a default, the step count, each check, and strides. The Blood
   tests caught all 20. The NumPy comparison caught the 9 that change its cases.
 - **Failed attempts.** Only compiler refusals in the tests: a duplicate helper name, untyped literals and a view that left its loop.
+
+## 2026-12-31 · Safetensors files
+
+`from_safetensors` and `to_safetensors` in [safetensors.blood](../safetensors.blood), for [issue 33](https://github.com/desboisGIT/hematite/issues/33).
+
+- **`std.json` reads the header.** Its pull reader keeps no tree, limits the depth and checks UTF-8 and escapes. A parser of our own would need all of
+  that again. Broken surrogate pairs are refused, as in the reference reader. No new dependency and no capability.
+- **Checks.** Names are sorted to find repeats, and tensors are sorted by offset. Each must start where the last one ended and have the size of
+  its shape, and the last must end with the file. Values get memory only after that.
+- **Order.** The returned list follows the header, and our files follow the list. Python's package sorts by element type and name.
+- **Stricter than the package.** A header must start with `{`, as the format says. Unknown fields, a null `__metadata__` and more than 64 axes are refused.
+- **Two new errors,** `InvalidSafetensors` and `UnsupportedSafetensors`. The NPY names would mislead. A whole file is refused when one tensor has
+  another type, because leaving a weight out silently is worse.
+- **Python's package, once.** safetensors 0.8.0, NumPy 2.6.0 and Python 3.15.2 on an Apple M4, in a temporary environment outside the repository. 100 files
+  with random bits, scalars, empty tensors and unusual names came back bit for bit through both. On 4,000 files with a damaged header, both gave the
+  same verdict except for one: the package accepted a space before `{`. No traps. CI uses a separate reader and writer in
+  [files.py](../validation/files.py).
+- **Time for 100 MB in memory,** best of 7 on the M4, two tensors: f32 writes in 13 ms and reads in 7 ms, f64 in 19 and 3 ms. The package takes 5 and
+  2 ms for f32. Disk time is not included.
+- **Deliberate faults.** 28 in a copy. The tests caught 26 at first. An end before its start was missed and has a test now. The last one, ignoring a third
+  offset, changes nothing, because the JSON reader then refuses the next field.
+- **Failed attempts.** Only compiler refusals: helper names that other files of the package already use, and `max` on a `u64`.

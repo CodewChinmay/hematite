@@ -8,6 +8,13 @@
   `torch.optim`. A refused step, such as one with a NaN gradient, changes nothing.
 - `NamedTensor`, a name and a tensor. A model is a list of them.
 - `Graph.inputs` and `Graph.values` pass a whole list of weights into a graph and their gradients out of it.
+- `from_safetensors` and `to_safetensors` read and write the weights of a model in f32 or f64. Python's `safetensors` package uses the
+  same files.
+- `hematite.Error` has two new variants: `InvalidSafetensors` and `UnsupportedSafetensors`.
+
+**Upgrading from v0.4.0**
+
+- If you `match` every variant of `hematite.Error`, add `InvalidSafetensors` and `UnsupportedSafetensors`.
 
 ## v0.4.0 · Automatic differentiation
 
