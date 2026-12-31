@@ -41,14 +41,14 @@ fn probe<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, x: [u64], 
 }
 
 // The input x, and for the maximum and then the mean: the values y, weights w for y, the slope of sum(w y) for x, weights u
-// for that slope, and the slope of sum(u dx) for w. With `holes`, some pixels are NaN.
-fn probe_pools<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, shape: [u64], size: u64, stride: u64, whole: bool, holes: bool, mut rng: std.rand.Rng) needs { blas.Blas } fails { hematite.Error, blas.Error } {
-    let plan = [size.to_f64(), stride.to_f64(), if whole { 1.0 } else { 0.0 }, if holes { 1.0 } else { 0.0 }]
+// for that slope, and the slope of sum(u dx) for w. One in `holes` pixels is NaN, or none for zero.
+fn probe_pools<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, shape: [u64], size: u64, stride: u64, whole: bool, holes: u64, mut rng: std.rand.Rng) needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let plan = [size.to_f64(), stride.to_f64(), if whole { 1.0 } else { 0.0 }, holes.to_f64()]
     put(mut out, hematite.View.from_slice<f64>([4], plan)?)?
     let x = draw<T>(shape, whole, mut rng)?
-    if holes {
+    if holes > 0 {
         let xs = x.as_slice().to_vec()
-        for i in 0..xs.len() { if rng.below(20) == 0 { xs[i] = hematite.Element.narrow<T>(std.f64.NAN) } }
+        for i in 0..xs.len() { if rng.below(holes) == 0 { xs[i] = hematite.Element.narrow<T>(std.f64.NAN) } }
         x = hematite.Tensor.from_vec<T>(shape, xs)?
     }
     put(mut out, x.view())?
@@ -98,12 +98,12 @@ pub fn main() fails { std.sys.IoError, hematite.Error, blas.Error } {
             let size = rng.below(4) + 1
             let shape = [rng.below(4), rng.below(4) + 1, size + rng.below(9), size + rng.below(9)]
             let stride = if round % 3 == 0 { size } else { rng.below(6) + 1 }
-            probe_pools<f64>(mut out, shape, size, stride, round % 2 == 0, round % 5 == 0, mut rng)?
-            probe_pools<f32>(mut out, shape, size, stride, round % 2 == 0, round % 5 == 0, mut rng)?
+            probe_pools<f64>(mut out, shape, size, stride, round % 2 == 0, if round % 5 == 0 { 20 } else { 0 }, mut rng)?
+            probe_pools<f32>(mut out, shape, size, stride, round % 2 == 0, if round % 5 == 0 { 20 } else { 0 }, mut rng)?
         }
         for whole in [true, false] {
-            probe_pools<f64>(mut out, [32, 16, 28, 28], 2, 2, whole, false, mut rng)?
-            probe_pools<f32>(mut out, [32, 16, 28, 28], 2, 2, whole, false, mut rng)?
+            probe_pools<f64>(mut out, [32, 16, 28, 28], 2, 2, whole, 0, mut rng)?
+            probe_pools<f32>(mut out, [32, 16, 28, 28], 2, 2, whole, 0, mut rng)?
         }
         std.sys.Stdio.write_out(out)?
     }

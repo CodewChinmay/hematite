@@ -166,7 +166,7 @@ test "pools of transposed, reversed and repeated views read the right pixels" {
 }
 
 // The error of a refused pool. `NotOneValue` stands for a call that was not refused.
-priv fn pool_error(x: View<f64>, size: u64, stride: Option<u64>, max: bool, graph: bool) -> Error fails { Error } {
+priv fn pool_error(x: View<f64>, size: u64, stride: Option<u64>, max: bool, graph: bool) -> Error {
     try {
         if graph {
             let g = Graph.new<f64>()
@@ -197,7 +197,7 @@ test "wrong ranks, sizes and strides of pools give typed errors" {
     for (shape, size, stride, want) in cases {
         let x = Tensor.zeros<f64>(shape)?
         for max in [true, false] {
-            for graph in [true, false] { assert pool_error(x.view(), size, stride, max, graph)? == want }
+            for graph in [true, false] { assert pool_error(x.view(), size, stride, max, graph) == want }
         }
     }
 }

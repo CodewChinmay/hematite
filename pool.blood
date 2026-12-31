@@ -1,6 +1,7 @@
 namespace hematite
 
 // Where the squares of a pool lie. The first one starts at the first pixel, and pixels after the last one are not used.
+@derive(Copy)
 priv struct Squares {
     size: u64
     stride: u64
