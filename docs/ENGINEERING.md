@@ -2164,6 +2164,11 @@ We planted seven faults: a lost correction, wrong limits of blocks and cuts, a m
   allow it. Otherwise that input is copied once. `matmul` does the rest. If the result names the columns first, the transposed product is computed instead.
 - **Accuracy.** The text alone decides which kind of sum is used, never the sizes or the layout. Sums over one
   input are those of `reduce_axis` and `sum()`. Dot products are compensated in the lanes of `sum()`. Matrix products round as `matmul`.
+- **Dot products side by side.** Outputs along the last letter of the result are added together, four in a vector, up to 512 in f64 and 256 in f32. Each output
+  keeps its own 16 lanes, and product i goes to lane i % 16 as before. So the bits are those of one output at a time, in every layout. Under 64 products there
+  is one sum in order for each output, and up to 64 outputs at once. If an output is not finite, only that output takes the result of the careful sum in order.
+- **Dense rows** of at least 64 values are still added one output at a time, which is faster there. Both ways give the same bits, so the strides may choose.
+- **Fused steps in f32.** A product of two f32 is exact in f64. Multiplying and adding in one step therefore gives the same bits as two steps.
 - **Errors.** Four new cases of `Error` give the byte in the text, or the input and the axis. A `match` over all cases of `Error` without `_` needs them too.
 
 ### Times
@@ -2171,26 +2176,50 @@ We planted seven faults: a lost correction, wrong limits of blocks and cuts, a m
 Median µs of 9 samples on an Apple M4 with Blood 0.0.28, Accelerate on one thread, against NumPy 2.6.0. NumPy ran with and without `optimize=True`, and the table
 has the faster of the two. Run `blood build --release benchmarks.einsum.main -o build/einsum`, then `python benchmarks/einsum.py`.
 
-| Text | Shapes | Type | Hematite | NumPy | Hematite / NumPy |
-|---|---|---|---:|---:|---:|
-| `ij,jk->ik` | 128 × 128 twice | f32 | 5.2 | 16.1 | 0.32 |
-| `ij,jk->ik` | 128 × 128 twice | f64 | 12.8 | 26.6 | 0.48 |
-| `ij,jk->ik` | 512 × 512 twice | f32 | 162 | 311 | 0.52 |
-| `ij,jk->ik` | 512 × 512 twice | f64 | 613 | 817 | 0.75 |
-| `bij,bjk->bik` | 64 × 32 × 32 twice | f32 | 16.5 | 41.4 | 0.40 |
-| `bij,bjk->bik` | 64 × 32 × 32 twice | f64 | 27.3 | 49.5 | 0.55 |
-| `ijk,jkl->il` | 64 × 32 × 32 and 32 × 32 × 64 | f64 | 26.6 | 31.9 | 0.83 |
-| `ij,jk->k` | 128 × 128 twice | f64 | 8.3 | 11.4 | 0.73 |
-| `ij->j` | 1024 × 1024 | f64 | 229 | 176 | 1.30 |
-| `ijk->j` | 128 × 64 × 128 | f64 | 249 | 82.7 | 3.01 |
-| `i,i->` | 1,000,000 twice | f32 | 124 | 16.0 | 7.76 |
-| `i,i->` | 1,000,000 twice | f64 | 254 | 145 | 1.75 |
-| `bi,bi->b` | 100,000 × 3 twice | f64 | 960 | 250 | 3.83 |
-| `ib,ib->b` | 1024 × 1024 twice | f32 | 1,788 | 94.1 | 19.0 |
-| `ib,ib->b` | 1024 × 1024 twice | f64 | 2,601 | 188 | 13.8 |
+| Text | Shapes | Type | Before | Hematite | NumPy | Hematite / NumPy |
+|---|---|---|---:|---:|---:|---:|
+| `ij,jk->ik` | 128 × 128 twice | f32 | 5.1 | 5.1 | 16.1 | 0.31 |
+| `ij,jk->ik` | 128 × 128 twice | f64 | 12.8 | 12.8 | 26.5 | 0.48 |
+| `ij,jk->ik` | 512 × 512 twice | f32 | 158 | 162 | 311 | 0.52 |
+| `ij,jk->ik` | 512 × 512 twice | f64 | 615 | 644 | 816 | 0.79 |
+| `bij,bjk->bik` | 64 × 32 × 32 twice | f32 | 17.2 | 16.2 | 41.2 | 0.39 |
+| `bij,bjk->bik` | 64 × 32 × 32 twice | f64 | 28.3 | 27.2 | 50.5 | 0.54 |
+| `ijk,jkl->il` | 64 × 32 × 32 and 32 × 32 × 64 | f32 | 10.3 | 10.6 | 18.1 | 0.58 |
+| `ijk,jkl->il` | 64 × 32 × 32 and 32 × 32 × 64 | f64 | 26.6 | 26.6 | 31.9 | 0.83 |
+| `ij,jk->k` | 128 × 128 twice | f32 | 4.8 | 4.7 | 11.0 | 0.43 |
+| `ij,jk->k` | 128 × 128 twice | f64 | 8.4 | 8.4 | 11.4 | 0.74 |
+| `ij->j` | 1,024 × 1,024 | f32 | 119 | 116 | 173 | 0.67 |
+| `ij->j` | 1,024 × 1,024 | f64 | 242 | 232 | 175 | 1.32 |
+| `ijk->j` | 128 × 64 × 128 | f32 | 79.3 | 79.6 | 44.4 | 1.79 |
+| `ijk->j` | 128 × 64 × 128 | f64 | 231 | 233 | 82.5 | 2.82 |
+| `i,i->` | 1,000,000 twice | f32 | 124 | 93.2 | 15.9 | 5.86 |
+| `i,i->` | 1,000,000 twice | f64 | 254 | 255 | 109 | 2.34 |
+| `bi,bi->b` | 1,024 × 1,024 twice | f32 | 142 | 114 | 87.4 | 1.30 |
+| `bi,bi->b` | 1,024 × 1,024 twice | f64 | 282 | 291 | 218 | 1.34 |
+| `bi,bi->b` | 10,000 × 32 twice | f32 | – | 347 | 35.6 | 9.74 |
+| `bi,bi->b` | 10,000 × 32 twice | f64 | – | 341 | 64.3 | 5.29 |
+| `bi,bi->b` | 100,000 × 3 twice | f32 | 806 | 407 | 234 | 1.74 |
+| `bi,bi->b` | 100,000 × 3 twice | f64 | 960 | 397 | 244 | 1.63 |
+| `ib,ib->b` | 128 × 128 twice | f32 | – | 3.7 | 2.6 | 1.40 |
+| `ib,ib->b` | 128 × 128 twice | f64 | – | 6.1 | 4.1 | 1.50 |
+| `ib,ib->b` | 1,024 × 1,024 twice | f32 | 1,823 | 166 | 93.8 | 1.77 |
+| `ib,ib->b` | 1,024 × 1,024 twice | f64 | 2,491 | 360 | 187 | 1.92 |
+| `ib,ib->b` | 100,000 × 3 twice | f32 | – | 239 | 74.2 | 3.22 |
+| `ib,ib->b` | 100,000 × 3 twice | f64 | – | 256 | 121 | 2.12 |
+| `ijb,ijb->b` | 32 × 32 × 1,024 twice | f32 | – | 167 | 93.4 | 1.79 |
+| `ijb,ijb->b` | 32 × 32 × 1,024 twice | f64 | – | 363 | 187 | 1.94 |
 
-Slow cases that remain: dot products of columns (`ib,ib->b`) walk down one column after the other. `x.mul(y)?.view().reduce_axis(0, .Sum)?` is faster, but in f32 it
-rounds each product. Dot products in f32 add in f64, which costs time and keeps digits.
+"Before" is the first version of `einsum`, which was never released. A dash means that we did not time that case with it in this run. No result changed.
+
+Slow cases that remain, and why:
+
+- **`i,i->`** takes 6 times NumPy's time in f32 and 2.3 times in f64. NumPy calls BLAS here, which adds f32 products in f32 and f64 products without
+  compensation. We widen both f32 inputs to f64. That alone is four vector operations for four products, where a sum in f32 needs one. In f64 each product
+  costs nine operations instead of one fused step.
+- **`ijk->j`** in f64 takes 2.8 times. This is the compensated `sum()`, with seven operations for each value instead of one.
+- **`bi,bi->b` with rows of 32** takes 5 to 10 times. Rows under 64 values are added in order with compensation, and values of neighbouring rows are
+  collected one by one. Transposing small blocks could help. The rule for the sum would not have to change.
+- **`ib,ib->b` with two or three columns** takes 2 to 3 times. The values of a column are collected one by one.
 
 ### What did not work
 
@@ -2199,6 +2228,12 @@ rounds each product. Dot products in f32 add in f64, which costs time and keeps 
 - **One loop over all letters** if only one input has a summed letter. `ij,jk->k` for 128 × 128 took 2,200 µs instead of 8. Now that input is summed first, as NumPy
   does with `optimize=True`. Zero times infinity can then drop out, so infinity can stand where the loop gives NaN. Running the loop again for such results was no way
   out: `i,j->` over two arrays of a million values would take 10^12 steps because of one NaN.
+- **Groups of 64 columns** for `ib,ib->b`. They read a short piece of each of 1,024 rows: 520 µs in f64, against 360 with 512 columns. In f32, 256 columns
+  were faster than 512, 174 µs against 191.
+- **A fixed distance between the lanes** of an output. With few columns the lanes then share the same places in the cache: 2,170 µs for 100,000 × 8 values in f64
+  instead of 560 with the lanes next to each other.
+- **Two or three columns side by side.** They leave half of each vector empty: 415 µs for two columns in f32, against 160 one after the other.
+- **Fused steps with the totals in memory** gained nothing for `i,i->` in f32. With local totals the time fell from 124 to 96 µs.
 - **One compensated sum in order** for several letters of one input. `ijk->j` took 1,135 µs in f64 instead of 249 with the lanes of `sum()`.
 - **The summed axis last** for `reduce_axis`. The fast path for neighbouring columns needs it first: 984 µs became 229 for `ij->j`, with the same bits.
 
@@ -2207,6 +2242,10 @@ rounds each product. Dot products in f32 add in f64, which costs time and keeps 
 Generated tests compare random texts, sizes from 0 to 3 and layouts with plain loops over every letter, in both types: transposed, reversed, spaced and repeated
 values, offsets, NaN and infinities. Dot products are compared with `sum()` of the products, bit for bit. 4,096 seeds passed. `validation/einsum.py` compares 3,000 cases
 with NumPy, half of them exactly, and 16 refused texts. We planted eleven faults, and each made a test fail. Four of them did not at first, and got a test of their own.
+
+Dot products side by side are compared bit for bit with one scalar after the other: 1 to 40 outputs and the ends of groups of 64, 256 and 512, with up to 120
+products each, in random layouts, dense storage and a mix of both. The values cancel, overflow, and hold NaN and infinities. 512 seeds passed. We planted 16
+more faults, such as a wrong lane, a lost correction and a missing second try after overflow, and each made a test fail.
 
 ## NPZ files (#144)
 

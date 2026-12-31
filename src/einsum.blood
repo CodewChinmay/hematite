@@ -168,6 +168,37 @@ priv fn add_products<T: Element + Copy + std.Storable>(mut s: LaneSums, xs: [f64
     for k in 0..4 { add_four<T>(mut s, k, std.simd.f64x4.load_slice(xs, 4 * k)) }
 }
 
+// Add four products to the lanes 4k to 4k + 3. A product of two f32 is exact in f64, so the fused step rounds like two steps.
+@inline(always)
+priv fn add_four_products<T: Element + Copy + std.Storable>(mut s: LaneSums, k: u64, x: simd<f64, 4>, y: simd<f64, 4>) {
+    if compensates<T>() { add_four<T>(mut s, k, x * y) } else { s.total[k] = std.simd.f64x4.fma(x, y, s.total[k]) }
+}
+
+// Add the products that fill all lanes, and return the position after them.
+@inline(always)
+priv fn add_row_products<T: Element + Copy + std.Storable>(mut s: LaneSums, x: Row<T>, y: Row<T>, width: u64) -> u64 {
+    // Local totals can stay in registers.
+    let sums = LaneSums { total: s.total, correction: s.correction }
+    let i: u64 = 0
+    if x.step == 1 && y.step == 1 {
+        let xs = x.data[x.base.to_u64()..x.base.to_u64() + width]
+        let ys = y.data[y.base.to_u64()..y.base.to_u64() + width]
+        while width - i >= LANES {
+            let p = xs[i..i + LANES]
+            let q = ys[i..i + LANES]
+            for k in 0..4 { add_four_products<T>(mut sums, k, Element.four<T>(p, 4 * k), Element.four<T>(q, 4 * k)) }
+            i += LANES
+        }
+    } else {
+        while width - i >= LANES {
+            for k in 0..4 { add_four_products<T>(mut sums, k, four_apart(x, i + 4 * k), four_apart(y, i + 4 * k)) }
+            i += LANES
+        }
+    }
+    s = sums
+    i
+}
+
 // The sum of the products over the summed letters, for one position of the output. The order of the additions is that of
 // View.sum over the products, so it depends on the logical position only.
 priv fn sum_products<T: Element + Copy + std.Storable>(x: Lettered<T>, y: Lettered<T>, sizes: [u64], summed: [u64], start: (i64, i64), lanes: bool, mut index: [u64]) -> f64 {
@@ -183,15 +214,8 @@ priv fn sum_products<T: Element + Copy + std.Storable>(x: Lettered<T>, y: Letter
     let filled: u64 = 0
     loop {
         let i: u64 = 0
-        if lanes && filled == 0 && a == 1 && b == 1 {
-            let xs = x.data[at.0.to_u64()..at.0.to_u64() + width]
-            let ys = y.data[at.1.to_u64()..at.1.to_u64() + width]
-            while width - i >= LANES {
-                let p = xs[i..i + LANES]
-                let q = ys[i..i + LANES]
-                for k in 0..4 { add_four<T>(mut sums, k, Element.four<T>(p, 4 * k) * Element.four<T>(q, 4 * k)) }
-                i += LANES
-            }
+        if lanes && filled == 0 && width >= LANES {
+            i = add_row_products(mut sums, Row { data: x.data, base: at.0, step: a }, Row { data: y.data, base: at.1, step: b }, width)
         }
         while i < width {
             let p = x.data[(at.0 + a * i.to_i64()).to_u64()]
@@ -221,6 +245,151 @@ priv fn sum_products<T: Element + Copy + std.Storable>(x: Lettered<T>, y: Letter
     if sum.is_finite() { sum } else { sum_products(x, y, sizes, summed, start, false, mut index) }
 }
 
+// How many neighbouring outputs are added side by side. More columns read longer parts of each row, and fewer keep the
+// sums in a nearer cache. These were the fastest for 1024 x 1024 values.
+priv fn widest<T: Element + Copy + std.Storable>(lanes: bool) -> u64 { if !lanes { 64 } else if compensates<T>() { 512 } else { 256 } }
+
+// Sums for neighbouring outputs, four in a vector. Each output has its own 16 lanes. The first lanes of all outputs come
+// first, then the second ones. Sums in order have one lane.
+priv struct WideSums {
+    total: Vec<simd<f64, 4>>
+    correction: Vec<simd<f64, 4>>
+}
+
+// How each output adds its products. Fused and Lanes use the lanes of `sum()`, without and with compensation.
+// Ordered adds them in order. Careful does too, and never makes NaN out of an overflow.
+@derive(Copy, std.Eq)
+priv enum Adding { Fused, Lanes, Ordered, Careful }
+
+@inline(always)
+priv fn add_wide(mut total: simd<f64, 4>, mut correction: simd<f64, 4>, how: Adding, x: simd<f64, 4>, y: simd<f64, 4>) {
+    match how {
+        .Fused => { total = std.simd.f64x4.fma(x, y, total) },
+        .Lanes | .Ordered => {
+            let term = x * y
+            let next = total + term
+            correction = correction + lost(total, term, next)
+            total = next
+        },
+        .Careful => {
+            let sums = FourSums { total, correction }
+            accept_four(mut sums, x * y)
+            total = sums.total
+            correction = sums.correction
+        },
+    }
+}
+
+// The first `count` values from position i, and zeros after them.
+@inline(always)
+priv fn first_apart<T: Element + Copy + std.Storable>(r: Row<T>, i: u64, count: u64) -> simd<f64, 4> {
+    let out = [0.0f64; 4]
+    for k in 0..count { out[k] = Element.wide<T>(scalar(r, i + k)) }
+    std.simd.f64x4.from_array(out)
+}
+
+// Add one product to each of `width` outputs. The slices hold one lane of each.
+@inline(always)
+priv fn add_wide_row<T: Element + Copy + std.Storable>(mut total: [simd<f64, 4>], mut correction: [simd<f64, 4>], how: Adding, x: Row<T>, y: Row<T>, width: u64) {
+    let i: u64 = 0
+    if x.step == 1 && y.step == 1 {
+        let xs = x.data[x.base.to_u64()..x.base.to_u64() + width]
+        let ys = y.data[y.base.to_u64()..y.base.to_u64() + width]
+        while width - i >= 16 {
+            // Four vectors at a time, so that the bounds are checked once.
+            let p = xs[i..i + 16]
+            let q = ys[i..i + 16]
+            for k in 0..4 { add_wide(mut total[i / 4 + k], mut correction[i / 4 + k], how, Element.four<T>(p, 4 * k), Element.four<T>(q, 4 * k)) }
+            i += 16
+        }
+        while width - i >= 4 {
+            add_wide(mut total[i / 4], mut correction[i / 4], how, Element.four<T>(xs, i), Element.four<T>(ys, i))
+            i += 4
+        }
+    }
+    while width - i >= 4 {
+        add_wide(mut total[i / 4], mut correction[i / 4], how, four_apart(x, i), four_apart(y, i))
+        i += 4
+    }
+    if i < width { add_wide(mut total[i / 4], mut correction[i / 4], how, first_apart(x, i, width - i), first_apart(y, i, width - i)) }
+}
+
+// Add all products of `width` outputs.
+@inline(always)
+priv fn add_wide_rows<T: Element + Copy + std.Storable>(mut s: WideSums, how: Adding, x: Lettered<T>, y: Lettered<T>, sizes: [u64], summed: [u64], column: u64, width: u64, start: (i64, i64), mut index: [u64]) {
+    let zero = std.simd.f64x4.splat(0.0)
+    let lanes = if how == .Fused || how == .Lanes { LANES } else { 1 }
+    let fours = (width + 3) / 4
+    for k in 0..lanes * fours {
+        s.total[k] = zero
+        s.correction[k] = zero
+    }
+    let last = summed[summed.len() - 1]
+    let outer = summed[0..summed.len() - 1]
+    let at = start
+    let lane: u64 = 0
+    loop {
+        for i in 0..sizes[last] {
+            let p = Row { data: x.data, base: at.0 + x.steps[last] * i.to_i64(), step: x.steps[column] }
+            let q = Row { data: y.data, base: at.1 + y.steps[last] * i.to_i64(), step: y.steps[column] }
+            add_wide_row(mut s.total[lane * fours..(lane + 1) * fours], mut s.correction[lane * fours..(lane + 1) * fours], how, p, q, width)
+            lane += 1
+            if lane == lanes { lane = 0 }
+        }
+        if !advance(mut index, sizes, outer, x.steps, y.steps, mut at) { break }
+    }
+}
+
+// The steps of join_lanes and finish, for four outputs at a time.
+@inline(always)
+priv fn join_wide(s: WideSums, fours: u64, k: u64) -> simd<f64, 4> {
+    let end = four_sums()
+    let errors = [end.total; 4]
+    for i in 0..4 {
+        let at = i * fours + k
+        let t = [s.total[at], s.total[at + 4 * fours], s.total[at + 8 * fours], s.total[at + 12 * fours]]
+        let e = [s.correction[at], s.correction[at + 4 * fours], s.correction[at + 8 * fours], s.correction[at + 12 * fours]]
+        let left = t[0] + t[1]
+        let right = t[2] + t[3]
+        let all = left + right
+        errors[i] = ((e[0] + e[1]) + (e[2] + e[3])) + ((lost(t[0], t[1], left) + lost(t[2], t[3], right)) + lost(left, right, all))
+        accept_four(mut end, all)
+    }
+    for i in 0..4 { end.correction = end.correction + errors[i] }
+    end.total + end.correction
+}
+
+// The bits of sum_products for `width` neighbouring outputs along the letter `column`.
+priv fn wide_products<T: Element + Copy + std.Storable>(mut s: WideSums, x: Lettered<T>, y: Lettered<T>, sizes: [u64], summed: [u64], column: u64, width: u64, start: (i64, i64), lanes: bool, mut index: [u64], mut data: Vec<T>) {
+    // One call for each way, so that the loops do not ask for it again.
+    if !lanes {
+        add_wide_rows(mut s, .Ordered, x, y, sizes, summed, column, width, start, mut index)
+    } else if compensates<T>() {
+        add_wide_rows(mut s, .Lanes, x, y, sizes, summed, column, width, start, mut index)
+    } else {
+        add_wide_rows(mut s, .Fused, x, y, sizes, summed, column, width, start, mut index)
+    }
+    let fours = (width + 3) / 4
+    let out: Vec<f64> = Vec.filled(4 * fours, 0.0)
+    let finite = true
+    for k in 0..fours {
+        let four = std.simd.f64x4.to_array(if lanes { join_wide(s, fours, k) } else { s.total[k] + s.correction[k] })
+        for i in 0..4 {
+            out[4 * k + i] = four[i]
+            finite = finite && four[i].is_finite()
+        }
+    }
+    if !finite {
+        // As in sum_products, only the outputs that are not finite are added again in order.
+        add_wide_rows(mut s, .Careful, x, y, sizes, summed, column, width, start, mut index)
+        for k in 0..fours {
+            let four = std.simd.f64x4.to_array(s.total[k] + s.correction[k])
+            for i in 0..4 { if !out[4 * k + i].is_finite() { out[4 * k + i] = four[i] } }
+        }
+    }
+    for i in 0..width { data.push(Element.narrow<T>(out[i])) }
+}
+
 // Sums of products where both inputs have every summed letter. No letter has size zero.
 priv fn letter_sums<T: Element + Copy + std.Storable>(x: Lettered<T>, y: Lettered<T>, sizes: [u64], output: [u64], summed: [u64]) -> Tensor<T> {
     let shape = sizes_of(sizes, output)
@@ -228,10 +397,41 @@ priv fn letter_sums<T: Element + Copy + std.Storable>(x: Lettered<T>, y: Lettere
     let index: Vec<u64> = Vec.filled(sizes.len(), 0)
     let size: u64 = 1
     for k in summed { size *= sizes[k] }
+    let lanes = size >= FEW
     let at = (x.base, y.base)
+    // Outputs along the last letter go side by side, except along dense rows, where one at a time is faster. The bits are the same.
+    let last = summed[summed.len() - 1]
+    let rows = x.steps[last] == 1 && y.steps[last] == 1 && sizes[last] >= FEW
+    let count = if output.is_empty() || rows { 1 } else { sizes[output[output.len() - 1]] }
+    // In lanes, one to three outputs would leave parts of each vector unused.
+    let least: u64 = if lanes { 4 } else { 2 }
+    if count < least {
+        loop {
+            data.push(Element.narrow<T>(sum_products(x, y, sizes, summed, at, lanes, mut index)))
+            if !advance(mut index, sizes, output, x.steps, y.steps, mut at) { break }
+        }
+        return Tensor { data, dims: shape }
+    }
+    let column = output[output.len() - 1]
+    let outer = output[0..output.len() - 1]
+    let zero = std.simd.f64x4.splat(0.0)
+    let room = (if lanes { LANES } else { 1 }) * ((std.num.min(widest<T>(lanes), count) + 3) / 4)
+    let sums = WideSums { total: Vec.filled(room, zero), correction: Vec.filled(room, zero) }
     loop {
-        data.push(Element.narrow<T>(sum_products(x, y, sizes, summed, at, size >= FEW, mut index)))
-        if !advance(mut index, sizes, output, x.steps, y.steps, mut at) { break }
+        let j: u64 = 0
+        while j < count {
+            let start = (at.0 + x.steps[column] * j.to_i64(), at.1 + y.steps[column] * j.to_i64())
+            let width = std.num.min(widest<T>(lanes), count - j)
+            if lanes && width < least {
+                data.push(Element.narrow<T>(sum_products(x, y, sizes, summed, start, true, mut index)))
+                j += 1
+                continue
+            }
+            if lanes { width -= width % 4 }
+            wide_products(mut sums, x, y, sizes, summed, column, width, start, lanes, mut index, mut data)
+            j += width
+        }
+        if !advance(mut index, sizes, outer, x.steps, y.steps, mut at) { break }
     }
     Tensor { data, dims: shape }
 }
