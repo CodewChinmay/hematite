@@ -578,3 +578,10 @@ The digit reader still takes 1.098 times the manual time on Apple M4, the median
 
 Known gap, not changed here: elements that lose a `min` or `max` are not excluded. The gradient of max(sqrt([0, 4])) is
 NaN at the first element.
+
+## 2026-12-31 · Elements that lose a minimum or maximum
+
+This closes the gap noted above. The rule multiplied losing elements by zero but did not record that nothing selects them, so
+an infinite slope of an earlier step turned the zero into NaN. `min` and `max` now pass on the same record as `where` and
+`clip`. Tied elements share the gradient as before, and a winner with an infinite slope or a NaN still shows it.
+Two of the three new tests fail on the previous rule. The third checks the values that must not change.
