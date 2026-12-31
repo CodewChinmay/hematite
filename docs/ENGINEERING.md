@@ -1147,3 +1147,8 @@ initially went from 1154500 to 1303338 ns. The medians were 1122880 and
 503510 ns. In three repeats of `build/measure-products`, the 48² portable
 f32 product took 3908 and 3820 ns at the median after an initial 3914 and
 4320 ns. The 1² case went from 6 and 7 ns to 6 and 6 ns.
+
+The migration check caught a one-ulp change in the decay example.
+Its RMSE moved from 0.010248990417698377 to 0.010248990417698379.
+Pin that exact pair. Keep every other byte comparison and the independent
+Gauss-Newton fit in `validation/apps.py`.
