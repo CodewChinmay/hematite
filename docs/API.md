@@ -1082,7 +1082,12 @@ infinity included, affects them.
 large error, so look at the singular values when that matters.
 Empty matrices are valid.
 
-The solvers come from [blood-numerics](https://github.com/gamenerds/blood-numerics) v0.3.2, which Hematite installs for you.
+In `svd`, `eigen_symmetric` and `least_squares`, all values are right to about the precision of the largest one. When some rows or columns are more than a
+thousand times smaller than others, `svd` and `eigen_symmetric` use a slower method that can keep more digits of small values.
+
+`qr` and small matrices use [blood-numerics](https://github.com/gamenerds/blood-numerics) v0.3.2, which Hematite installs for you. Larger matrices use
+Hematite's own code. The last digits and the signs of vectors can differ between the two, and from one version of Hematite to the next.
+[Measurements](../benchmarks/README.md#equations-and-factorizations-against-numpy) compare the time with NumPy.
 A project that also uses its `linalg` package directly must pick the same version.
 
 ## Recoverable errors

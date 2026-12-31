@@ -2887,3 +2887,49 @@ at a time for rows. That is the price of slopes that stay right for large and sm
   with the documented rule. The largest error was 4.0e-16 in f64 and 5.7e-7 in f32, relative to the largest slope.
 - We planted 20 faults. Sixteen made a test fail at once. Four did not: flags of a group that reached only the selected element, an inverted order of three
   letters, a masked second factor beside an infinity, and flags that were not repeated along a summed letter. Each now has a test.
+
+## Faster equations and factorizations (#171)
+
+blood-numerics already factors in blocks of 64. We wanted at most twice NumPy's time from 4 to 512 rows. Before, the worst ratio was 2.9 for `solve` and `inverse`,
+2.7 for `cholesky`, 4.0 for `eigen_symmetric` and 4.1 for `svd`. Now the worst of all is 1.79, for `inverse` of 512 rows in f32.
+[The table](../benchmarks/README.md#equations-and-factorizations-against-numpy) has every size. NumPy uses Apple's Accelerate on this machine.
+
+### What changed
+
+- **`solve`, `inverse`, `determinant`, `cholesky`** ([factor.blood](../src/factor.blood)). The matrix is cut in halves down to 8 rows, so nearly all work is in the register
+  tile of `matmul`. Factors are packed straight from the matrix, which saves a copy. `determinant` was not asked for. It uses the same elimination, so it is
+  still zero when `solve` says `Singular`.
+- **`eigen_symmetric`** ([symmetric.blood](../src/symmetric.blood)). The reduction to three diagonals reads and updates one triangle only. Divide and conquer replaces
+  the QL steps, which took most of the time.
+- **`svd`** ([singular.blood](../src/singular.blood)). A reduction in panels of 32, then divide and conquer for two diagonals. `least_squares` uses it too.
+- `qr` was close to NumPy and is unchanged. Small matrices still go to blood-numerics: below 16 rows for `solve`, 20 for `cholesky`, 17 for `eigen_symmetric` and 33 for `svd`.
+  There the processor cycles are within 1% of before, or up to 6% fewer for `cholesky`.
+- Tall matrices gain too. In processor cycles, `svd` of 2000 × 50 takes 0.63 of the old count and `least_squares` of 1000 × 200 takes 0.44.
+
+### What did not work
+
+- **The first divide and conquer lost digits.** A matrix with columns of size 1 to 1e-40 has singular values that are known to all digits. The old code found them with an error of
+  4e-15. The new code had errors above 100%, because it works to the precision of the largest value. Our check divided every error by the size of
+  the matrix, so it saw nothing. A Blood test with blocks of different size did. Matrices whose rows or columns differ by more than a thousand times now
+  go to blood-numerics, with the old time and the old digits. The check now has such matrices with known values.
+- **Very small blocks.** Beside a block near 1, a block near 1e-170 made `svd` fail with `NotConverged`, because squares became zero. Each join now works on numbers near 1.
+- **LAPACK's limit for dropping values** is 64 units of precision for `svd`. It gave an error of 1.8 units for a matrix of ones, where the old code had 0.14. With a limit of 8 units it is 0.2.
+- **Sizes.** We counted cycles, because another program made the clock unreliable. Applying 64 or 48 mirrors at once was slower than 32. Panels of 16 were slower than 32 for 512 rows of
+  `eigen_symmetric` (82 against 77 million cycles). Pieces of 16 rows at the bottom beat 24 and 32: `svd` of 64 rows went from 1.57 to 1.21 million cycles.
+- With 512 rows, half of the time of `svd` and `eigen_symmetric` is in the product tile, at about 13 of the 16 operations that a cycle allows. More speed there needs less work and not a faster tile.
+
+### Tests
+
+- `validation/factor.py` compares 3,496 matrices with NumPy: 31 square sizes around every block edge and 15 other shapes, in f32 and f64. They are random, badly conditioned up to
+  1e12, graded, of half rank, with equal or nearly equal values, glued Wilkinson matrices, blocks of very different size, and scaled from 1e-300 to 1e300. It measures residuals,
+  orthogonality and values.
+- From 33 rows on, the largest error was 0.8 units, against 0.7 for the old code on the same matrices. A unit is the precision times the longer side, relative to the size of the
+  matrix. Small singular values of scaled matrices had 2.9 units in both. Old and new code refuse the same matrices.
+- 29,184 more matrices from 12 other seeds gave no failure and at most 1.02 units, except for one comparison with NumPy. There our residual and vectors were good to rounding, so
+  the error is in NumPy's values. For one matrix of the main check NumPy returns NaN, and we skip that comparison.
+- We planted 33 faults. Three passed at first: two in the lengths of very small vectors, and one that only cost time. Each now has a direct test. All 33 are caught.
+
+- By hand, 29 kinds of f64 matrices each of 257 × 257, 512 × 512 and 600 × 300: at most 0.71 units, and the same matrices refused as before. The product of the `svd` factors of a matrix of
+  ones is further from the matrix than before, 0.11 units against less than 0.02. That comes from the limit of 8 units of precision for dropping values.
+
+Not checked: Linux, Intel and AMD processors, and sizes above 600 rows.
