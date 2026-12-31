@@ -1,20 +1,39 @@
-<a href="https://desboisgit.github.io/hematite/"><img src="site/banner.png" width="838" alt="Hematite. Help build Blood's NumPy. A lump of hematite drawn in white dots, with a red scratch across it."></a>
+<a href="https://desboisgit.github.io/hematite/"><img src="site/headline.png" width="838" alt="Hematite. NumPy for Blood. A lump of hematite drawn in white dots, with a red scratch across it."></a>
 
 # Hematite
 
 [![CI](https://github.com/desboisGIT/hematite/actions/workflows/ci.yml/badge.svg)](https://github.com/desboisGIT/hematite/actions/workflows/ci.yml)
 [API](docs/API.md) · [From NumPy](docs/NUMPY.md) · [Cookbook](docs/COOKBOOK.md) · [Examples](examples) · [Benchmarks](benchmarks/README.md) · [Agent skill](skills/hematite/SKILL.md) · [Engineering log](docs/ENGINEERING.md)
 
-**NumPy-style arrays for [Blood](https://github.com/anomalyco/blood), with automatic differentiation and neural network training.**
-Blood is a programming language. Hematite gives it `f32` and `f64` tensors (ndarrays) for scientific computing, statistics, linear
-algebra and machine learning on the CPU.
+**NumPy for [Blood](https://github.com/anomalyco/blood).** Blood is a programming language. Hematite gives it `f32` and `f64` arrays (ndarrays, tensors)
+with slicing, broadcasting, statistics, linear algebra and gradients.
 
 ```sh
 blood pkg add github:desboisGIT/hematite@v0.5.1
 ```
 
-One command, tested on Blood 0.0.28. It needs no permissions, no C code and no edits to your manifest. Slices and transposes are
-views that copy nothing, and a wrong shape is an error your program can handle, not a crash.
+```blood
+namespace examples.means
+
+pub fn main() fails { hematite.Error, std.sys.IoError } {
+    provide { std.sys.Host } {
+        // Three samples of two features.
+        let x = hematite.Tensor.from_vec<f64>([3, 2], [1.0, 10.0, 2.0, 20.0, 3.0, 60.0])?
+        let means = x.view().reduce_axis(0, .Mean, .Keep)?
+        std.sys.Stdio.write_out("${means.as_slice().to_vec()}\n")?   // [2.0, 30.0]
+    }
+}
+```
+
+Save it as `main.blood`, use the name of your package as the namespace, and run `blood run`.
+
+- **Easy to depend on.** No permissions to grant, no C code and no edits to your manifest. Slices and transposes copy nothing, and a wrong
+  shape is an error your program can handle, not a crash.
+- **Checked.** Results are compared with NumPy and other independent references. [How we test](CONTRIBUTING.md).
+- **Open about speed.** [55 functions timed against NumPy](benchmarks/README.md#everyday-functions-against-numpy), including the many where NumPy is faster.
+- **Made for coding agents too.** `npx skills add desboisGIT/hematite` installs a [tested guide](skills/hematite/SKILL.md).
+
+Tested on Blood 0.0.28, which is pre-alpha. It runs on the CPU. There are no integer arrays or sorting yet: see [what is missing](docs/NUMPY.md).
 
 | You need | You write |
 |---|---|
@@ -167,7 +186,9 @@ loading weights. [The API](docs/API.md#training-a-model) has the exact rules.
 PyTorch was faster: training took 262 ms in Blood and 227 ms in PyTorch, at the median on one thread of an Apple M4.
 See the [raw results](benchmarks/results/apple-m4-images.json) and [how we measured](examples/images/README.md#five-seeds-on-apple-m4).
 
-**Writing a machine learning or science library?** You can depend on Hematite without passing anything on to your users: it asks for no
+## Use it in your library
+
+You can depend on Hematite without passing anything on to your users: it asks for no
 capabilities and no FFI. `View.from_slice` borrows your buffers and `into_vec` hands them back, so nothing locks you in, and
 the application picks the matrix backend. If something stops you, [open an issue](https://github.com/desboisGIT/hematite/issues) with the call you were missing.
 
@@ -252,3 +273,5 @@ tasks are left for you.
 
 [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Release criteria](docs/ACCEPTANCE-v0.5.md) ·
 [MIT license](LICENSE)
+
+This is an independent community project. It is not related to other projects named hematite.
