@@ -31,6 +31,8 @@ pub enum Error {
     NotConverged,
     UnknownNode,
     NotOneValue { size: u64 },
+    InvalidSafetensors,
+    UnsupportedSafetensors,
 }
 
 /// Owned, dense, row-major values of one element type, f32 or f64. The empty shape denotes one scalar.

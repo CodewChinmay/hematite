@@ -1,0 +1,87 @@
+namespace hematite
+
+/// Switch elements off at random while training: each one becomes 0 with probability `rate`, and the others are divided by
+/// `1 - rate`, so the expected value stays the same. Leave the call out when you predict. The rate must be at least 0 and below 1,
+/// or you get `InvalidBounds`. Each element takes one number from `rng`, also at rate 0, and a refused call takes none.
+pub fn Graph.dropout<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: Node, rate: f64, mut rng: std.rand.Rng) -> Node fails { Error } {
+    check_decay(rate)?
+    let shape = g.value(x)?.shape().to_vec()
+    let count = g.value(x)?.len()
+    let flags = Vec.with_capacity<bool>(count)
+    for _ in 0..count { flags.push(rng.unit() < rate) }
+    let dropped = Mask.from_vec(shape, flags)?
+    // The choice comes first, so a dropped NaN is gone before the division, and its slope is cut off.
+    let kept = g.where(dropped, number(mut g, 0.0), x)?
+    g.div(kept, number(mut g, 1.0 - rate))?
+}
+
+// Squares of differences up to this size are finite in f32 too. Wider groups are scaled first.
+priv const NORM_LIMIT: f64 = 1.0e15
+
+// A number close to the mean of a group, and a power of two that brings a very wide group near one.
+@derive(Copy)
+priv struct Center {
+    middle: f64
+    scale: f64
+}
+
+priv fn center_of<T: Element + Copy + std.Storable>(xs: [T]) -> Center {
+    let low = std.f64.INFINITY
+    let high = std.f64.NEG_INFINITY
+    let sum = initial(.Sum)
+    for v in xs {
+        let x = Element.wide<T>(v)
+        // One such element makes the whole group NaN.
+        if !x.is_finite() { return Center { middle: std.f64.NAN, scale: 1.0 } }
+        low = low.minimum(x)
+        high = high.maximum(x)
+        // Dividing first keeps the sum finite.
+        accumulate(mut sum, .Sum, x / xs.len().to_f64())
+    }
+    // Rounding can leave the range of the group. A constant group must give its own value.
+    let middle = finish(sum, .Sum, xs.len()).maximum(low).minimum(high)
+    let half = 0.5 * high - 0.5 * low
+    let scale = 1.0
+    if half > NORM_LIMIT { while half * scale > 1.0 { scale *= 0.5 } }
+    Center { middle, scale }
+}
+
+/// Normalize each group over the last `axes` axes: subtract its mean and divide by sqrt(variance + epsilon), with the population
+/// variance. For a learned scale and shift, use `mul` and `add` on the result. `axes` must be at least 1, and `epsilon` finite
+/// and above 0 in the element type, or you get `InvalidBounds`. More axes than the input has give `Rank`.
+pub fn Graph.layer_norm<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: Node, axes: u64 = 1, epsilon: f64 = 1.0e-5) -> Node fails { Error } {
+    let shape = g.value(x)?.shape().to_vec()
+    let least = Element.wide<T>(Element.narrow<T>(epsilon))
+    if axes == 0 || !(least > 0.0 && least <= std.f64.MAX) { fail .InvalidBounds }
+    if axes > shape.len() { fail .Rank { expected: axes, actual: shape.len() } }
+    // There is nothing to normalize, and a group without elements has no mean.
+    if g.value(x)?.is_empty() { return g.reshape(x, shape)? }
+    let lead = shape[0..shape.len() - axes].to_vec()
+    let size = volume(shape[shape.len() - axes..])?
+    let ones = lead.clone()
+    ones.push(1)
+    lead.push(size)
+
+    // The result does not depend on a shift or, with epsilon scaled too, on the scale of a group. So both are constants here,
+    // and the gradient is still exact. The shift keeps small differences between large values.
+    let shifts: Vec<T> = []
+    let scales: Vec<T> = []
+    let floors: Vec<T> = []
+    let wide = false
+    let data = g.value(x)?.data
+    for i in 0..data.len() / size {
+        let c = center_of(data[i * size..(i + 1) * size])
+        shifts.push(Element.narrow<T>(c.middle * c.scale))
+        scales.push(Element.narrow<T>(c.scale))
+        floors.push(Element.narrow<T>(epsilon * c.scale * c.scale))
+        if c.scale != 1.0 { wide = true }
+    }
+    let rows = reshaped(mut g, x, lead)?
+    if wide { rows = g.mul(rows, record(mut g, Tensor.from_vec<T>(ones, scales)?, .Input))? }
+    let near = g.sub(rows, record(mut g, Tensor.from_vec<T>(ones, shifts)?, .Input))?
+    // The shift was rounded. This exact step also carries the gradient of the mean.
+    let d = g.sub(near, g.reduce_axis(near, -1, .Mean, .Keep)?)?
+    let variance = g.reduce_axis(g.mul(d, d)?, -1, .Mean, .Keep)?
+    let y = g.div(d, g.sqrt(g.add(variance, record(mut g, Tensor.from_vec<T>(ones, floors)?, .Input))?)?)?
+    reshaped(mut g, y, shape)?
+}
