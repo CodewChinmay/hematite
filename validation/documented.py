@@ -70,6 +70,10 @@ def main():
     page = re.search(r'<p id="prompt">(.*?)</p>', Path("index.html").read_text(encoding="utf-8")).group(1)
 
     problems = untested_snippets()
+    # Agents read this header as YAML, where a colon in unquoted text is an error.
+    header = Path("skills/hematite/SKILL.md").read_text(encoding="utf-8").split("---\n")[1]
+    if not re.fullmatch(r'name: hematite\ndescription: "[^"\\\n]{1,1024}"\n', header):
+        problems.append("skills/hematite/SKILL.md: the header needs a name and a quoted description of at most 1024 characters")
     if prompt not in Path("README.md").read_text(encoding="utf-8").splitlines():
         problems.append("README.md: use the prompt from JOIN.md")
     if re.sub(r"<[^>]+>", "", page) != prompt:
