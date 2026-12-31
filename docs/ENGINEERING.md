@@ -1915,6 +1915,20 @@ Rows from `add` to `scale` and from `sum` on include making the views.
 | `add` | 1024 | 276,318 | 274,854 | 209,432 |
 | `sum` | 1024 | 227,125 | 227,083 | 118,906 |
 
+### A slower benchmark from the place of the code
+
+`benchmarks/pull_request.py` reported 30 of 32 workloads within 3%, and `row` 1.23 times as slow for 128 × 128 values and 1.18 times for 1024 × 1024. This workload adds
+one row to every row of a matrix, into an existing result. The instructions of its inner loop, `row_f64`, are the same before and after. Only their address changed, and the loop now
+crosses a 4 KB boundary. We added unused code to the benchmark program to move the loop, and changed nothing in the library:
+
+| Library | Loop crosses a 4 KB boundary | `row`, 1024 × 1024, µs |
+|---|---|---:|
+| before, three places | no | 171 to 172 |
+| new, one place | no | 172 |
+| new, two places | yes | 204 |
+
+So the new storage does not cost this time, but a program can gain or lose it with any change of its code. Storing the strides in a Vec again did not help either.
+
 ### What did not work
 
 - **Filling the places in a loop.** The first version started with zeros and set one axis after the other. It made the same two allocations, but 8 × 8 `add`
