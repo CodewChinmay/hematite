@@ -887,6 +887,14 @@ priv fn pull_math<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, s:
         .Sin => g.mul(s, g.cos(a)?)?,
         .Cos => g.neg(g.mul(s, g.sin(a)?)?)?,
         .Tan => g.mul(s, g.add(number(mut g, 1.0), g.mul(y, y)?)?)?,
+        // These operations are currently exposed on Views, not Graphs. Keep
+        // their enum cases out of graph backpropagation until graph APIs exist.
+        .Tanh => { return },
+        .Sinh => { return },
+        .Cosh => { return },
+        .Asin => { return },
+        .Acos => { return },
+        .Atan => { return },
         .Abs => {
             let zero = number(mut g, 0.0)
             let positive = g.value(a)?.compare(.Gt, g.value(zero)?)?

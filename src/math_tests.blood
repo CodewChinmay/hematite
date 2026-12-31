@@ -41,6 +41,39 @@ test "negative infinity to a positive fractional power differs from square root"
     assert a.view().sqrt().get([])?.is_nan()
 }
 
+test "hyperbolic and inverse trigonometric math handles special values" {
+    let a = Tensor.from_vec<f64>(
+        [7], [-0.0, 0.0, -1.0, 1.0, 2.0, std.f64.INFINITY, std.f64.NAN]
+    )?
+    let v = a.view()
+    assert v.tanh().get([0])?.to_bits() == std.f64.SIGN
+    assert v.sinh().get([0])?.to_bits() == std.f64.SIGN
+    assert v.cosh().get([0])? == 1.0
+    assert v.asin().get([2])? == -std.f64.PI / 2.0
+    assert v.asin().get([3])? == std.f64.PI / 2.0
+    assert v.acos().get([2])? == std.f64.PI
+    assert v.acos().get([3])? == 0.0
+    assert v.atan().get([5])? == std.f64.PI / 2.0
+    for x in [v.asin().get([4])?, v.acos().get([4])?, v.asin().get([5])?,
+              v.acos().get([5])?, v.atan().get([6])?] { assert x.is_nan() }
+    assert v.tanh().get([5])? == 1.0
+    assert v.sinh().get([5])? == std.f64.INFINITY
+    assert v.cosh().get([5])? == std.f64.INFINITY
+}
+
+test "hyperbolic and inverse trigonometric math supports f32 and strided views" {
+    let a = Tensor.from_vec<f32>([4], [-2.0, -0.5, 0.5, 2.0])?
+    let v = a.view().slice(0, Slice { start: .Some(3), step: -2 })?
+    assert v.tanh().shape().to_vec() == [2]
+    assert v.sinh().get([0])? == Element.narrow<f32>(std.f64.sinh(2.0))
+    assert v.cosh().get([1])? == Element.narrow<f32>(std.f64.cosh(0.5))
+    assert v.asin().get([1])? == Element.narrow<f32>(std.f64.asin(-0.5))
+    assert v.acos().get([1])? == Element.narrow<f32>(std.f64.acos(-0.5))
+    assert v.atan().get([0])? == Element.narrow<f32>(std.f64.atan(2.0))
+    let empty = Tensor.zeros<f32>([0, 2])?
+    assert empty.view().tanh().shape().to_vec() == [0, 2]
+}
+
 test "floor ceil round and sign follow NumPy semantics for f64" {
     let a = Tensor.from_vec<f64>(
         [7],
