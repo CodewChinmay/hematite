@@ -5,7 +5,7 @@ passing test with the same name in
 [cookbook_tests.blood](../examples/cookbook_tests.blood). In the table `a`,
 `b` and `x` are views, from `tensor.view()` or
 `hematite.View.from_slice<f64>(shape, values)?`. Everything here works in v0.4.0,
-except `log_softmax`, which comes with v0.5.
+except `log_softmax` and `Tensor.apply`, which come with v0.5.
 
 | The loop computes | Use | Test |
 |---|---|---|
@@ -16,6 +16,7 @@ except `log_softmax`, which comes with v0.5.
 | a column gathered into a new Vec | `x.select(1, j)?` | one column without copying |
 | `d[i] = x[i + 1] - x[i]` | `x.diff()?` | differences between neighbours |
 | the same operation into one buffer | `a.apply_into(.Add, b, mut out)?` | reuse one output |
+| `x[i][j] += y[j]` in an array that you own | `t.apply(.Add, y)?` for the tensor `t`, also `.Sub`, `.Mul` and `.Div` | update an array in place |
 | `y[i] = x[i].sqrt()` | `x.sqrt()`, `exp()`, `log()`, `pow(2.0)`... | apply a function to every value |
 | `z[i][j] = (x[i][j] - mean[j]) / sd[j]` | subtract the means, then divide by `x.stddev_axis(0, 1, .Keep)?` | standardize columns |
 | the index of the largest value per row | `x.argmax_axis(1)?` | largest position in each row |

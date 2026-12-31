@@ -1013,3 +1013,39 @@ The [separate comparison](../benchmarks/results/apple-m4-images.json)
 used the [example commands](../examples/images/README.md#five-seeds-on-apple-m4)
 in a fresh environment. Blood took 262.15 ms and PyTorch 227.34 ms.
 Both averaged 93.83%. Every reload matched.
+
+## 2026-12-31 · Arithmetic in place (#44)
+
+- **Name.** `Tensor.apply(op, other)`. It takes the same operations as `apply_into`, without the "into". Methods that change an array
+  are already plain verbs on `Tensor` (`set`, `fill`, `assign`), and methods that return a new one are on `View`. "Apply" also fits a
+  function of one array, so in-place math can follow the same pattern. `add_in_place` would need one method per operation.
+- **Kernel.** The compiler doesn't allow one buffer as both input and output of `Element.row`. Each element type has a small new loop
+  that reads its left side from the output and uses the existing SIMD operations, lane loads and scalar tail. The existing loops are unchanged.
+- **Rejected: a stack buffer.** Copying 64 values at a time to the stack and calling `Element.row` needs no new loop, but is slower for large arrays.
+  Best of 15 samples for adding n x n arrays on Apple M4, in nanoseconds per call:
+
+| Type, n | `apply_into`, other output | `apply` | Stack buffer | `add`, new array |
+|---|---:|---:|---:|---:|
+| f64, 8 | 58 | 28 | 37 | 84 |
+| f64, 128 | 2,635 | 2,744 | 4,963 | 4,149 |
+| f64, 1024 | 216,075 | 174,483 | 333,866 | 247,216 |
+| f32, 8 | 49 | 24 | 28 | 74 |
+| f32, 128 | 999 | 811 | 2,504 | 3,046 |
+| f32, 1024 | 97,262 | 85,416 | 176,258 | 141,529 |
+
+- **No allocation when broadcasting.** `apply_into` stores expanded strides for each call. `apply` finds the start of each row from the
+  strides of the view, so it needs no storage for any layout. A test with an allocation budget of zero covers six layouts in both types.
+- **Digit reader.** 4,000 steps, with the update in place and the gradient scaled in place. The four saved weight files of the graph
+  version are identical to those before. Median [Q1-Q3] in milliseconds, with the order swapped in every other pair:
+
+| Method | Pairs | Before | After | Median paired ratio | Allocations before | After |
+|---|---:|---:|---:|---:|---:|---:|
+| Graph | 60 | 123.38 [122.13-124.85] | 118.55 [117.07-119.29] | 0.960 | 1,444,024 | 1,284,024 |
+| Manual | 40 | 139.68 [138.56-140.84] | 133.82 [132.58-135.05] | 0.959 | 872,024 | 712,024 |
+
+  [Raw samples](../benchmarks/results/apple-m4-in-place.json). The one-minute load was 4.15 before and 3.67 after. An earlier run of 60 graph
+  pairs gave a ratio of 0.946. The remaining allocations come from the graph, the products and the batches.
+- **Deliberate faults.** 24, one at a time. The first tests caught 22. A missing check for empty arrays and a wrong stride for an outer axis of
+  size one passed, because the generated cases rarely contain them. A test with every smaller shape of four fixed shapes now catches both.
+- **Other workloads.** `make benchmark` against v0.3 showed column sums at 489.94 vs 395.94 us for n = 1024 and native covariance at 64.99 vs
+  56.91 us for n = 128. With `--samples 41` they were 525.76 vs 529.38 and 70.73 vs 72.47 us. The other 28 comparisons were within 10%.
