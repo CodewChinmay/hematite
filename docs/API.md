@@ -152,7 +152,7 @@ let loss = scores.cross_entropy([2, 0, -1])?
 `x.conv2d(filters, stride, padding)?` slides filters over a batch of images. `stride` is 1 and `padding` is 0 unless you give them.
 
 ```blood
-let y = x.view().conv2d(filters.view(), padding: 1)?
+let y = x.view().conv2d(filters.view(), 1, 1)?
 ```
 
 | Array | Shape |

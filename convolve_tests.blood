@@ -247,7 +247,7 @@ test "infinities and NaN reach only the places that meet them, and padding count
         // Zero padding times an infinite weight is NaN, as in PyTorch.
         let one = conv_grid<f64>([1, 1, 1, 2], [1.0, 1.0])?
         let steep = conv_grid<f64>([1, 1, 1, 2], [inf, 1.0])?
-        let z = one.view().conv2d(steep.view(), padding: 1)?
+        let z = one.view().conv2d(steep.view(), 1, 1)?
         assert conv_equal(z.view().select(2, 1)?, conv_grid<f64>([1, 1, 3], [nan, inf, inf])?.view())
     }
 }
