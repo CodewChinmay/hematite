@@ -68,6 +68,8 @@ examples: | build
 	blood build --frozen examples.gaussian.main -o build/gaussian
 	blood test --release --frozen digits.digits_tests
 	blood build --release --frozen digits.network.main -o build/network
+	blood build --release --frozen images.train.main -o build/train-images
+	blood build --release --frozen images.predict.main -o build/predict-images
 	$(PYTHON) validation/apps.py
 
 .PHONY: compare-arrays compare-numerics compare-migration

@@ -217,6 +217,30 @@ def check_network_weights(mode, tmp, got, x, labels):
     print(f"network ({mode}): f32 weights give the same loss and accuracy in NumPy, {right[1437:].sum()} of 360 held-out digits")
 
 
+def images():
+    """Train on a prefix and compare all validation score bits across processes."""
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        data = folder / "validation.csv"
+        with open("examples/digits/data/digits.csv") as source:
+            data.write_text("".join(next(source) for _ in range(1437)))
+        result = json.loads(subprocess.check_output(
+            ["build/train-images", data, folder, "1200", "42", "5"], timeout=10))
+        scores = folder / "scores.npy"
+        reload = folder / "reload.npy"
+        subprocess.run(["build/predict-images", data, folder / "model.safetensors", "1200", reload],
+                       check=True, timeout=10)
+        if scores.read_bytes() != reload.read_bytes():
+            raise AssertionError("reloaded scores differ")
+        y = np.load(scores)
+        if y.shape != (237, 10) or y.dtype != np.float32 or not np.isfinite(y).all():
+            raise AssertionError("invalid digit scores")
+        correct = int((y.argmax(axis=1) == np.loadtxt(data, delimiter=",")[1200:, -1]).sum())
+        if correct < 210 or result["correct"] != correct or result["total"] != 237:
+            raise AssertionError(result)
+        print(f"images: {correct}/237 validation digits, identical scores after reload")
+
+
 if __name__ == "__main__":
     sensors()
     regression()
@@ -224,3 +248,4 @@ if __name__ == "__main__":
     gaussian()
     heat()
     network()
+    images()

@@ -15,9 +15,10 @@ fn initial(seed: u64) -> Vec<hematite.NamedTensor<f32>> fails { hematite.Error }
     ]
 }
 
-fn train(mut weights: [hematite.NamedTensor<f32>], pixels: [f32], labels: [i64], epochs: u64)
+fn train(mut weights: [hematite.NamedTensor<f32>], pixels: [f32], labels: [i64], epochs: u64) -> u64
     needs { blas.Blas } fails { hematite.Error, blas.Error } {
     let adam = hematite.Adam.new(weights, 0.01)?
+    let begin = std.perf.now_ns()
     for _ in 0..epochs {
         let start: u64 = 0
         while start < labels.len() {
@@ -32,6 +33,7 @@ fn train(mut weights: [hematite.NamedTensor<f32>], pixels: [f32], labels: [i64],
             start = end
         }
     }
+    std.perf.now_ns() - begin
 }
 
 // Export a reference batch for the comparison, without taking an optimizer step.
@@ -64,9 +66,7 @@ pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError, std.Malformed
             reference(dir, weights, pixels, labels)?
             return
         }
-        let start = std.perf.now_ns()
-        train(mut weights, pixels, labels[0..cut], epochs)?
-        let ns = std.perf.now_ns() - start
+        let ns = train(mut weights, pixels, labels[0..cut], epochs)?
         std.sys.Fs.write("$dir/model.safetensors", hematite.to_safetensors(weights)?)?
         let y = images.model.predict(weights, images.model.batch(pixels, cut, labels.len())?)?
         std.sys.Fs.write("$dir/scores.npy", y.view().to_npy()?)?
