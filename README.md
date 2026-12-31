@@ -27,6 +27,12 @@ views that copy nothing, and a wrong shape is an error your program can handle, 
 | Training, saved weights | `adam.step(mut weights, g.values(slopes)?)?`, `hematite.to_safetensors(weights)?` |
 | Random arrays, `.npy` files | `Tensor.normal<f32>([2, 3], mut rng)?`, `Tensor.from_npy<f64>(bytes)?` |
 
+<a href="benchmarks/README.md#exp-log-sin-and-cos"><img src="site/speed.png" width="838" alt="Faster math. Milliseconds for one call on 1024 by 1024 f64 values, Hematite against NumPy: exp 0.96 and 1.57, log 1.72 and 1.86, sin 1.67 and 2.27, cos 1.68 and 2.27. One thread, Apple M4."></a>
+
+In f64, `exp`, `log`, `sin` and `cos` take 7 to 39% less time than NumPy 2.6.0. In f32, `exp` is faster too, but `log`, `sin` and `cos` are 7 to 30%
+slower. The faster `log`, `sin` and `cos` are on `main` and come with the next release. [All numbers](benchmarks/README.md#exp-log-sin-and-cos),
+and [where NumPy is faster](#evidence-and-limits).
+
 New in v0.5: layers, optimizers and saved weights for small and medium networks. Start with [a complete example](#train-a-network) or
 [the training guide](docs/TRAINING.md). Speed and memory come next. See [the roadmap](docs/ROADMAP.md).
 
