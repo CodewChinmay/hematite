@@ -86,7 +86,7 @@ Still to do:
 
 - Integer and boolean arrays with written rules for overflow and conversion.
 - Sorting. Unique values, set operations, histograms, quantiles and `einsum` are already in v0.6.
-- `.npz` archives, more `.npy` types, and reading a CSV straight into an array.
+- More `.npy` types, and reading a CSV straight into an array. `.npz` archives are already in v0.6.
 - Close the gaps in the [100 NumPy calls](NUMPY.md) or explain why we leave them out.
 
 ### v0.8 GPU and other backends
