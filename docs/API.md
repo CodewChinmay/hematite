@@ -371,6 +371,16 @@ privileges. There is no implicit provider switch or automatic fallback.
 
 Providers add in different orders, so results can differ in the last digits.
 
+**Several threads.** Hematite never starts a thread. To use several for large products, copy
+[one file](../examples/threads.blood) into your program. It gives the same bits as `Portable`:
+
+```blood
+provide { std.tasks.PoolTasks, Threads(4) } { x.matmul(y)? }
+```
+
+Your program needs the `.Scheduler` capability. On an Apple M4, four threads multiplied two 1024 × 1024 f64 matrices in 13.4 ms instead
+of 44.6 ms ([all sizes](../benchmarks/README.md#products-on-several-threads)). Products with 64 rows or fewer stay on the calling thread.
+
 ## Gradients
 
 A `Graph<T>` records operations as they run and gives the gradient of the result.

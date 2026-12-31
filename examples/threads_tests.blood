@@ -1,0 +1,81 @@
+namespace examples.threads_tests
+
+priv fn small_integers(rows: u64, ld: u64, step: u64, span: u64) -> Vec<f64> {
+    let out = Vec.with_capacity<f64>(rows * ld)
+    for i in 0..rows * ld { out.push((i * step % span).to_f64() - (span / 2).to_f64()) }
+    out
+}
+
+priv fn narrow(xs: [f64]) -> Vec<f32> {
+    let out = Vec.with_capacity<f32>(xs.len())
+    for x in xs { out.push(x.to_f32()) }
+    out
+}
+
+priv fn check_thread_bits(m: u64, n: u64, k: u64, ta: blas.Transpose, tb: blas.Transpose, pad: u64, beta: f64)
+    needs { blas.Blas } fails { blas.Error } {
+    let (ar, ac) = if ta is .NoTrans { (m, k) } else { (k, m) }
+    let (br, bc) = if tb is .NoTrans { (k, n) } else { (n, k) }
+    let lda = ac + pad
+    let ldb = bc + pad + 1
+    let ldc = n + pad + 2
+    let a = small_integers(1, ar * lda + 3, 5, 23)
+    let b = small_integers(1, br * ldb + 5, 3, 17)
+    let c = small_integers(1, m * ldc + 9, 7, 11)
+    for i in 0..a.len() { a[i] /= 7.0 }
+    for i in 0..b.len() { b[i] /= 11.0 }
+    if m > 0 && n > 0 && k > 0 {
+        a[3] = std.f64.INFINITY
+        b[5] = std.f64.NEG_INFINITY
+        c[7] = std.f64.NAN
+        a[3 + (ar - 1) * lda + ac - 1] = std.f64.NAN
+    }
+    let s = narrow(a)
+    let t = narrow(b)
+    let u = narrow(c)
+    let v = narrow(c)
+    let x = c.clone()
+    // End the slices at the last logical element. No trailing padding is required.
+    let end = if m == 0 { 7u64 } else { 7 + (m - 1) * ldc + n }
+    provide { hematite.Portable } {
+        blas.Blas.dgemm(ta, tb, m, n, k, 0.7, a[3..], lda, b[5..], ldb, beta, mut x[7..end], ldc)?
+        blas.Blas.sgemm(ta, tb, m, n, k, 0.7f32, s[3..], lda, t[5..], ldb, beta.to_f32(), mut u[7..end], ldc)?
+    }
+    blas.Blas.dgemm(ta, tb, m, n, k, 0.7, a[3..], lda, b[5..], ldb, beta, mut c[7..end], ldc)?
+    blas.Blas.sgemm(ta, tb, m, n, k, 0.7f32, s[3..], lda, t[5..], ldb, beta.to_f32(), mut v[7..end], ldc)?
+    for i in 0..c.len() {
+        assert c[i].to_bits() == x[i].to_bits()
+        assert v[i].to_bits() == u[i].to_bits()
+    }
+}
+
+test "threaded products match every portable bit" {
+    let shapes: Vec<(u64, u64, u64)> = [(0, 3, 4), (7, 0, 4), (7, 2, 0), (1, 21, 33), (17, 1, 15), (131, 73, 259)]
+    provide { std.tasks.PoolTasks, examples.threads.Threads(3) } {
+        check_thread_bits(97, 2051, 11, .Trans, .NoTrans, 2, 1.0)?
+        check_thread_bits(96, 128, 257, .NoTrans, .Trans, 3, 0.0)?
+    }
+    for threads in [0u64, 1, 2, 3, 4, std.u64.MAX] {
+        provide { std.tasks.PoolTasks, examples.threads.Threads(threads) } {
+            for ta in [blas.Transpose.NoTrans, blas.Transpose.Trans] {
+                for tb in [blas.Transpose.NoTrans, blas.Transpose.Trans] {
+                    for beta in [0.0f64, 1.0] {
+                        for (m, n, k) in shapes {
+                            check_thread_bits(m, n, k, ta, tb, threads % 3 + 1, beta)?
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "threaded products reject short buffers and invalid strides before writing" {
+    provide { std.tasks.PoolTasks, examples.threads.Threads(4) } {
+        let a = Vec.filled(128 * 128, 1.0f64)
+        let c = Vec.filled(128 * 128, 3.0f64)
+        assert (try blas.Blas.dgemm(.NoTrans, .NoTrans, 128, 128, 128, 1.0, a, 128, a, 127, 0.0, mut c, 128)) is .Err(.InvalidLeadingDim)
+        assert (try blas.Blas.dgemm(.NoTrans, .NoTrans, 128, 128, 128, 1.0, a, 128, a, 128, 0.0, mut c[1..], 128)) is .Err(.BufferTooSmall)
+        for x in c { assert x == 3.0 }
+    }
+}

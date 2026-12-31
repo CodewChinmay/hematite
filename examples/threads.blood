@@ -1,0 +1,121 @@
+// Matrix products on several threads. Copy this file into your program and change the namespace.
+// The program needs the `.Scheduler` capability. Hematite needs none and never starts a thread.
+namespace examples.threads
+
+// Rows for each thread, or 0 to stay on the calling thread. `hematite.Portable` works on six rows at a time.
+// Blocks of whole groups, each large enough to be packed, keep every bit of the result.
+priv fn block_rows(threads: u64, m: u64, n: u64, k: u64) -> u64 needs { std.tasks.Tasks } {
+    if threads <= 1 || m <= 64 || n.to_f64() * k.to_f64() < 8192.0 { return 0 }
+    if m.to_f64() * n.to_f64() * k.to_f64() < 2097152.0 { return 0 }
+    let count = std.num.min(threads, std.tasks.Tasks.width())
+    if count <= 1 { return 0 }
+    ((m - 1) / 6 / count + 1) * 6
+}
+
+priv fn sblock(ta: blas.Transpose, tb: blas.Transpose, m: u64, n: u64, k: u64, alpha: f32, a: [f32], lda: u64,
+    b: [f32], ldb: u64, beta: f32, mut c: [f32], ldc: u64) {
+    provide { hematite.Portable } {
+        // The whole product was checked, so a block cannot be refused.
+        try { blas.Blas.sgemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, mut c, ldc)? } catch { _ => assert false }
+    }
+}
+
+priv fn dblock(ta: blas.Transpose, tb: blas.Transpose, m: u64, n: u64, k: u64, alpha: f64, a: [f64], lda: u64,
+    b: [f64], ldb: u64, beta: f64, mut c: [f64], ldc: u64) {
+    provide { hematite.Portable } {
+        // The whole product was checked, so a block cannot be refused.
+        try { blas.Blas.dgemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, mut c, ldc)? } catch { _ => assert false }
+    }
+}
+
+/// Like `hematite.Portable`, with up to `threads` threads for large matrix products and the same bits.
+pub layer Threads(threads: u64): blas.Blas needs { std.tasks.Tasks } {
+    @inline(always)
+    fn sgemm(ta: blas.Transpose, tb: blas.Transpose, m: u64, n: u64, k: u64, alpha: f32, a: [f32], lda: u64,
+        b: [f32], ldb: u64, beta: f32, mut c: [f32], ldc: u64) fails { blas.Error } {
+        let rows = block_rows(threads, m, n, k)
+        if rows == 0 {
+            provide { hematite.Portable } { blas.Blas.sgemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, mut c, ldc)? }
+            return
+        }
+        blas.validate_gemm(ta, tb, m, n, k, lda, a.len(), ldb, b.len(), ldc, c.len())?
+        let step = if ta == .NoTrans { lda } else { 1 }
+        std.tasks.par_for_chunks_mut(mut c[..(m - 1) * ldc + n], rows * ldc) { i, mut part =>
+            let first = i * rows
+            sblock(ta, tb, std.num.min(rows, m - first), n, k, alpha, a[first * step..], lda, b, ldb, beta, mut part, ldc)
+        }
+    }
+    @inline(always)
+    fn dgemm(ta: blas.Transpose, tb: blas.Transpose, m: u64, n: u64, k: u64, alpha: f64, a: [f64], lda: u64,
+        b: [f64], ldb: u64, beta: f64, mut c: [f64], ldc: u64) fails { blas.Error } {
+        let rows = block_rows(threads, m, n, k)
+        if rows == 0 {
+            provide { hematite.Portable } { blas.Blas.dgemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, mut c, ldc)? }
+            return
+        }
+        blas.validate_gemm(ta, tb, m, n, k, lda, a.len(), ldb, b.len(), ldc, c.len())?
+        let step = if ta == .NoTrans { lda } else { 1 }
+        std.tasks.par_for_chunks_mut(mut c[..(m - 1) * ldc + n], rows * ldc) { i, mut part =>
+            let first = i * rows
+            dblock(ta, tb, std.num.min(rows, m - first), n, k, alpha, a[first * step..], lda, b, ldb, beta, mut part, ldc)
+        }
+    }
+    fn sdot(n: u64, x: [f32], incx: u64, y: [f32], incy: u64) -> f32 fails { blas.Error } {
+        provide { hematite.Portable } { blas.Blas.sdot(n, x, incx, y, incy)? }
+    }
+    fn saxpy(n: u64, alpha: f32, x: [f32], incx: u64, mut y: [f32], incy: u64) fails { blas.Error } {
+        provide { hematite.Portable } { blas.Blas.saxpy(n, alpha, x, incx, mut y, incy)? }
+    }
+    fn sscal(n: u64, alpha: f32, mut x: [f32], incx: u64) fails { blas.Error } {
+        provide { hematite.Portable } { blas.Blas.sscal(n, alpha, mut x, incx)? }
+    }
+    fn snrm2(n: u64, x: [f32], incx: u64) -> f32 fails { blas.Error } {
+        provide { hematite.Portable } { blas.Blas.snrm2(n, x, incx)? }
+    }
+    fn sgemv(trans: blas.Transpose, m: u64, n: u64, alpha: f32, a: [f32], lda: u64, x: [f32], incx: u64,
+        beta: f32, mut y: [f32], incy: u64) fails { blas.Error } {
+        provide { hematite.Portable } { blas.Blas.sgemv(trans, m, n, alpha, a, lda, x, incx, beta, mut y, incy)? }
+    }
+    fn ddot(n: u64, x: [f64], incx: u64, y: [f64], incy: u64) -> f64 fails { blas.Error } {
+        provide { hematite.Portable } { blas.Blas.ddot(n, x, incx, y, incy)? }
+    }
+    fn daxpy(n: u64, alpha: f64, x: [f64], incx: u64, mut y: [f64], incy: u64) fails { blas.Error } {
+        provide { hematite.Portable } { blas.Blas.daxpy(n, alpha, x, incx, mut y, incy)? }
+    }
+    fn dscal(n: u64, alpha: f64, mut x: [f64], incx: u64) fails { blas.Error } {
+        provide { hematite.Portable } { blas.Blas.dscal(n, alpha, mut x, incx)? }
+    }
+    fn dnrm2(n: u64, x: [f64], incx: u64) -> f64 fails { blas.Error } {
+        provide { hematite.Portable } { blas.Blas.dnrm2(n, x, incx)? }
+    }
+    fn dgemv(trans: blas.Transpose, m: u64, n: u64, alpha: f64, a: [f64], lda: u64, x: [f64], incx: u64,
+        beta: f64, mut y: [f64], incy: u64) fails { blas.Error } {
+        provide { hematite.Portable } { blas.Blas.dgemv(trans, m, n, alpha, a, lda, x, incx, beta, mut y, incy)? }
+    }
+}
+
+// The median time of five products of two n by n matrices, in microseconds.
+priv fn time(x: hematite.View<f64>) -> u64 needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let times: Vec<u64> = []
+    for _ in 0..5 {
+        let start = std.perf.now_ns()
+        let y = x.matmul(x)?
+        times.push((std.perf.now_ns() - start) / 1000)
+        assert y.len() == x.len()
+    }
+    times.sort()
+    times[2]
+}
+
+pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let rng = std.rand.seeded(1)
+        for n in [256u64, 512, 1024] {
+            let x = hematite.Tensor.normal<f64>([n, n], mut rng)?
+            let one = provide { hematite.Portable } { time(x.view())? }
+            let two = provide { Threads(2) } { time(x.view())? }
+            let four = provide { Threads(4) } { time(x.view())? }
+            std.sys.Stdio.write_out("${n} x ${n}: 1 thread ${one} us, 2 threads ${two} us, 4 threads ${four} us\n")?
+        }
+    }
+}
