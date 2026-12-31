@@ -24,6 +24,25 @@ python3 benchmarks/pull_request.py --base origin/main --head HEAD
 
 This compares commits, so commit your work first. [The log](../docs/ENGINEERING.md) has the measurements behind the limit.
 
+## Products on several threads
+
+Measured on an Apple M4 with 10 cores on 2026-12-31, with [the provider to copy](../examples/threads.blood) and `hematite.Portable` in alternating
+order. Median milliseconds for one square product ([raw samples](results/apple-m4-threads.csv)):
+
+| Type | n | `Portable` | 1 thread | 2 threads | 4 threads |
+|---|---:|---:|---:|---:|---:|
+| f32 | 512 | 3.08 | 3.09 | 1.59 | 0.85 |
+| f64 | 512 | 6.13 | 6.12 | 3.14 | 1.70 |
+| f32 | 1024 | 21.76 | 21.50 | 11.15 | 5.99 |
+| f64 | 1024 | 44.56 | 43.59 | 22.09 | 13.36 |
+| f32 | 2048 | 160.37 | 159.65 | 83.08 | 53.06 |
+| f64 | 2048 | 320.86 | 322.51 | 167.04 | 111.93 |
+
+**Small products.** The extra call costs about 1 ns. That is 10% to 19% of a 1 × 1 product and about 10% of a 2 × 2 product. From 3 × 3 up
+to 64 × 64 no median was more than 5% slower. Peak memory at n = 2048 was 173 MB, matrices included.
+
+Build with `blood build --release examples.threads_timing.main -o build/threads`, then run `build/threads 1 64 9` or `build/threads 1024 1024 13`.
+
 ## Linux on ARM
 
 First run on the hosted `ubuntu-24.04-arm` machine, on 2026-12-31 at

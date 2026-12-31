@@ -61,6 +61,11 @@ examples: | build
 	./build/views
 	blood build --frozen examples.nearest.main -o build/nearest
 	./build/nearest
+	blood build --release --frozen examples.threads.main -o build/product-threads
+	./build/product-threads
+	blood build --release --frozen examples.threads_timing.main -o build/threads
+	./build/threads 130 130 1
+	blood test --release --frozen examples.threads_tests
 	blood build --frozen native_example.main -o build/native
 	./build/native
 	blood build --frozen examples.sensors.main -o build/sensors
@@ -120,10 +125,11 @@ consumer:
 	sed 's/namespace examples/namespace consumer/' "$$root/examples/main.blood" > main.blood; \
 	blood run --release; \
 	blood pkg add csv; \
-	for app in table sensors decay heat views regression gaussian; do \
+	for app in table sensors decay heat views regression gaussian threads; do \
 		sed 's/examples[.]/consumer./g' "$$root/examples/$$app.blood" > "$$app.blood"; \
 	done; \
 	blood run --release consumer.views.main; \
+	blood run --release consumer.threads.main; \
 	blood run --release consumer.sensors.main < "$$root/examples/data/sensors.csv"; \
 	blood run --release consumer.decay.main < "$$root/examples/data/decay.csv"; \
 	blood run --release consumer.heat.main > heat.json; \

@@ -13,6 +13,13 @@ blood run --release examples.regression.main < examples/data/regression.csv
 blood run --release examples.gaussian.main < examples/data/gaussian.csv
 ```
 
+## Products on several threads
+
+[Multiply large matrices faster](threads.blood) · [Its tests](threads_tests.blood)
+
+Copy `threads.blood` into your program and change its namespace. `Threads(4)` then replaces `hematite.Portable` and uses up to four
+threads for large products, with the same bits. Run `blood run --release examples.threads.main` to see if it helps on your machine.
+
 ## Sensor measurements
 
 [Analyze a CSV](sensors.blood) · [Input](data/sensors.csv)
