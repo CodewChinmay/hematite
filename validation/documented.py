@@ -4,6 +4,9 @@ Each one needs a `///` description, which `blood show` prints. Each public funct
 must also be named in docs/API.md, inside backticks or a code block. The list of
 public items comes from the compiler, and is checked against the source text so
 that a change in the compiler's output cannot make this pass by finding nothing.
+
+Every Blood snippet in docs/TRAINING.md must be a run of whole lines from examples/letters,
+which `make examples` compiles and runs. Only the indentation may differ.
 """
 
 from pathlib import Path
@@ -33,6 +36,21 @@ def compiler_map(files):
     sys.exit(f"blood map failed with status {run.returncode}\n{run.stdout}{run.stderr}")
 
 
+def unindented(lines):
+    margin = min((len(s) - len(s.lstrip()) for s in lines if s.strip()), default=0)
+    return [s[margin:].rstrip() for s in lines]
+
+
+def untested_snippets():
+    guide = Path("docs/TRAINING.md").read_text(encoding="utf-8")
+    snippets = [s.splitlines() for s in re.findall(r"^```blood\n(.*?)^```$", guide, re.S | re.M)]
+    if not snippets:
+        sys.exit("docs/TRAINING.md has no Blood snippets")
+    code = [p.read_text(encoding="utf-8").splitlines() for p in sorted(Path("examples/letters").glob("*.blood"))]
+    return ["docs/TRAINING.md: not in examples/letters: " + s[0] for s in snippets
+            if not any(unindented(lines[i:i + len(s)]) == unindented(s) for lines in code for i in range(len(lines)))]
+
+
 def main():
     files = sources()
     text = compiler_map(files)
@@ -51,7 +69,7 @@ def main():
     prompt = re.search(r"^```text\n(.+)\n```$", Path("JOIN.md").read_text(encoding="utf-8"), re.M).group(1)
     page = re.search(r'<p id="prompt">(.*?)</p>', Path("index.html").read_text(encoding="utf-8")).group(1)
 
-    problems = []
+    problems = untested_snippets()
     if prompt not in Path("README.md").read_text(encoding="utf-8").splitlines():
         problems.append("README.md: use the prompt from JOIN.md")
     if re.sub(r"<[^>]+>", "", page) != prompt:

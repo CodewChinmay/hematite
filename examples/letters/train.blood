@@ -1,0 +1,61 @@
+namespace letters.train
+
+const WIDTH: u64 = 128
+const BATCH: u64 = 64
+const RATE: f64 = 0.002
+const DROPOUT: f64 = 0.4
+
+fn random_positions(end: u64, mut rng: std.rand.Rng) -> Vec<u64> {
+    let positions: Vec<u64> = []
+    for _ in 0..BATCH { positions.push(rng.range_u64(letters.model.CONTEXT, end)) }
+    positions
+}
+
+fn step(mut weights: [hematite.NamedTensor<f32>], mut adam: hematite.Adam<f32>, before: [i64], next: [i64], mut rng: std.rand.Rng)
+    needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let g = hematite.Graph.new<f32>()
+    let w = g.inputs(weights)
+    let h = letters.model.hidden(mut g, w, before)?
+    let kept = g.dropout(h, DROPOUT, mut rng)?
+    let scores = letters.model.output(mut g, w, kept)?
+    let loss = g.cross_entropy(scores, next)?
+    let slopes = g.gradient(loss, w)?
+    adam.step(mut weights, g.values(slopes)?)?
+}
+
+// The loss of a guess that knows only how often each letter occurs in the training part.
+fn by_frequency(text: [i64], next: [i64]) -> f64 {
+    let counts = Vec.filled<f64>(letters.model.ALPHABET.len(), 1.0)
+    let end = letters.model.cut(text)
+    for class in text[0..end] { counts[class.to_u64()] += 1.0 }
+    let total = (end + counts.len()).to_f64()
+    let loss = 0.0f64
+    for class in next { loss -= (counts[class.to_u64()] / total).ln() }
+    loss / next.len().to_f64()
+}
+
+/// Usage: train TEXT DIRECTORY SEED STEPS. Write model.safetensors and the held-out scores.
+pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError, std.Malformed, std.Overflow, std.NotFound } {
+    provide { std.sys.Host, hematite.Portable } {
+        let args = std.os.args()
+        assert args.len() == 4
+        let text = letters.model.encode(std.sys.Fs.read_text(args[0])?)?
+        let (held, answers) = letters.model.batch(text, letters.model.held_out(text))
+        let rng = std.rand.seeded(std.num.parse_u64(args[2])?)
+        let weights = letters.model.initial<f32>(WIDTH, mut rng)?
+        let start = letters.model.predict(weights, held)?.view().cross_entropy(answers)?
+
+        let adam = hematite.Adam.new(weights, RATE)?
+        for _ in 0..std.num.parse_u64(args[3])? {
+            let positions = random_positions(letters.model.cut(text), mut rng)
+            let (before, next) = letters.model.batch(text, positions)
+            step(mut weights, mut adam, before, next, mut rng)?
+        }
+
+        std.sys.Fs.write("${args[1]}/model.safetensors", hematite.to_safetensors(weights)?)?
+        let scores = letters.model.predict(weights, held)?
+        std.sys.Fs.write("${args[1]}/scores.npy", scores.view().to_npy()?)?
+        let loss = scores.view().cross_entropy(answers)?
+        std.sys.Stdio.write_out("{\"letters\":${answers.len()},\"by_frequency\":${by_frequency(text, answers)},\"before\":$start,\"after\":$loss}\n")?
+    }
+}

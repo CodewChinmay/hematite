@@ -51,8 +51,9 @@ def main():
         shutil.copytree(old / "examples", new / "examples")
         sources = sorted((new / "examples").rglob("*.blood"))
         subprocess.run([sys.executable, "tools/migrate_v03.py", *sources], check=True, stdout=subprocess.DEVNULL)
-        # The current workspace also needs this member, which did not exist in v0.2.
-        shutil.copytree("examples/images", new / "examples/images")
+        # The current workspace also needs these members, which did not exist in v0.2.
+        for name in ("images", "letters"):
+            shutil.copytree(f"examples/{name}", new / "examples" / name)
         subprocess.run(["blood", "test", "--release", "--frozen", "examples", "digits"], cwd=new, check=True, stdout=subprocess.DEVNULL)
         before, after = outputs(old), outputs(new)
         for name in PROGRAMS:

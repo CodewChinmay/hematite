@@ -1049,3 +1049,32 @@ Both averaged 93.83%. Every reload matched.
   size one passed, because the generated cases rarely contain them. A test with every smaller shape of four fixed shapes now catches both.
 - **Other workloads.** `make benchmark` against v0.3 showed column sums at 489.94 vs 395.94 us for n = 1024 and native covariance at 64.99 vs
   56.91 us for n = 128. With `--samples 41` they were 525.76 vs 529.38 and 70.73 vs 72.47 us. The other 28 comparisons were within 10%.
+
+## 2026-12-31 · Training guide and next-letter model
+
+[The guide](TRAINING.md) covers what was hard to find in the API page: embeddings, random batches, generic
+model functions, drawing a class and predicting without dropout. `make check-docs` requires each Blood snippet
+to be a run of whole lines from [the example](../examples/letters), so there is no second copy to compile.
+
+Settings were chosen on the first nine tenths of the text, with the last tenth of that part for validation (2,806 letters).
+Seed 1, batches of 64, width 128. Validation loss, where letter frequencies give 2.993:
+
+| Rate | Dropout | 500 steps | 1,000 | 2,000 | 4,000 |
+|---:|---:|---:|---:|---:|---:|
+| 0.001 | 0.2 | 2.256 | 2.090 | 1.950 | 1.871 |
+| 0.001 | 0.4 | 2.313 | 2.140 | 1.990 | 1.890 |
+| 0.002 | 0.2 | 2.120 | 2.008 | 1.879 | 1.851 |
+| 0.002 | 0.4 | 2.169 | 2.047 | 1.907 | 1.838 |
+
+We took the lowest, which is at the edge of the grid. On the real held-out tenth, seeds 1 to 3 gave 1.9346, 1.9450 and 1.9394.
+Letter frequencies give 3.0414. An earlier trial of 300 steps at rate 0.001 and dropout 0.2 had also printed a held-out loss, 2.566.
+It did not affect the choice. All reloaded scores had the same bytes.
+
+Awkward in the library:
+
+- Every generic function repeats `T: hematite.Element + Copy + std.Storable`.
+- There is no way to multiply an array by a number without making a scalar tensor and a view of it.
+- `check_gradient` takes one array. For a model, copy all weights into the graph and replace one node.
+- There is no softmax, so probabilities take `log_softmax` and `exp`, and no call draws a class.
+- Predicting builds a graph and copies the weights into it, once per generated letter.
+- The state of `Adam` cannot be saved, so training cannot continue exactly after loading.
