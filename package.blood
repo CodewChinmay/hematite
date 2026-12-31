@@ -4,6 +4,7 @@
 Package {
     name: "hematite"
     version: "0.5.1"
+    src: "src"
     caps: []
     deps: [
         Dep { name: "blas", source: .Blood }

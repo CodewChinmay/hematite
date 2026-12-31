@@ -21,8 +21,7 @@ ITEM = re.compile(r"  pub (\w+) hematite\.([\w.]+)(.*)")
 
 
 def sources():
-    return sorted(p for p in Path(".").glob("*.blood")
-                  if p.name not in ("package.blood", "workspace.blood") and not p.stem.endswith("_tests"))
+    return sorted(p for p in Path("src").glob("*.blood") if not p.stem.endswith("_tests"))
 
 
 def compiler_map(files):

@@ -702,7 +702,7 @@ gradient descent, with a loss that uses `cholesky` and `solve`. The data is synt
 
 ## 2026-12-31 · Gradient descent, momentum and Adam
 
-`GradientDescent` and `Adam` in [optimize.blood](../optimize.blood), for [issue 32](https://github.com/desboisGIT/hematite/issues/32).
+`GradientDescent` and `Adam` in [optimize.blood](../src/optimize.blood), for [issue 32](https://github.com/desboisGIT/hematite/issues/32).
 
 - **NaN and infinite gradients are refused** with `NotFinite` before the first write, so the last good weights survive. PyTorch writes NaN into
   the weights. The check reads every gradient once more.
@@ -727,7 +727,7 @@ gradient descent, with a loss that uses `cholesky` and `solve`. The data is synt
 
 ## 2026-12-31 · Safetensors files
 
-`from_safetensors` and `to_safetensors` in [safetensors.blood](../safetensors.blood), for [issue 33](https://github.com/desboisGIT/hematite/issues/33).
+`from_safetensors` and `to_safetensors` in [safetensors.blood](../src/safetensors.blood), for [issue 33](https://github.com/desboisGIT/hematite/issues/33).
 
 - **`std.json` reads the header.** Its pull reader keeps no tree, limits the depth and checks UTF-8 and escapes. A parser of our own would need all of
   that again. Broken surrogate pairs are refused, as in the reference reader. No new dependency and no capability.
@@ -749,7 +749,7 @@ gradient descent, with a loss that uses `cholesky` and `solve`. The data is synt
 
 ## 2026-12-31 · Dropout and layer normalization
 
-`Graph.dropout` and `Graph.layer_norm` in [layers.blood](../layers.blood). Both use existing graph operations, so there is no new step or rule.
+`Graph.dropout` and `Graph.layer_norm` in [layers.blood](../src/layers.blood). Both use existing graph operations, so there is no new step or rule.
 
 - **Dropout is `where` and a division.** The fixed mask already gives dropped elements a gradient of exactly zero, also behind an infinite or NaN
   slope. A product with zeros and ones would turn a dropped NaN into NaN.
@@ -774,7 +774,7 @@ gradient descent, with a loss that uses `cholesky` and `solve`. The data is synt
 
 ## 2026-12-31 · Two-dimensional convolution
 
-`View.conv2d` and `Graph.conv2d` in [convolve.blood](../convolve.blood), for [issue 29](https://github.com/desboisGIT/hematite/issues/29).
+`View.conv2d` and `Graph.conv2d` in [convolve.blood](../src/convolve.blood), for [issue 29](https://github.com/desboisGIT/hematite/issues/29).
 
 - **One rule for everything.** A convolution sums x · f · y over all pixels, weights and places that meet. Each of the three arrays is made
   from the other two in the same way, and those are also the gradients. So there is one private graph step that makes any of the three, and its
@@ -819,7 +819,7 @@ gradient descent, with a loss that uses `cholesky` and `solve`. The data is synt
 
 ## 2026-12-31 · Max and mean pooling
 
-`max_pool2d` and `mean_pool2d` for `View` and `Graph` in [pool.blood](../pool.blood), for [issue 30](https://github.com/desboisGIT/hematite/issues/30).
+`max_pool2d` and `mean_pool2d` for `View` and `Graph` in [pool.blood](../src/pool.blood), for [issue 30](https://github.com/desboisGIT/hematite/issues/30).
 
 - **No new graph step.** The graph operations take pixels from the flat array with `take` and reshape them. The maximum takes one pixel per
   square. The mean takes all pixels, one row per square, and reduces the rows. So gradients, second derivatives and the rule for pixels that are not
@@ -1631,3 +1631,8 @@ in a dense and in a broadcast row, a repeated operand in a strided row, infinity
 a class and in a conversion, f64 converted through f32, and blocks of 256 entries.
 
 Apple M4, Blood 0.0.28, load averages 2.4 before and 4.9 after.
+
+## Library files in `src`
+
+The library files moved from the root to `src`, with `src: "src"` in `package.blood`. GitHub lists 25 entries above the README instead of 79.
+The names, the namespace and the install command stay the same. Older sections of this log name files without the folder.
