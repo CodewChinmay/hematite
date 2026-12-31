@@ -885,7 +885,7 @@ place. Elements after the last total that is kept have gradient zero, even behin
 - Where the result is NaN, both slopes are NaN, as in `reduce_axis`. A choice that leaves this result out makes them zero.
 - `maximum` with zero gives a slope of one half at zero, where `relu` gives zero.
 
-`layer_norm(x, axes, epsilon)` and `dropout(x, rate, mut rng)` are described in [layers for training](#layers-for-training).
+`layer_norm`, `batch_norm`, `batch_norm_saved`, `attention` and `dropout` are described in [layers for training](#layers-for-training).
 
 `reshape(x, shape)`, `permute(x, order)`, `transpose(x)`, `broadcast_to(x, shape)`, `slice(x, axis, s)` and
 `take(x, axis, positions)` work like the array methods, and `concatenate(nodes, axis)` and `stack(nodes, axis)` like the
@@ -1036,7 +1036,71 @@ default epsilon of 1e-5.
 - **Refused:** a rate below 0, a rate of 1 or more, and NaN give `InvalidBounds`. The generator then stays where it was.
 
 To predict with the same bits as in training, use a graph for the prediction too and never call `gradient`. There is no array
-version of `layer_norm`.
+version of `layer_norm`, `batch_norm` or `attention`.
+
+### Batch normalization
+
+`g.batch_norm(x, axes, epsilon)?` is for training. A group is everything along `axes`: `[0]` for rows of features, and `[0, 2, 3]` for images
+of shape `[images, channels, rows, columns]`. It returns a `BatchNorm` with three fields:
+
+| Field | Holds |
+|---|---|
+| `value` | The node of the normalized input: x minus the mean of its group, divided by sqrt(variance + epsilon). This variance divides by n. |
+| `mean` | A tensor with the mean of each group. The axes of a group have length one, such as `[1, channels, 1, 1]`. |
+| `variance` | A tensor of the same shape with the sample variance, which divides by n - 1. It is for your running values. |
+
+`g.batch_norm_saved(x, mean, variance, epsilon)?` is for use after training. `mean` and `variance` are views that you kept, and they are
+constants: x minus the mean, divided by sqrt(variance + epsilon). The variance is used as it is.
+
+These are the rules of `torch.nn.BatchNorm1d` and `BatchNorm2d`, with the same default epsilon of 1e-5. PyTorch also normalizes with n and keeps the
+variance with n - 1.
+
+- **You keep the running values.** After each step, PyTorch moves them by a tenth: `running = 0.9 * running + 0.1 * batch`. It starts at mean 0 and
+  variance 1. [The guide](TRAINING.md#use-batch-normalization) shows the code.
+- **Weights from PyTorch** have shape `[channels]`. Reshape `weight`, `bias`, `running_mean` and `running_var` to `[1, channels]` or `[1, channels, 1, 1]`.
+- **Scale and shift** are ordinary weights. Use `mul` and `add`.
+- **The gradient** includes the mean and the variance of the batch. The tensors `mean` and `variance` are outside the graph.
+- **Constant groups** become exactly zero and have variance zero. **NaN and infinity** make their whole group NaN, and also its mean or variance.
+- **Large values** are safe in `value`, as in `layer_norm`. The mean or variance itself can overflow.
+- **Refused by `batch_norm`:** a group of fewer than two elements gives `DegreesOfFreedom`, as one row does. One image is enough if it has two pixels. An axis that
+  occurs twice gives `Permutation`.
+- **Refused by `batch_norm_saved`:** a mean or variance without exactly as many axes as `x` gives `Rank`, and one that does not broadcast to `x` gives `Broadcast`.
+  A negative variance gives `InvalidBounds`.
+- **Refused by both:** an epsilon that is not finite and above 0 in the element type gives `InvalidBounds`.
+
+### Attention
+
+`g.attention(queries, keys, values, mask)?` is scaled dot-product attention: softmax(queries keysᵀ / sqrt(width)) values. Each query gets a weighted mean of
+the values, with large weights where its key fits. The mask is optional.
+
+| Input | Shape |
+|---|---|
+| queries | `[..., places, width]` |
+| keys | `[..., others, width]` |
+| values | `[..., others, channels]` |
+| mask | Broadcasts to `[..., places, others]`. **True means that the query may attend to the key.** |
+| result | `[..., places, channels]` |
+
+The axes before the last two, such as batch and heads, broadcast. The rules and the meaning of the mask are those of
+`torch.nn.functional.scaled_dot_product_attention`. `torch.nn.MultiheadAttention` reads a mask the other way round.
+
+```blood
+let mask: Option<hematite.Mask> = .Some(hematite.Mask.causal(places)?)
+let y = g.attention(q, k, v, mask)?
+```
+
+- **Causal mask.** `Mask.causal(n)?` has n rows and columns. Each place may attend to itself and to earlier places.
+- **Padding.** For texts of different lengths, use a mask of shape `[batch, 1, 1, others]` that is true for the real places.
+- **Heads** are a leading axis. [The guide](TRAINING.md#use-attention) makes them with `einsum`, and says how to move weights from PyTorch.
+- **A query that may attend to nothing** gives zeros, and slope zero. So does a query without any keys.
+- **Large scores** are safe. A score beyond the largest number of the element type is infinite, and an infinite largest score makes the row NaN, as in `log_softmax`.
+- **Hidden keys** may hold NaN or infinity. Hidden values may not: zero times NaN is NaN. PyTorch does the same.
+- **The weights themselves** come out if the values are the identity: `g.attention(q, k, g.input(hematite.Tensor.eye<f32>(others)?.view()))?`. To drop some of
+  them while training, use `dropout` on this result and then `matmul` with the values.
+- **Refused:** an input with fewer than two axes, or a mask with more axes than the scores, gives `Rank`. Widths of queries and keys, or numbers of keys and values, that differ give `Contraction`.
+  Other axes that do not fit, also of the mask, give `Broadcast`.
+
+A refused call of any layer adds nothing to the graph.
 
 ### Optimizers
 
@@ -1096,9 +1160,9 @@ A project that also uses its `linalg` package directly must pick the same versio
 |---|---|
 | `.ShapeOverflow` | Capacity of the requested shape, including nonzero dimensions of empty shapes |
 | `.Length` | Expected and actual element counts for a shape, no bins or fewer than two edges for a histogram, numbers of weights or positions along an axis or of known points for `interp`, or numbers of weights or gradients for an optimizer; also more picks without repeats than positions or positive weights, or a number of frequencies that does not fit `irfft` |
-| `.Rank` | Number of indices, minimum matrix rank, target broadcast rank, axes of `layer_norm`, or an input that must be a vector; also real and imaginary parts with different ranks |
+| `.Rank` | Number of indices, minimum matrix rank, target broadcast rank, axes of `layer_norm`, inputs of `attention`, saved values of `batch_norm_saved`, or an input that must be a vector; also real and imaginary parts with different ranks |
 | `.Axis`, `.Index` | Signed axis or coordinate outside its domain |
-| `.Permutation`, `.ZeroStep` | Repeated, missing or invalid axis, a zero slice step, or a zero stride in `conv2d`, `max_pool2d` or `mean_pool2d` |
+| `.Permutation`, `.ZeroStep` | Repeated, missing or invalid axis, also in `batch_norm`, a zero slice step, or a zero stride in `conv2d`, `max_pool2d` or `mean_pool2d` |
 | `.NonContiguous` | A reshape would require an element copy |
 | `.Broadcast` | Incompatible extents and their aligned output axis, also between values and their weights or positions; also real and imaginary parts with different shapes |
 | `.OutputShape` | Incorrect reused destination, even when element counts match, or a weight or gradient whose shape the optimizer does not expect |
@@ -1113,8 +1177,8 @@ A project that also uses its `linalg` package directly must pick the same versio
 | `.UnknownNode`, `.NotOneValue` | A node that the graph does not have, or a loss that holds more or less than one value |
 | `.EmptyInput`, `.JoinShape` | Joining no arrays, an empty input of `convolve` or `correlate`, no known points for `interp`, or checking a gradient at an empty input, or joining arrays whose other axes differ; also picks from nothing, or a Fourier transform of no values |
 | `.NotSingleton` | Squeezing an axis whose size is not one |
-| `.InvalidBounds` | NaN or reversed bounds in `clip`, a nonfinite end in `linspace`, a range or edges that a histogram cannot use, positions for `interp` that do not increase, a negative or NaN tolerance, an optimizer setting outside its range, or a setting of `layer_norm` or `dropout` outside its range; also a setting or range of a [random draw](#random-numbers), or a `spacing` of frequencies that is 0, NaN or infinite |
-| `.DegreesOfFreedom` | Too few samples for the requested `ddof` |
+| `.InvalidBounds` | NaN or reversed bounds in `clip`, a nonfinite end in `linspace`, a range or edges that a histogram cannot use, positions for `interp` that do not increase, a negative or NaN tolerance, an optimizer setting outside its range, or a setting of `layer_norm`, `batch_norm` or `dropout` outside its range, or a negative saved variance; also a setting or range of a [random draw](#random-numbers), or a `spacing` of frequencies that is 0, NaN or infinite |
+| `.DegreesOfFreedom` | Too few samples for the requested `ddof`, or a group of `batch_norm` with fewer than two elements |
 | `.InvalidNpy`, `.UnsupportedNpy` | Damaged NumPy data, or a valid format this version does not read |
 | `.TextNumber`, `.TextColumns`, `.TextSeparator` | A text that is no number, a line with another number of columns, or a separator that cannot be used in [a table](#tables-as-text) |
 | `.InvalidNpz`, `.UnsupportedNpz` | A damaged NPZ archive or names that it cannot hold, or an archive with encryption, another compression or too many bytes |

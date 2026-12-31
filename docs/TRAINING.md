@@ -10,8 +10,9 @@ blood pkg add blas
 
 New to Hematite? Run [the small complete program](../README.md#train-a-network) first. This guide explains the steps of a larger one.
 
-Every Blood snippet below is copied from [the letters example](../examples/letters), a small model that guesses the next letter of a
-text. `make check-docs` compares them with its source. The [API](API.md#training-a-model) has the exact rules of each call.
+Most Blood snippets below are copied from [the letters example](../examples/letters), a small model that guesses the next letter of a
+text. Those about attention and batch normalization come from [the recall example](../examples/recall.blood) and
+[the cookbook tests](../examples/cookbook_tests.blood). `make check-docs` compares them all with their source. The [API](API.md#training-a-model) has the exact rules of each call.
 
 ## A model is a list of named tensors
 
@@ -105,6 +106,98 @@ let h = hidden(mut g, w, before)?
 let scores = output(mut g, w, h)?
 g.value(scores)?.to_tensor()
 ```
+
+## Use batch normalization
+
+Not in v0.5.1: it needs [a commit from `main`](#try-a-change-that-is-not-released-yet).
+
+Batch normalization gives each column of a batch mean 0 and variance 1. When you predict, there may be no batch, so the program keeps a running mean
+and variance. They are tensors of your own, beside the weights. For a layer of 24 values:
+
+```blood
+let mean = hematite.Tensor.zeros<f32>([1, 24])?
+let variance = hematite.Tensor.ones<f32>([1, 24])?
+```
+
+In each training step, normalize the result of the matrix product:
+
+```blood
+let norm = g.batch_norm(g.matmul(input, w[0])?, [0])?
+```
+
+`norm.value` is a node. Multiply it by a learned scale and add a learned shift, which start at one and zero. Here `level` is `norm.value`:
+
+```blood
+let h = g.relu(g.add(g.mul(level, w[1])?, w[2])?)?
+```
+
+After the step of the optimizer, move the running values a tenth of the way to those of the batch:
+
+```blood
+mean = mean.view().scale(0.9)?.view().add(norm.mean.view().scale(0.1)?.view())?
+variance = variance.view().scale(0.9)?.view().add(norm.variance.view().scale(0.1)?.view())?
+```
+
+To predict, use them in place of the batch:
+
+```blood
+let level = g.batch_norm_saved(g.matmul(g.input(x.view()), w[0])?, mean.view(), variance.view())?
+```
+
+- **Images:** after `conv2d` use the axes `[0, 2, 3]`. The running values, the scale and the shift then have shape `[1, channels, 1, 1]`.
+- **Two variances:** the layer divides by n inside, and `norm.variance` divides by n - 1. PyTorch does both too, so its saved values fit here.
+- **Save them** with the weights, but do not pass them to the optimizer.
+- A batch of one row is refused. Leave out a last batch of one row.
+
+## Use attention
+
+Not in v0.5.1: it needs [a commit from `main`](#try-a-change-that-is-not-released-yet).
+
+With attention, a model chooses what to read. Each query is compared with all keys, and gets a mean of the values in which the best keys count most.
+[The recall example](../examples/recall.blood) reads a list such as `K3 B7 X1` and answers a question such as `B`. `question` has shape
+`[questions, 1, width]` and `pairs` has shape `[questions, PAIRS, width]`.
+
+Several heads can look for different things. Give each weight the shape `[width, heads, width / heads]`, and let `einsum` split the heads:
+
+```blood
+// Axes: b question, t place, e width, h head, d width of one head.
+let q = g.einsum("bte,ehd->bhtd", [question, w[2]])?
+let k = g.einsum("bte,ehd->bhtd", [pairs, w[3]])?
+let v = g.einsum("bte,ehd->bhtd", [pairs, w[4]])?
+```
+
+Then attend, and join the heads with a fourth weight of the same shape:
+
+```blood
+let read = g.einsum("bhtd,ehd->bte", [g.attention(q, k, v, asked.real)?, w[5]])?
+```
+
+For attention inside one text, as in a transformer, use the same input for `q`, `k` and `v`.
+
+**Masks.** True means that a query may attend to a key. The lists above have different lengths, so `asked.real` is false where a list is filled up. Its
+shape `[questions, 1, 1, PAIRS]` broadcasts over heads and queries:
+
+```blood
+let mask = hematite.Mask.from_vec([count, 1, 1, PAIRS], real)?
+```
+
+To guess the next letter of a text, no place may look ahead. `hematite.Mask.causal(places)?` is the mask for that. Make a mask once and keep it as
+`let mask: Option<hematite.Mask> = .Some(...)`, so that each call can borrow it.
+
+**From PyTorch.** `in_proj_weight` of `torch.nn.MultiheadAttention` holds the weights of queries, keys and values below each other. Cut it in three, and
+transpose and reshape each part: `part.T.reshape(width, heads, width // heads)`. `out_proj.weight` needs only the reshape. If there are biases, add them.
+
+**What it changes.** The example trains twice, with 600 steps of 64 new questions. The second model is the same, but every pair counts equally. Right answers
+to 2,000 other questions, for seeds 1, 2 and 3:
+
+| Model | Right answers |
+|---|---|
+| Name the most frequent digit of the list | 776 |
+| Equal weights | 778, 761, 812 |
+| Attention | 2,000, 2,000, 2,000 |
+
+This is a made-up task that suits attention, so it shows what attention does, and not how well a real model would do. All six
+trainings take about 3 seconds on an Apple M4: `blood run --release examples.recall.main`.
 
 ## Write one model for f32 and f64
 

@@ -109,6 +109,8 @@ At each step the sine mode is multiplied by
 
 - [Column centering and Gram products](main.blood) uses portable BLAS.
 - [Exclusive or](xor.blood) trains a small network with Adam and predicts with it.
+- [Recall](recall.blood) trains a small attention model to look up a letter in a list, and the same model without attention.
+  It prints how many of 2,000 questions each one answers. [The guide](../docs/TRAINING.md#use-attention) explains it. [Its tests](recall_tests.blood).
 - [Interleaved channels](views.blood) uses borrowed views and checks a
   recoverable shape error.
 - [Batched predictions](native/main.blood) uses the separate native

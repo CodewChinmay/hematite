@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- New: `Graph.attention`, scaled dot-product attention with an optional mask, for any number of heads, and `Mask.causal` for texts. A query that may attend to
+  nothing gives zeros. [The guide](docs/TRAINING.md#use-attention) shows several heads, and [an example](examples/recall.blood) shows what attention changes.
+- New: `Graph.batch_norm` for training, which also gives the mean and variance of the batch, and `Graph.batch_norm_saved` for use after training. See
+  [the guide](docs/TRAINING.md#use-batch-normalization). Values, slopes and second derivatives of both layers are compared with saved results of PyTorch.
 - `solve`, `inverse`, `determinant`, `cholesky`, `eigen_symmetric`, `svd` and `least_squares` are faster on larger matrices. On an Apple M4 with 512 rows,
   `eigen_symmetric` takes a third of the time and `svd` about two fifths. `solve`, `inverse` and `cholesky` take between three fifths and three quarters there, and between 45% and 61% with 128 rows.
   From 4 to 512 rows, all but `determinant` and `least_squares`, which we did not compare, take less than twice NumPy's time. See [the measurements](benchmarks/README.md#equations-and-factorizations-against-numpy).

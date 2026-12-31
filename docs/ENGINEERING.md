@@ -2888,10 +2888,60 @@ at a time for rows. That is the price of slopes that stay right for large and sm
 - We planted 20 faults. Sixteen made a test fail at once. Four did not: flags of a group that reached only the selected element, an inverted order of three
   letters, a masked second factor beside an infinity, and flags that were not repeated along a summed letter. Each now has a test.
 
+## Attention and batch normalization (#172)
+
+`Graph.attention`, `Mask.causal`, `Graph.batch_norm` and `Graph.batch_norm_saved` are in [layers.blood](../src/layers.blood). They use existing graph operations,
+so there is no new step or rule.
+
+### Decisions
+
+- **One function for attention, and no helper for heads.** Heads are a leading axis, and `einsum` with weights of shape `[width, heads, part]` makes them in one line each. A
+  helper would have to choose names, biases and shapes for the caller. The weights come out if the values are the identity, so there is no second function for them.
+- **A mask is true where a query may attend**, as in `scaled_dot_product_attention` of PyTorch. It must broadcast to the scores and cannot add axes.
+- **A row that hides everything gives zeros** and slope zero. A softmax over nothing is NaN, and one such row, which padding makes easily, would fill all weights
+  with NaN. PyTorch 2.16 gives zeros too. We tried it, also without keys and without width, and our results are the same.
+- **Hidden scores are minus infinity**, not a large negative number, so a hidden key has weight exactly zero.
+- **Queries are scaled, not scores.** A score then overflows later.
+- **Batch normalization shares the code of `layer_norm`.** Its groups become rows and go back afterwards. So it has the same accuracy for constant and very wide groups.
+- **Two variances.** The layer divides by n, and the returned variance by n - 1, as in PyTorch. A group of one element is refused, also as in PyTorch.
+- **The caller keeps the running values.** The mean and variance keep their axes with length one. The saved form refuses another number of axes, because a list of
+  channels would silently broadcast along the columns of an image.
+
+### Unsuccessful or unnecessary
+
+- Rows that hide everything first got equal scores, to keep NaN out of the softmax. A planted fault showed that this changed nothing: the choice after the softmax
+  already keeps such rows out of values and slopes. We removed it.
+- The mean of a column that holds only the largest f64 can overflow, as in `reduce_axis`. The normalized values stay right. We left it.
+
+### Checks
+
+- `validation/pytorch.py` compares 97 arrays with PyTorch 2.16.0: values, slopes and second derivatives of eight uses of attention and six of batch normalization, batch
+  means and variances, and `MultiheadAttention` and `BatchNorm2d` with moved weights. The largest error is 2.6e-13 in f64 and 5.4e-5 in f32, both for a batch with
+  mean 1000. CI reads the saved numbers and needs no PyTorch. `validation/pytorch_make.py` made them.
+- `check_gradient` passes for first and second derivatives in both types: six uses of attention and five of batch normalization. Generated shapes, masks and axes equal plain loops,
+  with 512 seeds.
+- We planted 30 different faults. Two attempts first passed all tests. One was the unnecessary step above. The other accepted a batch of one row without columns, and has a test now. The
+  others made a test fail. One more planted change was no fault, because it computed the same thing.
+
+### Times
+
+Best and median µs of 21 runs for a loss and its slopes on an Apple M4, Blood 0.0.28, `hematite.Portable` on one thread. Run
+`blood build --release benchmarks.layers.main -o build/layers-bench`. The formulas use older graph operations. They do not scale wide groups.
+
+| Layer | f64 | f64 formula | f32 | f32 formula |
+|---|---:|---:|---:|---:|
+| Attention, 16 texts, 4 heads, 64 places, width 32 | 6,091 / 6,313 | 5,952 / 6,116 | 3,838 / 4,109 | 3,816 / 4,017 |
+| The same with a causal mask | 10,093 / 10,558 | | 8,009 / 8,293 | |
+| Batch normalization, 1024 rows of 256 | 5,241 / 5,405 | 1,879 / 1,961 | 5,036 / 5,249 | 1,014 / 1,058 |
+| Batch normalization, 64 images, 16 channels, 32 × 32 | 20,863 / 21,176 | 14,112 / 14,718 | 19,087 / 19,579 | 10,408 / 10,602 |
+
+**Slower than it could be:** a mask adds about 4 ms here, for 262,144 scores. Batch normalization takes 1.5 to 5 times as long as the plain formula. It copies the
+batch into rows and back, looks at each group for its scale, and computes the two variances separately.
+
 ## Faster equations and factorizations (#171)
 
-blood-numerics already factors in blocks of 64. We wanted at most twice NumPy's time from 4 to 512 rows. Before, the worst ratio was 2.9 for `solve` and `inverse`,
-2.7 for `cholesky`, 4.0 for `eigen_symmetric` and 4.1 for `svd`. Now the worst of all is 1.79, for `inverse` of 512 rows in f32.
+blood-numerics already factors in blocks of 64. We wanted at most twice NumPy's time from 4 to 512 rows. Before, the worst ratio was 3.0 for `solve`, 2.9 for `inverse`,
+2.9 for `cholesky`, 4.0 for `eigen_symmetric` and 4.1 for `svd`. Now the worst of all is 1.79, for `inverse` of 512 rows in f32.
 [The table](../benchmarks/README.md#equations-and-factorizations-against-numpy) has every size. NumPy uses Apple's Accelerate on this machine.
 
 ### What changed

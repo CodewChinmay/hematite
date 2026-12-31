@@ -1,0 +1,244 @@
+namespace hematite
+
+priv fn batch_values<T: Element + Copy + std.Storable>(x: View<T>, axes: [i64], epsilon: f64 = 1.0e-5) -> Tensor<T> fails { Error } {
+    let g = Graph.new<T>()
+    let n = g.input(x)
+    let y = g.batch_norm(n, axes, epsilon)?
+    g.value(y.value)?.to_tensor()
+}
+
+// Batch normalization of every group with plain loops in f64. Returns the values, the means and the variances with n - 1.
+priv fn batch_loops<T: Element + Copy + std.Storable>(x: View<T>, along: [bool], epsilon: f64) -> (Tensor<f64>, Tensor<f64>, Tensor<f64>) fails { Error } {
+    let small = x.shape().to_vec()
+    let size: u64 = 1
+    for i in 0..small.len() { if along[i] { size *= small[i]; small[i] = 1 } }
+    let steps = Tensor.zeros<f64>(small)?
+    for i in 0..steps.len() { steps.data[i] = i.to_f64() }
+    let owner = steps.view().broadcast_to(x.shape())?
+    let mean = Tensor.zeros<f64>(small)?
+    let squares = Tensor.zeros<f64>(small)?
+    let n = size.to_f64()
+    for i in 0..x.len() { mean.data[flat(owner, i).to_u64()] += Element.wide<T>(flat(x, i)) / n }
+    for i in 0..x.len() {
+        let j = flat(owner, i).to_u64()
+        let d = Element.wide<T>(flat(x, i)) - mean.data[j]
+        squares.data[j] += d * d
+    }
+    let out = Tensor.zeros<f64>(x.shape())?
+    for i in 0..x.len() {
+        let j = flat(owner, i).to_u64()
+        out.data[i] = (Element.wide<T>(flat(x, i)) - mean.data[j]) / (squares.data[j] / n + epsilon).sqrt()
+    }
+    for j in 0..squares.len() { squares.data[j] /= n - 1.0 }
+    (out, mean, squares)
+}
+
+priv fn random_batch<T: Element + Copy + std.Storable>(seed: u64) fails { Error } {
+    let rng = std.rand.seeded(seed)
+    let shape: Vec<u64> = []
+    for _ in 0..rng.range_u64(1, 5) { shape.push(rng.range_u64(1, 5)) }
+    let along: Vec<bool> = []
+    let axes: Vec<i64> = []
+    let size: u64 = 1
+    for i in 0..shape.len() {
+        along.push(rng.unit() < 0.5)
+        if along[i] {
+            size *= shape[i]
+            axes.push(if rng.unit() < 0.5 { i.to_i64() } else { i.to_i64() - shape.len().to_i64() })
+        }
+    }
+    // The order of the axes does not matter.
+    if axes.len() > 1 { axes.swap(0, axes.len() - 1) }
+    let x = Tensor.normal<T>(shape, mut rng)?
+    let g = Graph.new<T>()
+    let n = g.input(x.view())
+    if size < 2 {
+        let refused = false
+        try { let _ = g.batch_norm(n, axes)? } catch { e => { refused = e == (Error.DegreesOfFreedom { count: 1, ddof: 1 }) } }
+        assert refused && g.entries.len() == 1
+        return
+    }
+    let y = g.batch_norm(n, axes, 0.01)?
+    let (values, means, variances) = batch_loops(x.view(), along, 0.01)?
+    let near = 64.0 * Element.precision<T>()
+    assert layer_distance(g.value(y.value)?.convert<T, f64>().view(), values.view()) < near
+    assert layer_distance(y.mean.view().convert<T, f64>().view(), means.view()) < near
+    assert layer_distance(y.variance.view().convert<T, f64>().view(), variances.view()) < near
+    // The saved form with the population variance gives the same values.
+    let part = (size - 1).to_f64() / size.to_f64()
+    let z = g.batch_norm_saved(n, y.mean.view(), y.variance.view().scale(part)?.view(), 0.01)?
+    assert layer_distance(g.value(z)?, g.value(y.value)?) < near
+}
+
+test "generated batch normalization equals plain loops" (seed: u64, mut t: std.Tape) {
+    random_batch<f64>(seed)?
+    random_batch<f32>(seed)?
+}
+
+priv fn known_batches<T: Element + Copy + std.Storable>(largest: f64) fails { Error } {
+    let near = 4.0 * Element.precision<T>()
+    // The columns have means 2 and 5, population variances 1 and 9, and sample variances 2 and 18.
+    let g = Graph.new<T>()
+    let x = g.input(layer_table<T>([2, 2], [1.0, 8.0, 3.0, 2.0])?.view())
+    let y = g.batch_norm(x, [0], 3.0)?
+    let far = 3.0 / 12.0f64.sqrt()
+    assert layer_distance(g.value(y.value)?, layer_table<T>([2, 2], [-0.5, far, 0.5, -far])?.view()) < near
+    assert same_scores(y.mean.view(), layer_table<T>([1, 2], [2.0, 5.0])?.view())
+    assert same_scores(y.variance.view(), layer_table<T>([1, 2], [2.0, 18.0])?.view())
+    // Saved values are used as they are: (1 - 2) / sqrt(1 + 3).
+    let z = g.batch_norm_saved(x, layer_table<T>([1, 2], [2.0, 8.0])?.view(), layer_table<T>([1, 1], [1.0])?.view(), 3.0)?
+    assert same_scores(g.value(z)?, layer_table<T>([2, 2], [-0.5, 0.0, 0.5, -3.0])?.view())
+    // Constant columns are exactly zero and have variance zero, also beside the widest column that exists.
+    let wide = g.input(layer_table<T>([3, 3], [0.1, largest, largest, 0.1, -largest, largest, 0.1, 0.0, largest])?.view())
+    let w = g.batch_norm(wide, [0], 1.0e-30)?
+    let side = 1.5f64.sqrt()
+    assert layer_distance(g.value(w.value)?, layer_table<T>([3, 3], [0.0, side, 0.0, 0.0, -side, 0.0, 0.0, 0.0, 0.0])?.view()) < near
+    assert Element.wide<T>(w.variance.data[0]) == 0.0 && Element.wide<T>(w.variance.data[2]) == 0.0
+}
+
+test "batch normalization of known, constant and very wide groups" {
+    known_batches<f64>(std.f64.MAX)?
+    known_batches<f32>(std.f32.MAX.to_f64())?
+}
+
+test "the default epsilon of batch normalization is 1e-5" {
+    let x = layer_table<f64>([2, 1], [1.0, 3.0])?
+    let g = Graph.new<f64>()
+    let n = g.input(x.view())
+    let want = 1.0 / 1.00001f64.sqrt()
+    assert (g.value(g.batch_norm(n, [0])?.value)?.get([1, 0])? - want).abs() < 1.0e-15
+    let one = Tensor.ones<f64>([1, 1])?
+    assert (g.value(g.batch_norm_saved(n, layer_table<f64>([1, 1], [2.0])?.view(), one.view())?)?.get([1, 0])? - want).abs() < 1.0e-15
+}
+
+test "one image is enough for batch normalization, and one row is not" {
+    let rng = std.rand.seeded(14)
+    let image = Tensor.normal<f32>([1, 3, 4, 5], mut rng)?
+    let y = batch_values(image.view(), [0, 2, 3])?
+    // With one image, each channel is one group of its pixels.
+    assert layer_distance(y.view(), normalized(image.view(), 2)?.view()) < 1.0e-6
+    let g = Graph.new<f32>()
+    let row = g.input(Tensor.ones<f32>([1, 3])?.view())
+    let refused = false
+    try { let _ = g.batch_norm(row, [0])? } catch { e => { refused = e == (Error.DegreesOfFreedom { count: 1, ddof: 1 }) } }
+    assert refused
+    // The saved form takes one row.
+    let zero = Tensor.zeros<f32>([1, 3])?
+    let _ = g.batch_norm_saved(row, zero.view(), zero.view())?
+}
+
+test "batch normalization keeps NaN in its own channel" {
+    let nan = std.f64.NAN
+    let g = Graph.new<f64>()
+    let x = g.input(layer_table<f64>([2, 3], [1.0, nan, std.f64.INFINITY, 3.0, 1.0, 1.0])?.view())
+    let y = g.batch_norm(x, [0], 3.0)?
+    assert same_scores(g.value(y.value)?, layer_table<f64>([2, 3], [-0.5, nan, nan, 0.5, nan, nan])?.view())
+    assert y.mean.data[0] == 2.0 && y.mean.data[1].is_nan() && y.mean.data[2] == std.f64.INFINITY
+    assert y.variance.data[0] == 2.0 && y.variance.data[1].is_nan() && y.variance.data[2].is_nan()
+}
+
+test "batch normalization without channels" {
+    provide { Portable } {
+        let g = Graph.new<f32>()
+        let x = g.input(Tensor.zeros<f32>([4, 0, 2])?.view())
+        let y = g.batch_norm(x, [0, 2])?
+        assert g.value(y.value)?.shape() == [4, 0, 2] && y.mean.shape() == [1, 0, 1] && y.variance.shape() == [1, 0, 1]
+        assert g.value(g.gradient(g.sum(y.value)?, [x])?[0])?.shape() == [4, 0, 2]
+        assert g.value(g.batch_norm_saved(x, y.mean.view(), y.variance.view())?)?.shape() == [4, 0, 2]
+        // The rule for the size of a group holds here too.
+        let one = g.input(Tensor.zeros<f32>([1, 0])?.view())
+        assert (try g.batch_norm(one, [0])) is .Err(.DegreesOfFreedom)
+    }
+}
+
+test "refused batch normalization adds nothing to the graph" {
+    let g = Graph.new<f32>()
+    let x = g.input(Tensor.ones<f32>([4, 3])?.view())
+    let none = g.input(Tensor.ones<f32>([0, 3])?.view())
+    let zero = Tensor.zeros<f32>([1, 3])?
+    let hits: Vec<Error> = []
+    let nothing: Vec<i64> = []
+    try { let _ = g.batch_norm(x, [2])? } catch { e => hits.push(e) }
+    try { let _ = g.batch_norm(x, [0, -2])? } catch { e => hits.push(e) }
+    try { let _ = g.batch_norm(x, nothing)? } catch { e => hits.push(e) }
+    try { let _ = g.batch_norm(none, [0])? } catch { e => hits.push(e) }
+    try { let _ = g.batch_norm(Node { at: 9 }, [0])? } catch { e => hits.push(e) }
+    assert hits.len() == 5
+    assert hits[0] == (Error.Axis { axis: 2, rank: 2 }) && hits[1] == Error.Permutation
+    assert hits[2] == (Error.DegreesOfFreedom { count: 1, ddof: 1 }) && hits[3] == (Error.DegreesOfFreedom { count: 0, ddof: 1 })
+    assert hits[4] == Error.UnknownNode
+    for epsilon in [0.0f64, -1.0, std.f64.NAN, std.f64.INFINITY, 1.0e-60] {
+        try { let _ = g.batch_norm(x, [0], epsilon)? } catch { e => hits.push(e) }
+        try { let _ = g.batch_norm_saved(x, zero.view(), zero.view(), epsilon)? } catch { e => hits.push(e) }
+    }
+    assert hits.len() == 15
+    for i in 5..15 { assert hits[i] == Error.InvalidBounds }
+    // A list of channels needs its axes of length one.
+    let list = Tensor.zeros<f32>([3])?
+    let long = Tensor.zeros<f32>([1, 4])?
+    let minus = Tensor.full<f32>([1, 3], -0.5f32)?
+    try { let _ = g.batch_norm_saved(x, list.view(), zero.view())? } catch { e => hits.push(e) }
+    try { let _ = g.batch_norm_saved(x, zero.view(), list.view())? } catch { e => hits.push(e) }
+    try { let _ = g.batch_norm_saved(x, zero.view(), long.view())? } catch { e => hits.push(e) }
+    try { let _ = g.batch_norm_saved(x, zero.view(), minus.view())? } catch { e => hits.push(e) }
+    assert hits.len() == 19
+    assert hits[15] == (Error.Rank { expected: 2, actual: 1 }) && hits[16] == hits[15]
+    assert hits[17] == (Error.Broadcast { axis: 1, left: 4, right: 3 }) && hits[18] == Error.InvalidBounds
+    assert g.entries.len() == 2 && g.masks.len() == 0 && g.lists.len() == 0 && g.groups.len() == 0
+}
+
+// Ways to use batch normalization on an input of shape [2, 3].
+priv fn use_batches<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: Node, way: u64) -> Node fails { Error } {
+    match way {
+        0 => g.batch_norm(x, [0], 0.1)?.value,
+        1 => g.batch_norm(x, [0, 1], 0.1)?.value,
+        // A middle axis of channels, with an input that is not a leaf.
+        2 => g.batch_norm(g.reshape(g.mul(x, x)?, [1, 2, 3])?, [0, 2], 0.5)?.value,
+        3 => {
+            // A learned scale and shift, here made from the input itself.
+            let scale = g.slice(x, 0, Slice { stop: .Some(1) })?
+            g.add(g.mul(g.batch_norm(x, [-2], 0.01)?.value, scale)?, scale)?
+        },
+        _ => {
+            let mean = View.from_slice<f64>([1, 3], [0.5, 1.0, -0.3])?.convert<f64, T>()
+            let variance = View.from_slice<f64>([1, 3], [0.5, 0.0, 2.0])?.convert<f64, T>()
+            g.batch_norm_saved(g.mul(x, x)?, mean.view(), variance.view(), 0.2)?
+        },
+    }
+}
+
+priv fn batch_errors<T: Element + Copy + std.Storable>(x: View<T>, way: u64) -> (f64, f64) needs { blas.Blas } fails { Error, blas.Error } {
+    let once = check_gradient(x, |mut g, n| total(mut g, use_batches(mut g, n, way)?)?)?
+    let twice = check_gradient(x, |mut g, n| {
+        let slopes = g.gradient(total(mut g, use_batches(mut g, n, way)?)?, [n])?
+        total(mut g, slopes[0])?
+    })?
+    (once.error, twice.error)
+}
+
+test "first and second derivatives of batch normalization pass the checker in both types" {
+    provide { Portable } {
+        let x = Tensor.from_vec<f64>([2, 3], [0.6, 1.3, 0.8, 1.1, 0.7, 1.5])?
+        let single = x.view().convert<f64, f32>()
+        for way in 0..5 {
+            let (a, b) = batch_errors(x.view(), way)?
+            assert a < 1.0e-4 && b < 1.0e-4
+            let (c, d) = batch_errors(single.view(), way)?
+            assert c < 5.0e-2 && d < 5.0e-2
+        }
+    }
+}
+
+test "slopes of a constant channel are finite" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let x = g.input(layer_table<f64>([2, 2], [0.1, 1.0, 0.1, 3.0])?.view())
+        let y = g.batch_norm(x, [0])?
+        let slope = g.gradient(total(mut g, y.value)?, [x])?[0]
+        let bend = g.gradient(total(mut g, slope)?, [x])?[0]
+        // The weights of the first column are 1 and 1.74, so the slopes are -0.37 and 0.37 divided by sqrt(1e-5).
+        let want = 0.37 / 1.0e-5f64.sqrt()
+        assert (g.value(slope)?.get([0, 0])? + want).abs() < 1.0e-10 && (g.value(slope)?.get([1, 0])? - want).abs() < 1.0e-10
+        assert g.value(bend)?.is_finite().all()
+    }
+}

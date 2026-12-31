@@ -45,7 +45,7 @@ extended: | build
 check: check-docs check-lint check-debug check-release check-guard check-seeds check-exp check-log check-sincos check-curves
 
 # Public functions and types need a description, and functions a place in docs/API.md.
-# Snippets in docs/TRAINING.md must be copies of code in examples/letters.
+# Snippets in docs/TRAINING.md must be copies of code in examples/letters, examples/recall.blood or the cookbook tests.
 check-docs:
 	$(PYTHON) validation/documented.py
 	$(PYTHON) validation/numpy_recipes.py
@@ -109,6 +109,7 @@ examples: check-snippets | build
 	blood build --frozen examples.heat.main -o build/heat
 	blood build --frozen examples.regression.main -o build/regression
 	blood build --frozen examples.gaussian.main -o build/gaussian
+	blood build --release --frozen examples.recall.main -o build/recall
 	blood test --release --frozen digits.digits_tests
 	blood build --release --frozen digits.network.main -o build/network
 	blood build --release --frozen images.train.main -o build/train-images
@@ -148,6 +149,8 @@ compare-numerics: | build
 	$(PYTHON) validation/images.py
 	blood build --release --frozen validation.layers.main -o build/layers
 	$(PYTHON) validation/layers.py
+	blood build --release --frozen validation.pytorch.main -o build/pytorch
+	$(PYTHON) validation/pytorch.py
 	blood build --release --frozen validation.optimizers.main -o build/optimizers
 	$(PYTHON) validation/optimizers.py
 	blood build --release --frozen validation.sets.main -o build/sets-check
