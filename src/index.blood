@@ -44,14 +44,18 @@ priv fn gather<T: Element + Copy + std.Storable>(v: View<T>, at: u64, chosen: [i
         let after = v.shape()[at + 1..]
         let steps = v.strides()
         let step = steps[at]
-        let dense_tail = inner == 1 || (after.len() == 1 && steps[at + 1] == 1)
+        // What one position holds is a single block if it is dense. Copying it whole pays off from about 12 values.
+        let dense_tail = dense_steps(after, steps[at + 1..])
+        let short = dense_tail && inner < 12
         for i in 0..outer {
             let base = offset_at(v.layout.base, before, steps[0..at], i)
             for p in chosen {
                 let first = base + step * p
-                if dense_tail {
+                if short {
                     let from = first.to_u64()
                     for x in v.data[from..from + inner] { data.push(x) }
+                } else if dense_tail {
+                    data.items.copy_from_slice(data.len(), v.data, first.to_u64(), inner)
                 } else {
                     for j in 0..inner { data.push(v.data[offset_at(first, after, steps[at + 1..], j).to_u64()]) }
                 }

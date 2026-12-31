@@ -71,19 +71,22 @@ pub fn View.permute<T: Element + Copy + std.Storable>(v: View<T>, order: [u64]) 
     View { data: v.data, layout }
 }
 
-/// C order. Singleton axes do not constrain their stride. Empty views are contiguous.
-pub fn View.is_contiguous<T: Element + Copy + std.Storable>(v: View<T>) -> bool {
-    if v.is_empty() { return true }
+// Steps of a nonempty dense layout. Singleton axes do not constrain their stride.
+@inline(always)
+priv fn dense_steps(shape: [u64], steps: [i64]) -> bool {
     let stride: i64 = 1
-    let i = v.rank()
+    let i = shape.len()
     while i > 0 {
         i -= 1
-        let d = v.shape()[i]
-        if d > 1 && v.strides()[i] != stride { return false }
+        let d = shape[i]
+        if d > 1 && steps[i] != stride { return false }
         stride *= d.to_i64()
     }
     true
 }
+
+/// C order. Singleton axes do not constrain their stride. Empty views are contiguous.
+pub fn View.is_contiguous<T: Element + Copy + std.Storable>(v: View<T>) -> bool { v.is_empty() || dense_steps(v.shape(), v.strides()) }
 
 /// Exposes exactly the logical contents, only if they form one dense interval.
 pub fn View.as_slice<T: Element + Copy + std.Storable>(v: View<T>) -> Option<[T]> {
@@ -139,16 +142,51 @@ priv fn logical_row<T: Element + Copy + std.Storable>(v: View<T>, i: u64) -> Row
     Row { data: v.data, base, step: v.strides()[last] }
 }
 
+// Append a row of at least 16 values, or any dense row, to a buffer that has room for it.
+// A block has a fixed size, so the compiler copies it with plain vector stores.
+@inline(always)
+priv fn append_row<T: Element + Copy + std.Storable>(mut out: Vec<T>, r: Row<T>, width: u64) {
+    if r.step == 1 {
+        out.items.copy_from_slice(out.len(), r.data, r.base.to_u64(), width)
+        return
+    }
+    let z: [T; 16] = [r.data[r.base.to_u64()]; 16]
+    let i: u64 = 0
+    while width - i >= 16 {
+        if r.step == 2 {
+            let from = r.base.to_u64() + 2 * i
+            let a = r.data[from..from + 31]
+            for j in 0..16u64 { z[j] = a[2 * j] }
+        } else {
+            for j in 0..16u64 { z[j] = scalar(r, i + j) }
+        }
+        out.items.copy_from_slice(out.len(), z, 0, 16)
+        i += 16
+    }
+    while i < width {
+        out.push(scalar(r, i))
+        i += 1
+    }
+}
+
 /// Copy to independent row-major storage, visiting the view in logical order.
 pub fn View.to_tensor<T: Element + Copy + std.Storable>(v: View<T>) -> Tensor<T> {
     if v.as_slice() is .Some(xs) {
         return Tensor { data: xs.to_vec(), dims: v.shape().to_vec() }
     }
-    let data = Vec.with_capacity<T>(v.len())
     let width = v.shape()[v.rank() - 1]
+    // A column is one long row. The view is not dense, so squeeze leaves an axis longer than one.
+    if width == 1 { return Tensor { data: v.squeeze().to_tensor().into_vec(), dims: v.shape().to_vec() } }
+    let data = Vec.with_capacity<T>(v.len())
+    // Shorter rows do not gain from a block.
+    let blocks = width >= 16 || (width >= 4 && v.strides()[v.rank() - 1] == 1)
     for i in 0..v.len() / width {
         let r = logical_row(v, i)
-        for j in 0..width { data.push(scalar(r, j)) }
+        if blocks {
+            append_row(mut data, r, width)
+        } else {
+            for j in 0..width { data.push(scalar(r, j)) }
+        }
     }
     Tensor { data, dims: v.shape().to_vec() }
 }

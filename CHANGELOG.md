@@ -17,6 +17,9 @@
   On an Apple M4 with 1024 × 1024 values, `scale` and `shift` take about two fifths of the time they took in v0.5.1.
 - Views of up to four axes allocate nothing, so slicing and transposing take about a third of the time. On an Apple M4, `add` for two 8 × 8 arrays takes
   about two thirds of the time. Results did not change.
+- `Tensor.normal` and `Tensor.he_normal` take about two fifths of the time. The same seed gives the same bits and leaves the generator in the same state.
+- `take` of rows, and `to_tensor` of views that are not dense, copy whole blocks. On an Apple M4 with 1024 × 1024 values, taking rows and copying every
+  second column take between a fifth and a half of the time. The bits did not change.
 
 ## v0.5.1 · Faster math
 
