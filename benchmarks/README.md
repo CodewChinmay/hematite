@@ -2,9 +2,9 @@
 
 ## v0.4.0
 
-Measured on an Apple M4 on 2026-12-31 at [d81175e](https://github.com/desboisGIT/hematite/commit/d81175e4253793f35ef41a9c704b776ee079282a), one thread.
+Measured on an Apple M4 on 2026-12-31 at [1dea289](https://github.com/desboisGIT/hematite/commit/1dea289a2377ddbe9d8ae6bd2406b2ba3bbd4c39), one thread.
 
-**Against v0.3.0.** 30 workloads take between 0.89 and 1.04 of the v0.3.0 time ([raw samples](results/apple-m4-v0.4.json)).
+**Against v0.3.0.** 30 workloads take between 0.94 and 1.02 of the v0.3.0 time ([raw samples](results/apple-m4-v0.4.json)).
 The comparisons below therefore still hold.
 
 **Automatic gradients.** Training the f32 digit reader takes 144 ms with `Graph` and 129 ms with hand-written gradients, 1.11 times as

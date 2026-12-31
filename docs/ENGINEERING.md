@@ -667,7 +667,7 @@ gradient descent, with a loss that uses `cholesky` and `solve`. The data is synt
 
 ## 2026-12-31 · v0.4.0 release preparation
 
-- **Nothing got slower.** Thirty workloads take 0.89 to 1.04 of the v0.3.0 time on the M4. The limit is 1.10. The benchmark baseline is now v0.3.0.
+- **Nothing got slower.** Thirty workloads take 0.94 to 1.02 of the v0.3.0 time on the M4, and 0.89 to 1.04 in an earlier run. The limit is 1.10. The benchmark baseline is now v0.3.0.
 - **Training.** The digit reader takes 1.11 times the hand-written time in the median pair, 144 and 129 ms. The limit is 1.5.
 - **Long checks.** 4,096 seeds, AddressSanitizer and guarded underflow pass on all 204 tests. The NumPy comparison passes 8,192 array cases,
   4,102 science cases and the fixed grid.
