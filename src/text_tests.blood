@@ -1,0 +1,158 @@
+namespace hematite
+
+priv fn read_text(text: str, separator: u8 = ',', skip: u64 = 0) -> Tensor<f64> fails { Error } {
+    Tensor.from_text<f64>(text, separator, skip)?
+}
+
+test "text becomes a matrix, whatever the line ends, blanks and comments" {
+    for text in ["1,2\n3,4\n", "1,2\n3,4", "1,2\r\n3,4\r\n", "1,2\r\n3,4\r", "\n1,2\n\n  \t\n3,4\n\n", " 1\t,  2\n3 ,4  ", "# a,b\n1,2 # c\n  # d\n3,4#",
+        "\u{feff}1,2\n3,4", "+1,2.\n3e0,.4E1", "1,2\r\n\r\n3,4\r\n\r\n"] {
+        let x = read_text(text)?
+        assert x.shape() == [2, 2]
+        assert x.as_slice() == [1.0, 2.0, 3.0, 4.0]
+    }
+    assert read_text("7")?.shape() == [1, 1]
+    assert read_text("1\n2\n3")?.shape() == [3, 1]
+}
+
+test "text knows nan and infinities with signs" {
+    let x = read_text("nan,-nan,inf,-inf,+inf,NaN,Infinity,-0\n")?
+    let a = x.as_slice()
+    assert a[0].is_nan() && a[1].is_nan() && a[5].is_nan()
+    assert a[2] == std.f64.INFINITY && a[3] == std.f64.NEG_INFINITY && a[4] == std.f64.INFINITY && a[6] == std.f64.INFINITY
+    assert a[7].to_bits() == 0x8000_0000_0000_0000
+    // Out of range, as in NumPy.
+    assert read_text("1e999,-1e999,1e-999")?.as_slice() == [std.f64.INFINITY, std.f64.NEG_INFINITY, 0.0]
+}
+
+test "text without numbers gives no rows and no columns" {
+    for text in ["", "\n", "\r\n\r\n", "# only a comment", "\u{feff}", "  \n\t"] { assert read_text(text)?.shape() == [0, 0] }
+    assert read_text("a,b\n1,2", ',', 9)?.shape() == [0, 0]
+    assert read_text("a,b\n1,2", ',', std.u64.MAX)?.shape() == [0, 0]
+}
+
+test "text separators" {
+    let cases: Vec<(str, u8)> = [("1;2\n3;4", ';'), ("1\t2\n3\t 4 ", '\t'), ("1|2\n3|4", '|'), ("1 2\n3 4", ' '), ("  1 \t 2  \n3    4 # x\r\n\r\n", ' ')]
+    for (text, separator) in cases {
+        let x = read_text(text, separator)?
+        assert x.shape() == [2, 2]
+        assert x.as_slice() == [1.0, 2.0, 3.0, 4.0]
+    }
+    // Two tabs hold an empty field. Two spaces do not.
+    assert (try read_text("1\t\t2", '\t')) is .Err(.TextNumber { line: 1, column: 2 })
+    assert (try read_text("\t\n", '\t')) is .Err(.TextNumber { line: 1, column: 1 })
+    let x = read_text("1,2")?
+    for c in 0..256u64 {
+        let separator = c.to_u8()
+        let bad = c >= 128 || c == 10 || c == 13 || std.bytes.find_byte("+-.#\"0123456789", 0, 15, separator) < 15
+            || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+        assert ((try read_text("1", separator)) is .Err(.TextSeparator)) == bad
+        assert ((try x.view().to_text(separator)) is .Err(.TextSeparator)) == bad
+        if !bad { assert read_text(x.view().to_text(separator)?, separator)?.as_slice() == [1.0, 2.0] }
+    }
+}
+
+test "text errors name the line and the column" {
+    assert (try read_text("x,y\n1,2")) is .Err(.TextNumber { line: 1, column: 1 })
+    assert read_text("x,y\n1,2", ',', 1)?.as_slice() == [1.0, 2.0]
+    // Skipped, blank and comment lines count, as in an editor.
+    assert (try read_text("x,y\n\n# z\n1,2\r\n3,four", ',', 1)) is .Err(.TextNumber { line: 5, column: 2 })
+    for field in ["", " ", "a", "1 2", "1_0", "0x1", "1e", "--1", "\"1\"", "1\r", "é", "+ 1", "nan(1)", "1f"] {
+        assert (try read_text("1,2,3\n4,$field,6")) is .Err(.TextNumber { line: 2, column: 2 })
+        assert (try Tensor.from_text<f32>("1,2,3\n4,$field,6")) is .Err(.TextNumber { line: 2, column: 2 })
+    }
+    assert (try read_text("1,2,")) is .Err(.TextNumber { line: 1, column: 3 })
+    assert (try read_text(",")) is .Err(.TextNumber { line: 1, column: 1 })
+    assert (try read_text("1,2\r3,4")) is .Err(.TextNumber { line: 1, column: 2 })
+    assert (try read_text("1,2\n\n3")) is .Err(.TextColumns { line: 3, expected: 2, actual: 1 })
+    assert (try read_text("1,2\n3,4,x,,#,")) is .Err(.TextColumns { line: 2, expected: 2, actual: 5 })
+    assert (try read_text("1 2\n3  4  5 ", ' ')) is .Err(.TextColumns { line: 2, expected: 2, actual: 3 })
+}
+
+test "text in f32 is rounded once" {
+    // Just above the middle of 1 and the next f32. The nearest f64 is the middle itself, which would round down to 1.
+    let x = Tensor.from_text<f32>("1.000000059604644775390625000001,1.000000059604644775390625,1e39,1e-46")?
+    assert x.as_slice()[0].to_bits() == 0x3f80_0001
+    assert x.as_slice()[1].to_bits() == 0x3f80_0000
+    assert x.as_slice()[2] == std.f32.INFINITY && x.as_slice()[3].to_bits() == 0
+}
+
+test "text of vectors, matrices and strided views" {
+    let x = Tensor.from_vec<f64>([2, 3], [1.0, -0.0, 0.1, 1e300, std.f64.INFINITY, std.f64.NEG_INFINITY])?
+    assert x.view().to_text()? == "1,-0,0.1\n1e300,inf,-inf\n"
+    assert x.view().to_text(' ')? == "1 -0 0.1\n1e300 inf -inf\n"
+    assert x.view().transpose()?.to_text(';')? == "1;1e300\n-0;inf\n0.1;-inf\n"
+    assert x.view().select(0, 0)?.to_text()? == "1\n-0\n0.1\n"
+    let y = Tensor.from_vec<f32>([1, 8], [0.1, 3.0, -0.0, 0.0, 16777216.0, 1e30, std.f32.NAN, -2.5])?
+    assert y.view().to_text()? == "0.1,3,-0,0,16777216,1e30,nan,-2.5\n"
+    assert Tensor.full<f64>([1], -std.f64.NAN)?.view().to_text()? == "nan\n"
+    assert (try Tensor.scalar<f64>(1.0).view().to_text()) is .Err(.Rank { expected: 2, actual: 0 })
+    assert (try Tensor.zeros<f64>([1, 1, 1])?.view().to_text()) is .Err(.Rank { expected: 2, actual: 3 })
+    for shape in [[0u64, 3u64], [3u64, 0u64], [1u64 << 59, 0u64]] { assert Tensor.zeros<f64>(shape)?.view().to_text()? == "" }
+}
+
+priv fn round_trip<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    let shape: Vec<u64> = [1 + t.pick(5), 1 + t.pick(5)]
+    let raw: Vec<u8> = []
+    for _ in 0..shape[0] * shape[1] {
+        // Any bits, a whole number, or a number with few digits.
+        let kind = t.pick(3)
+        if kind == 0 {
+            for _ in 0..Element.size<T>() { raw.push(t.pick(256).to_u8()) }
+        } else {
+            let x = t.int_span(-100000000, 100000000).to_f64()
+            Element.store<T>(Element.narrow<T>(if kind == 1 { x } else { x / 1000.0 }), mut raw)
+        }
+    }
+    let data: Vec<T> = []
+    for i in 0..shape[0] * shape[1] { data.push(Element.load<T>(raw, i * Element.size<T>())) }
+    let x = Tensor.from_vec<T>(shape, move data)?
+    let v = if t.bool() { x.view().transpose()? } else { x.view().slice(1, Slice { step: -1 })? }
+    let separators: [u8; 5] = [',', ';', '\t', ' ', ':']
+    let separator = separators[t.pick(5)]
+    let text = v.to_text(separator)?
+    if t.bool() { text = text.replace("\n", "\r\n") }
+    if t.bool() { text = text.trim() }
+    let y = Tensor.from_text<T>(text, separator)?
+    assert y.shape() == v.shape()
+    for i in 0..v.len() {
+        let a = flat(v, i)
+        let b = y.as_slice()[i]
+        let left: Vec<u8> = []
+        let right: Vec<u8> = []
+        Element.store<T>(a, mut left)
+        Element.store<T>(b, mut right)
+        assert left == right || (Element.wide<T>(a).is_nan() && Element.wide<T>(b).is_nan())
+    }
+}
+
+test "text keeps every bit of generated arrays" (seed: u64, mut t: std.Tape) {
+    round_trip<f32>(mut t)?
+    round_trip<f64>(mut t)?
+}
+
+// Any bytes give an array or one of the two errors, and the position lies inside the text.
+priv fn read_anything<T: Element + Copy + std.Storable>(bytes: [u8], separator: u8, skip: u64) {
+    let lines = std.bytes.count_byte(bytes, '\n') + 1
+    match try Tensor.from_text<T>(bytes, separator, skip) {
+        .Ok(x) => {
+            assert x.rank() == 2 && x.len() <= (bytes.len() + 1) / 2
+            assert x.is_empty() == (x.shape() == [0, 0])
+        },
+        .Err(.TextNumber { line, column }) => { assert line > skip && line <= lines && column >= 1 && column <= bytes.len() + 1 },
+        .Err(.TextColumns { line, expected, actual }) => { assert line > skip + 1 && line <= lines && expected != actual && actual >= 1 },
+        .Err(_) => { assert false },
+    }
+}
+
+test "text reader is total on random bytes" (seed: u64, mut t: std.Tape) {
+    let likely = std.bytes.of_str("0123456789..,,,,;  \t\n\n\r#+-einfa\"\u{feff}")
+    let bytes: Vec<u8> = []
+    for _ in 0..t.pick(80) { bytes.push(if t.pick(40) == 0 { t.pick(256).to_u8() } else { likely[t.pick(likely.len())] }) }
+    let separator: u8 = if t.bool() { ',' } else { ' ' }
+    let skip = t.pick(3)
+    read_anything<f32>(bytes, separator, skip)
+    read_anything<f64>(bytes, separator, skip)
+    let raw = t.bytes(64)
+    read_anything<f64>(raw, separator, skip)
+}

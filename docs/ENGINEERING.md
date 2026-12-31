@@ -2347,6 +2347,47 @@ every edge and the numbers right beside it, for eight numbers of bins and six ra
 Edges differ by at most three units in the last place of the largest edge, and NumPy finds the same counts when it gets our edges.
 We planted 14 faults, and 13 made a test fail. The last one skipped the search for extreme ranges, which only costs time, because the edges decide.
 
+## Tables as text (#149)
+
+`Tensor.from_text` and `to_text` read and write tables of numbers in memory. **No existing result changed.** There is no new dependency.
+
+### Decisions
+
+- **Blood's standard library parses and prints the numbers.** `parse_f32_bytes` rounds the decimal text once. NumPy 2.6.0 parses f64 and then converts, which
+  gives the wrong neighbour for `1.000000059604644775390625000001`. `validation/files.py` checks 1,500 decimals around the middle of two f32 values with exact arithmetic.
+- **`#` starts a comment**, as in `np.loadtxt`. `np.savetxt` writes its header that way, so those files can be read without `skip_rows`.
+- **An empty text gives `[0, 0]`** and no error. NumPy warns and gives `(0, 1)` with `ndmin=2`. A log without entries is no mistake, and no number of columns is known.
+- **A space as separator means any run of blanks**, like the default of `np.loadtxt`. With `delimiter=" "` NumPy refuses two spaces in a row, which aligned columns have.
+- **More lenient than NumPy in two places.** Lines with only spaces count as blank, and a byte order mark is skipped. NumPy refuses both. A lone CR is no line end, so
+  such a file gives an error instead of wrong rows.
+- **`to_text` returns a `str`**, which can be printed and is accepted wherever bytes are read.
+- **The array grows with the values that were read.** Rows times columns is never guessed: one line of a million columns before a million blank lines would ask for 10^12 values.
+
+### Time
+
+100,000 rows of 10 normal numbers. Median milliseconds of 9 samples on an Apple M4 with Blood 0.0.28 and NumPy 2.6.0, both from and to memory. NumPy reads from a
+`StringIO` or a list of lines, whichever is faster, and writes with the 9 or 17 digits that keep every bit. Run
+`blood build --release benchmarks.text.main -o build/text`, then `python benchmarks/text.py`.
+
+| Text | Type | Read | `np.loadtxt` | Write | `np.savetxt` |
+|---|---|---:|---:|---:|---:|
+| All digits of f64 | f32 | 24.9 | 131.2 | 28.8 | 184.1 |
+| All digits of f64 | f64 | 24.0 | 132.5 | 25.9 | 309.4 |
+| 4 decimals | f32 | 13.0 | 39.3 | 26.6 | 184.1 |
+| 4 decimals | f64 | 12.3 | 39.4 | 26.0 | 280.9 |
+
+### Hostile input
+
+Texts of 10 MB took at most 0.15 s in a debug build: one number of 10 million digits, a long tie in f32 and f64, only separators, only spaces, only line ends, and
+a second line with 10 million fields. Memory stayed at three times the text, which the test program reads whole. Five million values took 211 MB with the array,
+its NPY bytes and its text at the same time.
+
+### Tests
+
+Generated arrays of random bits, whole numbers and short decimals go through text and back, with five separators, both line ends, and transposed or reversed views.
+Random bytes give an array or an error whose position lies in the text. All 256 separators are tried. `validation/files.py` reads 200 files of `np.savetxt`, lets NumPy read
+what we write, checks that no shorter digits exist, and compares 20,000 random texts with `np.loadtxt`: the same values, or a refusal from both.
+
 ## A second review of the code for v0.6
 
 An independent reviewer, another coding agent, tried to break everything that is new since v0.5.1. It found five problems, and none of them was in a release:
