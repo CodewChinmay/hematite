@@ -78,6 +78,7 @@ Already done:
 - Unique values with counts, set operations and histograms.
 - Interpolation, convolution and correlation of vectors, weighted averages and the trapezoid rule.
 - Gradients of `einsum`, variances and standard deviations, running totals, and `maximum` and `minimum` of two arrays.
+- [Attention](TRAINING.md#use-attention) with masks, and [batch normalization](TRAINING.md#use-batch-normalization) for training and afterwards.
 - Reductions that skip NaN, products, and `any`, `all` and counts along one axis of a mask.
 - [Slowdowns shown in the pull request](../benchmarks/README.md#speed-of-a-pull-request) that causes them.
 

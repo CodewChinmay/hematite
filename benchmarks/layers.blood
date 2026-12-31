@@ -1,0 +1,63 @@
+// Time one loss and its slopes with attention and with batch normalization, beside the same formulas from older operations.
+namespace benchmarks.layers
+
+// Ways 0 to 2 are attention over [16, 4, 64, 32]: the layer, the layer with a causal mask, and the formula.
+// Ways 3 to 6 are batch normalization of rows and of images: the layer, then the formula.
+@inline(never)
+priv fn step<T: hematite.Element + Copy + std.Storable>(way: u64, x: hematite.View<T>, mask: Option<hematite.Mask>) -> f64 needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let g = hematite.Graph.new<T>()
+    let a = g.input(x)
+    let y = match way {
+        0 => g.attention(a, a, a)?,
+        1 => g.attention(a, a, a, mask)?,
+        2 => {
+            let scores = g.matmul(g.scale(a, 1.0 / x.shape()[3].to_f64().sqrt())?, g.transpose(a)?)?
+            g.matmul(g.exp(g.log_softmax(scores)?)?, a)?
+        },
+        3 => g.batch_norm(a, [0])?.value,
+        5 => g.batch_norm(a, [0, 2, 3])?.value,
+        _ => {
+            let mean = a
+            let axes: Vec<i64> = if way == 4 { [0] } else { [0, 2, 3] }
+            for axis in axes { mean = g.reduce_axis(mean, axis, .Mean, .Keep)? }
+            let d = g.sub(a, mean)?
+            let variance = g.mul(d, d)?
+            for axis in axes { variance = g.reduce_axis(variance, axis, .Mean, .Keep)? }
+            g.div(d, g.sqrt(g.shift(variance, 1.0e-5)?)?)?
+        },
+    }
+    let slope = g.gradient(g.reduce(g.mul(y, g.mul(y, a)?)?, .Mean)?, [a])?[0]
+    hematite.Element.wide<T>(g.value(slope)?.sum()).black_box()
+}
+
+priv fn summary(mut times: Vec<u64>) -> str {
+    std.slice.sort(mut times)
+    "${times[0] / 1000} / ${times[times.len() / 2] / 1000}"
+}
+
+priv fn measure<T: hematite.Element + Copy + std.Storable>(kind: str) needs { blas.Blas, std.sys.Host } fails { std.sys.IoError, hematite.Error, blas.Error } {
+    let rng = std.rand.seeded(42)
+    let texts = hematite.Tensor.normal<T>([16, 4, 64, 32], mut rng)?
+    let rows = hematite.Tensor.normal<T>([1024, 256], mut rng)?
+    let images = hematite.Tensor.normal<T>([64, 16, 32, 32], mut rng)?
+    let mask: Option<hematite.Mask> = .Some(hematite.Mask.causal(64)?)
+    let names: Vec<str> = ["attention", "attention, causal", "attention, formula", "rows", "rows, formula", "images", "images, formula"]
+    let times: Vec<Vec<u64>> = Vec.filled(7, [])
+    for _ in 0..21 {
+        for way in 0..7 {
+            let x = if way < 3 { texts.view() } else if way < 5 { rows.view() } else { images.view() }
+            let start = std.perf.now_ns()
+            let _ = step(way, x, mask)?
+            times[way].push(std.perf.now_ns() - start)
+        }
+    }
+    for way in 0..7 { std.sys.Stdio.write_out("$kind ${names[way]}: ${summary(mut times[way])}\n")? }
+}
+
+pub fn main() fails { std.sys.IoError, hematite.Error, blas.Error } {
+    provide { std.sys.Host, hematite.Portable } {
+        std.sys.Stdio.write_out("best / median in microseconds\n")?
+        measure<f64>("f64")?
+        measure<f32>("f32")?
+    }
+}

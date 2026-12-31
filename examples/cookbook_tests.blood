@@ -383,3 +383,63 @@ test "gradient of standardized columns" {
         assert report.error < 1.0e-4
     }
 }
+
+// Two scores for each row, from the normalized hidden values.
+fn after_norm(mut g: hematite.Graph<f32>, w: [hematite.Node], level: hematite.Node) -> hematite.Node needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let h = g.relu(g.add(g.mul(level, w[1])?, w[2])?)?
+    g.add(g.matmul(h, w[3])?, w[4])?
+}
+
+// The same code as in docs/TRAINING.md, under "Use batch normalization".
+test "batch normalization while training and afterwards" {
+    provide { hematite.Portable } {
+        let rng = std.rand.seeded(6)
+        // The class says whether both measurements are above, or both below, their middle.
+        let rows: u64 = 256
+        let data: Vec<f32> = []
+        let classes: Vec<i64> = []
+        for _ in 0..rows {
+            let a = rng.unit() - 0.5
+            let b = rng.unit() - 0.5
+            data.push((20.0 + 8.0 * a).to_f32())
+            data.push((-5.0 + 8.0 * b).to_f32())
+            classes.push(if (a > 0.0) == (b > 0.0) { 1 } else { 0 })
+        }
+        let x = hematite.Tensor.from_vec<f32>([rows, 2], data)?
+        let weights: Vec<hematite.NamedTensor<f32>> = [
+            hematite.NamedTensor { name: "hidden", value: hematite.Tensor.normal<f32>([2, 24], mut rng)? }
+            hematite.NamedTensor { name: "scale", value: hematite.Tensor.ones<f32>([24])? }
+            hematite.NamedTensor { name: "shift", value: hematite.Tensor.zeros<f32>([24])? }
+            hematite.NamedTensor { name: "output", value: hematite.Tensor.he_normal<f32>([24, 2], mut rng)? }
+            hematite.NamedTensor { name: "bias", value: hematite.Tensor.zeros<f32>([2])? }
+        ]
+        let mean = hematite.Tensor.zeros<f32>([1, 24])?
+        let variance = hematite.Tensor.ones<f32>([1, 24])?
+        let adam = hematite.Adam.new(weights, 0.01)?
+        for _ in 0..30 {
+            let order = hematite.permutation(rows, mut rng)?
+            for part in 0..4 {
+                let batch = order[part * 64..(part + 1) * 64]
+                let right: Vec<i64> = []
+                for i in batch { right.push(classes[i.to_u64()]) }
+                let g = hematite.Graph.new<f32>()
+                let w = g.inputs(weights)
+                let input = g.input(x.view().take(0, batch)?.view())
+                let norm = g.batch_norm(g.matmul(input, w[0])?, [0])?
+                let loss = g.cross_entropy(after_norm(mut g, w, norm.value)?, right)?
+                let slopes = g.gradient(loss, w)?
+                adam.step(mut weights, g.values(slopes)?)?
+                mean = mean.view().scale(0.9)?.view().add(norm.mean.view().scale(0.1)?.view())?
+                variance = variance.view().scale(0.9)?.view().add(norm.variance.view().scale(0.1)?.view())?
+            }
+        }
+
+        let g = hematite.Graph.new<f32>()
+        let w = g.inputs(weights)
+        let level = g.batch_norm_saved(g.matmul(g.input(x.view()), w[0])?, mean.view(), variance.view())?
+        let best = g.value(after_norm(mut g, w, level)?)?.argmax_axis(1)?
+        let count: u64 = 0
+        for i in 0..rows { if best.as_slice()[i].to_i64() == classes[i] { count += 1 } }
+        assert count > 240
+    }
+}
