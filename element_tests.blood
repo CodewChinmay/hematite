@@ -96,3 +96,87 @@ test "f32 uniform draws stay below one" (seed: u64) {
     let a = Tensor.uniform<f32>([256], mut rng)?
     for x in a.as_slice() { assert x >= 0.0f32 && x < 1.0f32 }
 }
+
+// Numbers of both signs, with NaNs of several payloads, infinities, both zeros and values that f32 cannot hold.
+priv fn edge_values<T: Element + Copy + std.Storable>(shape: [u64], mut rng: std.rand.Rng) -> Tensor<T> fails { Error } {
+    let edges = [std.f64.NAN, -std.f64.NAN, std.f64.from_bits(0x7ff8_1234_6000_0000), std.f64.INFINITY, std.f64.NEG_INFINITY,
+        0.0, -0.0, 0.0, -0.0, 1.0, 1.0e-310, -1.0e-45, 3.5e38, -1.7e308]
+    let out = Tensor.zeros<T>(shape)?
+    let data = out.as_slice_mut()
+    for i in 0..data.len() {
+        let pick = rng.next() % 28
+        data[i] = Element.narrow<T>(if pick < 14 { edges[pick] } else { rng.unit() * 4.0 - 2.0 })
+    }
+    out
+}
+
+// The same bits as one value at a time. `maximum` and `minimum` of the standard library define the order.
+priv fn check_extremes<T: Element + Copy + std.Storable>(x: View<T>, y: View<T>) fails { Error } {
+    let high = x.maximum(y)?
+    let low = x.minimum(y)?
+    let a = x.broadcast_to(high.shape())?
+    let b = y.broadcast_to(high.shape())?
+    assert low.shape() == high.shape()
+    for i in 0..a.len() {
+        let p = Element.wide<T>(flat(a, i))
+        let q = Element.wide<T>(flat(b, i))
+        assert Element.wide<T>(high.as_slice()[i]).to_bits() == Element.wide<T>(Element.narrow<T>(p.maximum(q))).to_bits()
+        assert Element.wide<T>(low.as_slice()[i]).to_bits() == Element.wide<T>(Element.narrow<T>(p.minimum(q))).to_bits()
+    }
+}
+
+priv fn check_values<T: Element + Copy + std.Storable>(v: View<T>) {
+    let finite = v.is_finite()
+    let nan = v.is_nan()
+    let single = v.convert<T, f32>()
+    let double = v.convert<T, f64>()
+    assert finite.shape() == v.shape() && nan.shape() == v.shape() && single.shape() == v.shape() && double.shape() == v.shape()
+    let count: u64 = 0
+    for i in 0..v.len() {
+        let x = Element.wide<T>(flat(v, i))
+        assert finite.as_slice()[i] == x.is_finite()
+        assert nan.as_slice()[i] == x.is_nan()
+        assert single.as_slice()[i].to_bits() == x.to_f32().to_bits()
+        assert double.as_slice()[i].to_bits() == x.to_bits()
+        if x.is_finite() { count += 1 }
+    }
+    assert finite.count_true() == count
+}
+
+priv fn check_elementwise<T: Element + Copy + std.Storable>(n: u64, mut rng: std.rand.Rng) fails { Error } {
+    let a = edge_values<T>([3, n + 1], mut rng)?
+    let b = edge_values<T>([3, n + 1], mut rng)?
+    let c = edge_values<T>([n, 3], mut rng)?
+    let whole = edge_values<T>([n], mut rng)?
+    let x = a.view().slice(1, Slice { start: .Some(1) })?
+    let y = b.view().slice(1, Slice { stop: .Some(-1) })?
+    let turned = c.view().transpose()?
+    let back = y.slice(1, Slice { step: -1 })?
+    let flipped = x.slice(0, Slice { step: -1 })?
+    let row = y.slice(0, Slice { stop: .Some(1) })?
+    let column = y.slice(1, Slice { stop: .Some(1) })?
+    let one = y.select(0, 0)?.select(0, 0)?
+    check_extremes(row, column)?
+    check_values(row.broadcast_to([3, n])?)
+    check_values(column.broadcast_to([3, n])?)
+    for other in [y, c.view().transpose()?, back, flipped, row, column, one] {
+        check_extremes(x, other)?
+        check_extremes(other, x)?
+        check_extremes(turned, other)?
+        check_values(other)
+    }
+    check_extremes(whole.view(), x.select(0, 1)?)?
+    check_extremes(whole.view(), whole.view().slice(0, Slice { step: -1 })?)?
+    check_values(whole.view())
+    check_values(whole.view().slice(0, Slice { step: 2 })?)
+}
+
+test "extremes, classes and conversions agree with one value at a time at every length" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    for n in 1..34u64 {
+        check_elementwise<f64>(n, mut rng)?
+        check_elementwise<f32>(n, mut rng)?
+    }
+    check_values(Tensor.zeros<f32>([3, 0])?.view())
+    check_values(Tensor.scalar<f64>(-0.0).view())
+}

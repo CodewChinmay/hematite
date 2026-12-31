@@ -48,3 +48,19 @@ test "comparison and selection are broadcast maximum on finite inputs" (seed: u6
         for j in 0..n { assert out.as_slice()[i * n + j] == std.num.max(i, j).to_f64() }
     }
 }
+
+test "count_true counts one entry at a time across blocks of 255" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    for n in [0u64, 1, 33, 254, 255, 256, 257, 509, 510, 511, 1021] {
+        assert Mask.from_vec([n], Vec.filled(n, true))?.count_true() == n
+        assert Mask.from_vec([n], Vec.filled(n, false))?.count_true() == 0
+        let data: Vec<bool> = []
+        let count: u64 = 0
+        for _ in 0..n {
+            let x = rng.next() % 3 != 0
+            if x { count += 1 }
+            data.push(x)
+        }
+        assert Mask.from_vec([n], data)?.count_true() == count
+    }
+}

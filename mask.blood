@@ -41,16 +41,41 @@ pub fn Mask.all(m: Mask) -> bool {
 /// Number of true entries.
 pub fn Mask.count_true(m: Mask) -> u64 {
     let count: u64 = 0
-    for x in m.data { if x { count += 1 } }
+    let xs = m.data.view_of()
+    let start: u64 = 0
+    while start < xs.len() {
+        // At most 255 at a time, so that the compiler can count in single bytes.
+        let part = xs[start..std.num.min(start + 255, xs.len())]
+        let some: u8 = 0
+        for x in part { some = some.wrapping_add(if x { 1 } else { 0 }) }
+        count += some.to_u64()
+        start += part.len()
+    }
     count
 }
 
+@inline(always)
+priv fn in_class<T: Element + Copy + std.Storable>(x: T, finite: bool) -> bool {
+    let wide = Element.wide<T>(x)
+    // The compiler drops the widening from these two comparisons.
+    if finite { wide.abs() < std.f64.INFINITY } else { wide != wide }
+}
+
 priv fn classify<T: Element + Copy + std.Storable>(v: View<T>, finite: bool) -> Mask {
-    let data = Vec.with_capacity<bool>(v.len())
-    let contiguous = v.is_contiguous()
-    for i in 0..v.len() {
-        let x = Element.wide<T>(if contiguous { v.data[v.layout.base.to_u64() + i] } else { flat(v, i) })
-        data.push(if finite { x.is_finite() } else { x.is_nan() })
+    let data = Vec.filled(v.len(), false)
+    if v.as_slice() is .Some(xs) {
+        // One loop for each test. The compiler does not split a shared loop, and then computes both.
+        if finite {
+            for i in 0..xs.len() { data[i] = in_class(xs[i], true) }
+        } else {
+            for i in 0..xs.len() { data[i] = in_class(xs[i], false) }
+        }
+    } else {
+        let width = v.layout.dims[v.rank() - 1]
+        for r in 0..v.len() / width {
+            let row = logical_row(v, r)
+            for i in 0..width { data[r * width + i] = in_class(scalar(row, i), finite) }
+        }
     }
     Mask { dims: v.layout.dims.clone(), data }
 }

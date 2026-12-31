@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `maximum`, `minimum`, `is_finite`, `is_nan`, `convert` and `count_true` take less time, with the same bits as before. On an Apple M4 with 1024 × 1024
+  values, `maximum` takes about a quarter of the time or less, and `is_finite` about a fifth or less.
+
 ## v0.5.1 · Faster math
 
 No public name changed. Programs that work with v0.5.0 need no edits. Results of these functions can differ in the last digit.

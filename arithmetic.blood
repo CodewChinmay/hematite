@@ -112,28 +112,43 @@ pub fn View.shift<T: Element + Copy + std.Storable>(x: View<T>, by: f64) -> Tens
     x.add(offset.view())?
 }
 
-// Widening f32 is exact, so comparing in f64 returns one of the two inputs unchanged.
-priv fn larger<T: Element + Copy + std.Storable>(x: T, y: T) -> T { Element.narrow<T>(Element.wide<T>(x).maximum(Element.wide<T>(y))) }
-priv fn smaller<T: Element + Copy + std.Storable>(x: T, y: T) -> T { Element.narrow<T>(Element.wide<T>(x).minimum(Element.wide<T>(y))) }
+@inline(always)
+priv fn extreme_of<T: Element + Copy + std.Storable>(x: T, y: T, largest: bool) -> T {
+    if largest { Element.larger<T>(x, y) } else { Element.smaller<T>(x, y) }
+}
+
+// Swapping x and y never changes a bit: a NaN result is always the same NaN, and equal values only differ in the sign of zero.
+priv fn extreme_row<T: Element + Copy + std.Storable>(x: Row<T>, y: Row<T>, largest: bool, mut dst: [T]) {
+    let n = dst.len()
+    if x.step == 0 && y.step == 1 {
+        extreme_row(y, x, largest, mut dst)
+    } else if x.step == 1 && y.step == 1 {
+        let a = x.data[x.base.to_u64()..][0..n]
+        let b = y.data[y.base.to_u64()..][0..n]
+        for i in 0..n { dst[i] = extreme_of(a[i], b[i], largest) }
+    } else if x.step == 1 && y.step == 0 {
+        let a = x.data[x.base.to_u64()..][0..n]
+        let b = y.data[y.base.to_u64()]
+        for i in 0..n { dst[i] = extreme_of(a[i], b, largest) }
+    } else {
+        for i in 0..n { dst[i] = extreme_of(scalar(x, i), scalar(y, i), largest) }
+    }
+}
 
 priv fn extreme<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>, largest: bool) -> Tensor<T> fails { Error } {
     let dims = broadcast_shape(a.shape(), b.shape())?
     let x = a.broadcast_to(dims)?
     let y = b.broadcast_to(dims)?
-    let data = Vec.with_capacity<T>(x.len())
-    if x.as_slice() is .Some(xs) && y.as_slice() is .Some(ys) {
+    let data = Vec.filled(x.len(), Element.narrow<T>(0.0))
+    if x.is_contiguous() && y.is_contiguous() {
         // Empty and scalar results always take this path.
-        for i in 0..xs.len() { data.push(if largest { larger(xs[i], ys[i]) } else { smaller(xs[i], ys[i]) }) }
+        let p = Row { data: x.data, base: x.layout.base, step: 1 }
+        let q = Row { data: y.data, base: y.layout.base, step: 1 }
+        extreme_row(p, q, largest, mut data.view_of_mut())
     } else {
         let width = dims[dims.len() - 1]
         for r in 0..x.len() / width {
-            let p = logical_row(x, r)
-            let q = logical_row(y, r)
-            for i in 0..width {
-                let left = scalar(p, i)
-                let right = scalar(q, i)
-                data.push(if largest { larger(left, right) } else { smaller(left, right) })
-            }
+            extreme_row(logical_row(x, r), logical_row(y, r), largest, mut data.slice_mut(r * width, r * width + width))
         }
     }
     Tensor { dims, data }
