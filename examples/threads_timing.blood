@@ -64,7 +64,9 @@ priv fn measure(n: u64, reps: u64, samples: u64) needs { std.tasks.Tasks, std.sy
 pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow, blas.Error } {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let args = std.os.args()
-        assert args.len() == 3 && std.tasks.Tasks.width() >= 4
+        assert args.len() == 3
+        let width = std.tasks.Tasks.width()
+        if width < 4 { std.sys.Stdio.eprintln("This machine runs $width threads at most, so the larger limits use $width.") }
         let first = std.num.parse_u64(args[0])?
         let last = std.num.parse_u64(args[1])?
         let samples = std.num.parse_u64(args[2])?
