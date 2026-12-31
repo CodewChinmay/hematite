@@ -95,6 +95,11 @@ Apple M4 with 4 fast and 6 slow cores, a 10-core GPU and 16 GB, macOS 27.3.1, on
 before the run, so the machine was not idle. Each number is the median of 8 samples in two passes, the second in reverse order.
 Each pass first runs 3 warm-up samples, or 1 from size 2048. The CPU times at 4096 vary most: `Threads(4)` took 431 to 661 ms.
 
+**A second run** a little later, with less other work on the machine, gave the same errors ([raw samples](../benchmarks/results/apple-m4-gpu-second.json)).
+From size 1024, `Threads(4)` took 22 to 36% less time than in the table, and `Portable`, `Threads(10)` and Accelerate up to 20% less. At these
+sizes the GPU times moved by at most 9%. So the table is a little too kind to the GPU. Two close results changed: at 1024, MPS on the GPU
+beat Accelerate by only 3%, and at 256 our tiled kernel on the GPU beat `Portable` by 2%. The other winners below stayed the same.
+
 **The smallest size, of those we tried, from which the GPU wins:**
 
 | Against | Plain, on the GPU | Tiled, on the GPU | Tiled, copied | MPS, on the GPU | MPS, copied |
