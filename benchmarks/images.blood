@@ -1,4 +1,5 @@
-// Time a convolution of 32 images of 28 x 28 with 16 filters of 3 x 3, and its gradients.
+// Time a convolution of 32 images of 28 x 28 with 16 filters of 3 x 3, pools of 32 x 16 images of 28 x 28 with size 2,
+// and their gradients.
 namespace benchmarks.images
 
 @derive(Copy, std.Eq)
@@ -38,12 +39,43 @@ priv fn measure<T: hematite.Element + Copy + std.Storable>(job: Job) -> (u64, u6
     (times[0], times[times.len() / 2])
 }
 
+@inline(never)
+priv fn pool<T: hematite.Element + Copy + std.Storable>(max: bool, slope: bool, x: hematite.View<T>) -> f64 needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    if !slope {
+        let y = if max { x.max_pool2d(2)? } else { x.mean_pool2d(2)? }
+        return hematite.Element.wide<T>(y.as_slice()[0]).black_box()
+    }
+    let g = hematite.Graph.new<T>()
+    let images = g.input(x)
+    let y = if max { g.max_pool2d(images, 2)? } else { g.mean_pool2d(images, 2)? }
+    let slopes = g.gradient(g.sum(y)?, [images])?
+    hematite.Element.wide<T>(g.value(slopes[0])?.get([0, 0, 0, 0])?).black_box()
+}
+
+priv fn measure_pool<T: hematite.Element + Copy + std.Storable>(max: bool, slope: bool) -> (u64, u64) needs { blas.Blas, std.sys.Host } fails { hematite.Error, blas.Error } {
+    let rng = std.rand.seeded(30)
+    let x = hematite.Tensor.normal<T>([32, 16, 28, 28], mut rng)?
+    let times: Vec<u64> = []
+    for _ in 0..60 {
+        let start = std.perf.now_ns()
+        let _ = pool(max, slope, x.view())?
+        times.push(std.perf.now_ns() - start)
+    }
+    std.slice.sort(mut times)
+    (times[0], times[times.len() / 2])
+}
+
 pub fn main() fails { std.sys.IoError, hematite.Error, blas.Error } {
     provide { std.sys.Host } {
         std.sys.Stdio.write_out("best and median of 60 runs in microseconds\n")?
         for (name, job) in [("forward", Job.Forward), ("forward and gradient for the filters", Job.Filters), ("forward and gradient for filters and images", Job.Both), ("two layers with relu, gradient for all filters", Job.Layers)] {
             let (a, b) = provide { hematite.Portable } { measure<f64>(job)? }
             let (c, d) = provide { hematite.Portable } { measure<f32>(job)? }
+            std.sys.Stdio.write_out("$name: f64 ${a / 1000} ${b / 1000}, f32 ${c / 1000} ${d / 1000}\n")?
+        }
+        for (name, max, slope) in [("max pool, forward", true, false), ("max pool, forward and gradient", true, true), ("mean pool, forward", false, false), ("mean pool, forward and gradient", false, true)] {
+            let (a, b) = provide { hematite.Portable } { measure_pool<f64>(max, slope)? }
+            let (c, d) = provide { hematite.Portable } { measure_pool<f32>(max, slope)? }
             std.sys.Stdio.write_out("$name: f64 ${a / 1000} ${b / 1000}, f32 ${c / 1000} ${d / 1000}\n")?
         }
     }
