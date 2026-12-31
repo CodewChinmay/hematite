@@ -376,6 +376,28 @@ supported. Anything else returns `.UnsupportedNpy`, and damaged input returns
 including NaN payloads. No Python objects are ever decoded. From NumPy,
 save with `np.save(path, np.ascontiguousarray(x, dtype="<f8"))`.
 
+### Several arrays in one file
+
+An `.npz` file holds several arrays, each with a name. `np.savez` and `np.savez_compressed` write such files, and `np.load` opens them.
+
+| Call | Result |
+|---|---|
+| `hematite.npz_names(bytes)?` | The names of all arrays, also of those with a type that Hematite does not support |
+| `Tensor.from_npz<f64>(bytes, "x")?` | The array with this name. The others may have any type. |
+| `hematite.from_npz<f64>(bytes)?` | All arrays, as a list of `NamedTensor`. All must have the type that you ask for. |
+| `hematite.to_npz(arrays)?` | The bytes of a file with the tensors of this list |
+
+- **Order.** Arrays are written in the order of the list and returned in the order of the file.
+- **Arrays.** Each one follows the rules for `.npy` files above, so an array that is not supported gives `.UnsupportedNpy`. A name that the file does
+  not have gives `.UnknownName`.
+- **Writing.** Files are not compressed. All dates are 1980-01-01, so the same tensors always give the same bytes. Repeated names and names with a zero
+  character give `.InvalidNpz`. A file of 4 GiB or more, or with 65,535 arrays or more, gives `.UnsupportedNpz`.
+- **Reading.** Stored and deflate-compressed files, also with zip64 records. Encryption, other kinds of compression, and names in an old character set
+  give `.UnsupportedNpz`. Files in the archive whose names do not end in `.npy` are left out.
+- **Damaged files.** Every offset, size, name and checksum is checked, and no two arrays may share bytes. Otherwise you get `.InvalidNpz`.
+- **Memory.** Compressed data can be about a thousand times smaller than its array, also in an honest file of zeros. A large array is unpacked only if
+  its header fits the size in the archive. If strangers send you files, limit the size of the file.
+
 ## Safetensors files
 
 `to_safetensors(weights)?` turns the weights of [a model](#training-a-model) into the bytes of one file, and
@@ -726,6 +748,8 @@ A project that also uses its `linalg` package directly must pick the same versio
 | `.InvalidBounds` | NaN or reversed bounds in `clip`, a nonfinite end in `linspace`, a negative or NaN tolerance, an optimizer setting outside its range, or a setting of `layer_norm` or `dropout` outside its range |
 | `.DegreesOfFreedom` | Too few samples for the requested `ddof` |
 | `.InvalidNpy`, `.UnsupportedNpy` | Damaged NumPy data, or a valid format this version does not read |
+| `.InvalidNpz`, `.UnsupportedNpz` | A damaged NPZ archive or names that it cannot hold, or an archive with encryption, another compression or too many bytes |
+| `.UnknownName` | A name that the NPZ file does not have |
 | `.InvalidSafetensors`, `.UnsupportedSafetensors` | A damaged safetensors file or names that it cannot hold, or an element type, rank or header size that this version does not read |
 
 The [views example](../examples/views.blood) handles a shape failure with

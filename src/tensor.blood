@@ -34,6 +34,9 @@ pub enum Error {
     WindowSize { axis: u64, window: u64, size: u64 },
     InvalidSafetensors,
     UnsupportedSafetensors,
+    InvalidNpz,
+    UnsupportedNpz,
+    UnknownName,
 }
 
 /// Owned, dense, row-major values of one element type, f32 or f64. The empty shape denotes one scalar.

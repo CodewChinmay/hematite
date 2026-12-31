@@ -70,7 +70,7 @@ network reads it in your browser. It was [trained and runs in Blood](examples/di
   of extremes. Join arrays, take differences and running totals.
 - Compute variance, covariance and correlation that stay accurate when small
   differences sit on large values.
-- Draw repeatable random arrays and exchange `.npy` files with NumPy.
+- Draw repeatable random arrays and exchange `.npy` and `.npz` files with NumPy.
 - Use SIMD arithmetic, reuse dense outputs and reduce over signed axes.
   f64 sums use Neumaier compensation.
 - Pick rows by position or mask, and write into slices.

@@ -1,0 +1,377 @@
+namespace hematite
+
+// Files that NumPy 2.6.0 wrote: a = f64 [1.5, -2.0], n = i32 [1, 2, 3] and é = f32 3.0.
+priv const NUMPY_STORED: str = "504b03042d000000000000002100b098c541ffffffffffffffff05001400612e6e70790100100090000000000000009000000000000000934e554d5059010076007b276465736372273a20273c6638272c2027666f727472616e5f6f72646572273a2046616c73652c20277368617065273a2028322c292c207d2020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020200a000000000000f83f00000000000000c0504b03042d000000000000002100ebc02b04ffffffffffffffff050014006e2e6e7079010010008c000000000000008c00000000000000934e554d5059010076007b276465736372273a20273c6934272c2027666f727472616e5f6f72646572273a2046616c73652c20277368617065273a2028332c292c207d2020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020200a010000000200000003000000504b03042d000008000000002100c3e7dfa6ffffffffffffffff06001400c3a92e6e70790100100084000000000000008400000000000000934e554d5059010076007b276465736372273a20273c6634272c2027666f727472616e5f6f72646572273a2046616c73652c20277368617065273a2028292c207d20202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020200a00004040504b01022d032d000000000000002100b098c5419000000090000000050000000000000000000000800100000000612e6e7079504b01022d032d000000000000002100ebc02b048c0000008c0000000500000000000000000000008001c70000006e2e6e7079504b01022d032d000008000000002100c3e7dfa6840000008400000006000000000000000000000080018a010000c3a92e6e7079504b050600000000030003009a000000460200000000"
+priv const NUMPY_COMPRESSED: str = "504b03042d000000080000002100b098c541ffffffffffffffff05001400612e6e70790100100090000000000000004d000000000000009bec17ea1b10c9c850c650ad9e925a9c5ca46ea5a06e9366a1aea3a09e965f54529498179f5f94920a12774bcc294e058a17672416a402f91a463a9a3a0ab50a14002e0630f8610fa1190e0000504b03042d000000080000002100ebc02b04ffffffffffffffff050014006e2e6e7079010010008c000000000000004d000000000000009bec17ea1b10c9c850c650ad9e925a9c5ca46ea5a06e9369a2aea3a09e965f54529498179f5f94920a12774bcc294e058a17672416a402f91ac63a9a3a0ab50a14002e46060606262066066200504b03042d000008080000002100c3e7dfa6ffffffffffffffff06001400c3a92e6e707901001000840000000000000046000000000000009bec17ea1b10c9c850c650ad9e925a9c5ca46ea5a06e9366a2aea3a09e965f54529498179f5f94920a12774bcc294e058a17672416a402f91a9a3a0ab50a14012e0606070700504b01022d032d000000080000002100b098c5414d00000090000000050000000000000000000000800100000000612e6e7079504b01022d032d000000080000002100ebc02b044d0000008c0000000500000000000000000000008001840000006e2e6e7079504b01022d032d000008080000002100c3e7dfa64600000084000000060000000000000000000000800108010000c3a92e6e7079504b050600000000030003009a000000860100000000"
+
+priv fn numpy_file(hex: str) -> Vec<u8> fails { std.Malformed } {
+    let out: Vec<u8> = []
+    let _ = out.push_hex_decoded(hex)?
+    out
+}
+
+// One file for `archive`. The numbers that a hostile archive can lie about are separate from the bytes.
+priv struct Member {
+    name: str
+    data: Vec<u8>
+    crc: u32
+    size: u64
+    method: u16 = 0
+    flags: u16 = 0
+}
+
+priv fn stored(name: str, move data: Vec<u8>) -> Member {
+    let crc = std.hash.crc32(data)
+    let size = data.len()
+    Member { name: name.clone(), data, crc, size }
+}
+
+priv fn deflated(name: str, data: [u8]) -> Member {
+    Member { name: name.clone(), data: std.compress.deflate.deflate(data), crc: std.hash.crc32(data), size: data.len(), method: 8 }
+}
+
+// A zip file around any members. With `wide` every size and offset is in zip64 records.
+priv fn archive(members: [Member], wide: bool) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let directory: Vec<u8> = []
+    for m in members {
+        let local = out.len()
+        out.push_u32_le(ZIP_LOCAL)
+        out.push_u16_le(45)
+        out.push_u16_le(m.flags)
+        out.push_u16_le(m.method)
+        for _ in 0..16 { out.push(0) }
+        out.push_u16_le(m.name.len().to_u16())
+        // An unknown extra field of three bytes.
+        out.push_u16_le(7)
+        out.push_str(m.name)
+        for b in [9u8, 9, 3, 0, 1, 2, 3] { out.push(b) }
+        out.push_bytes(m.data)
+        directory.push_u32_le(ZIP_CENTRAL)
+        directory.push_u32_le(45)
+        directory.push_u16_le(m.flags)
+        directory.push_u16_le(m.method)
+        directory.push_u32_le(0)
+        directory.push_u32_le(m.crc)
+        directory.push_u32_le(if wide { 0xffff_ffff } else { m.data.len().to_u32() })
+        directory.push_u32_le(if wide { 0xffff_ffff } else { m.size.to_u32() })
+        directory.push_u16_le(m.name.len().to_u16())
+        directory.push_u16_le(if wide { 35 } else { 0 })
+        directory.push_u16_le(2)
+        directory.push_u64_le(0)
+        directory.push_u32_le(if wide { 0xffff_ffff } else { local.to_u32() })
+        directory.push_str(m.name)
+        if wide {
+            for b in [9u8, 9, 3, 0, 1, 2, 3, 1, 0, 24, 0] { directory.push(b) }
+            directory.push_u64_le(m.size)
+            directory.push_u64_le(m.data.len())
+            directory.push_u64_le(local)
+        }
+        directory.push_str("hi")
+    }
+    let start = out.len()
+    out.push_bytes(directory)
+    if wide {
+        let record = out.len()
+        out.push_u32_le(ZIP64_END)
+        out.push_u64_le(44)
+        out.push_u32_le(0)
+        out.push_u64_le(0)
+        out.push_u64_le(members.len())
+        out.push_u64_le(members.len())
+        out.push_u64_le(directory.len())
+        out.push_u64_le(start)
+        out.push_u32_le(ZIP64_LOCATOR)
+        out.push_u32_le(0)
+        out.push_u64_le(record)
+        out.push_u32_le(1)
+    }
+    out.push_u32_le(ZIP_END)
+    out.push_u32_le(0)
+    out.push_u16_le(if wide { 0xffff } else { members.len().to_u16() })
+    out.push_u16_le(if wide { 0xffff } else { members.len().to_u16() })
+    out.push_u32_le(if wide { 0xffff_ffff } else { directory.len().to_u32() })
+    out.push_u32_le(if wide { 0xffff_ffff } else { start.to_u32() })
+    out.push_u16_le(0)
+    out
+}
+
+priv fn npz_error(bytes: [u8]) -> Error fails { Error } {
+    match try from_npz<f64>(bytes) {
+        .Err(e) => e,
+        .Ok(_) => fail .UnknownNode,
+    }
+}
+
+priv fn arrays_of<T: Element + Copy + std.Storable>() -> Vec<NamedTensor<T>> fails { Error } {
+    [
+        NamedTensor { name: "w", value: Tensor.iota<T>([2, 3])? }
+        NamedTensor { name: "a/é 😀.npy", value: Tensor.scalar<T>(Element.narrow<T>(-0.0)) }
+        NamedTensor { name: "", value: Tensor.zeros<T>([2, 0, 3])? }
+    ]
+}
+
+// Compares names, shapes and the bits of all values.
+priv fn same_arrays<T: Element + Copy + std.Storable>(a: [NamedTensor<T>], b: [NamedTensor<T>]) -> bool fails { Error } {
+    if a.len() != b.len() { return false }
+    for k in 0..a.len() {
+        if a[k].name != b[k].name || a[k].value.view().to_npy()? != b[k].value.view().to_npy()? { return false }
+    }
+    true
+}
+
+test "NPZ keeps names, order, shapes and every bit, and writes the same bytes again" {
+    let arrays = arrays_of<f64>()?
+    let quiet = std.f64.from_bits(0x7ff8_1234_5678_4321)
+    let signaling = std.f64.from_bits(0xfff0_0000_0000_0001)
+    arrays[0].value = Tensor.from_vec<f64>([2, 2], [quiet, signaling, std.f64.INFINITY, -0.0])?
+    let raw = to_npz(arrays)?
+    assert to_npz(arrays)? == raw
+    assert same_arrays(from_npz<f64>(raw)?, arrays)?
+    assert npz_names(raw)? == ["w", "a/é 😀.npy", ""]
+    for a in arrays { assert Tensor.from_npz<f64>(raw, a.name)?.view().to_npy()? == a.value.view().to_npy()? }
+    let single = arrays_of<f32>()?
+    assert same_arrays(from_npz<f32>(to_npz(single)?)?, single)?
+    let none = to_npz<f32>([])?
+    assert none.len() == 22 && from_npz<f32>(none)?.len() == 0 && npz_names(none)?.len() == 0
+}
+
+test "NPZ from NumPy: one array by name beside another element type" {
+    for file in [NUMPY_STORED, NUMPY_COMPRESSED] {
+        let raw = numpy_file(file)?
+        assert npz_names(raw)? == ["a", "n", "é"]
+        let a = Tensor.from_npz<f64>(raw, "a")?
+        assert a.shape().to_vec() == [2] && a.as_slice().to_vec() == [1.5, -2.0]
+        let e = Tensor.from_npz<f32>(raw, "é")?
+        assert e.rank() == 0 && e.as_slice()[0] == 3.0
+        assert (try Tensor.from_npz<f64>(raw, "n")) is .Err(.UnsupportedNpy)
+        assert (try Tensor.from_npz<f64>(raw, "é")) is .Err(.UnsupportedNpy)
+        assert (try from_npz<f64>(raw)) is .Err(.UnsupportedNpy)
+        for name in ["", "A", "a.npy", "b"] { assert (try Tensor.from_npz<f64>(raw, name)) is .Err(.UnknownName) }
+    }
+}
+
+test "NPZ refuses a file that is cut at any byte" {
+    for raw in [numpy_file(NUMPY_STORED)?, numpy_file(NUMPY_COMPRESSED)?, to_npz(arrays_of<f32>()?)?] {
+        for i in 0..raw.len() {
+            assert (try npz_names(raw.view_of()[0..i])) is .Err(.InvalidNpz)
+            assert (try from_npz<f32>(raw.view_of()[0..i])) is .Err(.InvalidNpz)
+        }
+        let longer = raw.clone()
+        longer.push(0)
+        assert (try npz_names(longer)) is .Err(.InvalidNpz)
+    }
+}
+
+// A changed byte is refused, or it is one that does not matter, such as a date.
+priv fn change_each_byte(move raw: Vec<u8>) fails { Error } {
+    let a = Tensor.from_npz<f64>(raw, "a")?.view().to_npy()?
+    let refused: u64 = 0
+    for i in 0..raw.len() {
+        let old = raw[i]
+        for new in [old ^ 1, old ^ 8, old ^ 128, 0, 255] {
+            raw[i] = new
+            match try Tensor.from_npz<f64>(raw, "a") {
+                .Ok(x) => { assert x.view().to_npy()? == a },
+                .Err(e) => {
+                    assert e == .InvalidNpz || e == .UnsupportedNpz || e == .InvalidNpy || e == .UnsupportedNpy || e == .UnknownName
+                    refused += 1
+                },
+            }
+        }
+        raw[i] = old
+    }
+    assert refused > raw.len()
+}
+
+test "NPZ with any one byte changed gives an error or the same array" {
+    change_each_byte(numpy_file(NUMPY_STORED)?)?
+    change_each_byte(numpy_file(NUMPY_COMPRESSED)?)?
+    change_each_byte(archive([stored("a.npy", Tensor.iota<f64>([2])?.view().to_npy()?)], true))?
+}
+
+test "NPZ reads zip64 records, comments and other files in the archive" {
+    let a = Tensor.iota<f64>([3, 2])?.view().to_npy()?
+    let members = [stored("a.npy", a.clone()), stored("notes.txt", [1, 2]), deflated("b.npy", a), stored("npy", []), stored("dir/", [])]
+    for wide in [false, true] {
+        let raw = archive(members, wide)
+        assert npz_names(raw)? == ["a", "b"]
+        for x in from_npz<f64>(raw)? { assert x.value.view().to_npy()? == a }
+        let end = raw.len()
+        raw.push_str("a comment")
+        assert (try npz_names(raw)) is .Err(.InvalidNpz)
+        raw.put_u16_le(end - 2, 9)
+        assert npz_names(raw)? == ["a", "b"]
+    }
+}
+
+test "NPZ refuses zip64 numbers that lie" {
+    let raw = archive([stored("a.npy", Tensor.iota<f64>([2])?.view().to_npy()?)], true)
+    assert from_npz<f64>(raw)?.len() == 1
+    let end = raw.len()
+    // Size, packed size and offset of the array, then the fields of the record and the locator.
+    let fields = [end - 124, end - 116, end - 108, end - 94, end - 74, end - 66, end - 58, end - 50, end - 34]
+    for at in fields {
+        let old = std.bytes.load_u64_le(raw, at)
+        for lie in [old + 1, old + 8, old ^ (1 << 32), std.i64.MAX.to_u64(), std.u64.MAX - 7, std.u64.MAX] {
+            raw.put_u64_le(at, lie)
+            assert npz_error(raw)? == .InvalidNpz
+        }
+        raw.put_u64_le(at, old)
+    }
+    assert from_npz<f64>(raw)?.len() == 1
+}
+
+test "NPZ refuses a directory that disagrees with the files" {
+    let raw = numpy_file(NUMPY_STORED)?
+    let end = raw.len()
+    for count in [0u16, 2, 4, 0xffff] {
+        let other = raw.clone()
+        other.put_u16_le(end - 14, count)
+        other.put_u16_le(end - 12, count)
+        assert (try npz_names(other)) is .Err(.InvalidNpz)
+    }
+    // The name in front of the first file, and its kind of compression.
+    for at in [30u64, 8] {
+        let other = raw.clone()
+        other[at] ^= 1
+        assert (try npz_names(other)) is .Err(.InvalidNpz)
+    }
+}
+
+test "NPZ refuses repeated names and files that share bytes" {
+    let a = Tensor.iota<f64>([2])?.view().to_npy()?
+    assert npz_error(archive([stored("a.npy", a.clone()), stored("a.npy", a.clone())], false))? == .InvalidNpz
+    // Two entries of the directory with the same bytes, under one name and under two.
+    let one = archive([stored("a.npy", a.clone())], false)
+    let start = std.bytes.load_u32_le(one, one.len() - 6).to_u64()
+    let entry = one.view_of()[start..one.len() - 22].to_vec()
+    let twice = one.view_of()[0..start].to_vec()
+    twice.push_bytes(entry)
+    twice.push_bytes(entry)
+    twice.push_bytes(one.view_of()[one.len() - 22..])
+    let end = twice.len()
+    twice.put_u16_le(end - 14, 2)
+    twice.put_u16_le(end - 12, 2)
+    twice.put_u32_le(end - 10, (2 * entry.len()).to_u32())
+    assert npz_error(twice)? == .InvalidNpz
+    // A whole archive inside the bytes of a file. The second entry points into the first.
+    let inner = archive([stored("b.npy", a)], false)
+    let outer = archive([stored("a.npy", inner), stored("b.npy", Tensor.iota<f64>([2])?.view().to_npy()?)], false)
+    assert npz_names(outer)? == ["a", "b"]
+    let directory = std.bytes.load_u32_le(outer, outer.len() - 6).to_u64()
+    let second = directory + 46 + 5 + 2
+    outer.put_u32_le(second + 42, 42)
+    assert (try npz_names(outer)) is .Err(.InvalidNpz)
+}
+
+test "NPZ refuses wrong checksums, sizes and compressed data" {
+    let a = Tensor.iota<f64>([4])?.view().to_npy()?
+    for wide in [false, true] {
+        for kind in 0..2u64 {
+            let m = if kind == 0 { stored("a.npy", a.clone()) } else { deflated("a.npy", a) }
+            m.crc ^= 1
+            assert npz_error(archive([m.clone()], wide))? == .InvalidNpz
+            m.crc ^= 1
+            for size in [0u64, 1, m.size - 1, m.size + 1, 4_000_000_000] {
+                let old = m.size
+                m.size = size
+                assert npz_error(archive([m.clone()], wide))? == .InvalidNpz
+                m.size = old
+            }
+            m.data.push(0)
+            assert npz_error(archive([m.clone()], wide))? == .InvalidNpz
+        }
+    }
+    let empty = deflated("a.npy", a)
+    empty.data = []
+    assert npz_error(archive([empty], false))? == .InvalidNpz
+    let huge = deflated("a.npy", a)
+    huge.size = std.u64.MAX
+    assert npz_error(archive([huge], true))? == .InvalidNpz
+    // The checksum is right, but the file is not an array.
+    assert npz_error(archive([stored("a.npy", [1, 2, 3])], false))? == .InvalidNpy
+    assert npz_error(archive([deflated("a.npy", [1, 2, 3])], false))? == .InvalidNpy
+}
+
+test "NPZ refuses compressed data larger than its array before it is unpacked" {
+    // Two million zeros in about two thousand bytes. The header asks for two values.
+    let bomb = Tensor.iota<f64>([2])?.view().to_npy()?
+    bomb.append_move(Vec.filled(2_000_000, 0u8))
+    let m = deflated("a.npy", bomb)
+    assert m.data.len() < 5000
+    // The wrong checksum would be found only after everything is unpacked.
+    m.crc ^= 1
+    assert npz_error(archive([m.clone()], false))? == .InvalidNpy
+    // An honest array of zeros is just as small.
+    let zeros = Tensor.zeros<f64>([500, 500])?
+    let raw = archive([deflated("a.npy", zeros.view().to_npy()?)], false)
+    assert raw.len() < 5000 && Tensor.from_npz<f64>(raw, "a")?.shape().to_vec() == [500, 500]
+}
+
+test "NPZ refuses encryption, other compression and names that are not text" {
+    let a = Tensor.iota<f64>([1])?.view().to_npy()?
+    let good = stored("good.npy", a.clone())
+    for flags in [1u16, 0x20, 0x40, 0x2000] {
+        let m = stored("a.npy", a.clone())
+        m.flags = flags
+        assert npz_error(archive([m], false))? == .UnsupportedNpz
+    }
+    for method in [1u16, 9, 12, 14, 93, 0xffff] {
+        let m = stored("a.npy", a.clone())
+        m.method = method
+        // The other array can still be read.
+        let raw = archive([m, good.clone()], false)
+        assert npz_error(raw)? == .UnsupportedNpz
+        assert Tensor.from_npz<f64>(raw, "good")?.len() == 1
+    }
+    for name in ["é.npy", "a\0.npy"] {
+        let raw = archive([stored(name, a.clone())], false)
+        assert npz_error(raw)? == if name == "é.npy" { .UnsupportedNpz } else { .InvalidNpz }
+    }
+    // The name says that it is UTF-8, but it is not.
+    let raw = numpy_file(NUMPY_STORED)?
+    for i in 0..raw.len() { if raw[i] == 0xc3 && raw[i + 1] == 0xa9 { raw[i] = 255 } }
+    assert (try npz_names(raw)) is .Err(.InvalidNpz)
+}
+
+test "NPZ refuses to write names that a file cannot hold" {
+    let arrays = arrays_of<f32>()?
+    arrays[2].name = "w"
+    assert (try to_npz(arrays)) is .Err(.InvalidNpz)
+    arrays[2].name = "a\0"
+    assert (try to_npz(arrays)) is .Err(.InvalidNpz)
+    let long = "x"
+    for _ in 0..16 { long = "$long$long" }
+    arrays[2].name = long[0..65531].clone()
+    assert same_arrays(from_npz<f32>(to_npz(arrays)?)?, arrays)?
+    arrays[2].name = long[0..65532].clone()
+    assert (try to_npz(arrays)) is .Err(.UnsupportedNpz)
+    let shape: Vec<u64> = Vec.filled(65, 1)
+    assert (try to_npz([NamedTensor { name: "a", value: Tensor.zeros<f32>(shape)? }])) is .Err(.UnsupportedNpy)
+}
+
+// A file that is read must survive another round without a change.
+priv fn check_npz<T: Element + Copy + std.Storable>(bytes: [u8]) fails { Error } {
+    let read = match try from_npz<T>(bytes) {
+        .Err(e) => {
+            assert e == .InvalidNpz || e == .UnsupportedNpz || e == .InvalidNpy || e == .UnsupportedNpy || e == .ShapeOverflow
+            return
+        },
+        .Ok(list) => list,
+    }
+    assert same_arrays(from_npz<T>(to_npz(read)?)?, read)?
+}
+
+test "NPZ reader is total on damaged files" (seed: u64, mut t: std.Tape) {
+    check_npz<f64>(t.bytes(256))?
+    let a = Tensor.iota<f64>([1 + t.pick(4), 1 + t.pick(5)])?.view().to_npy()?
+    let wide = t.pick(2) == 1
+    check_npz<f64>(damage_file(archive([deflated("a.npy", a), stored("b.npy", a.clone())], wide), mut t))?
+    // Damage with a correct checksum reaches the reader of the array and the unpacker.
+    let bad = damage_file(a, mut t)
+    let m = deflated("a.npy", a)
+    m.data = damage_file(m.data, mut t)
+    check_npz<f64>(archive([m], wide))?
+    check_npz<f64>(archive([deflated("a.npy", bad), stored("b.npy", bad)], wide))?
+}

@@ -96,16 +96,23 @@ priv fn parse_npy_header(bytes: [u8], kind: str) -> Vec<u64> fails { Error } {
     dims
 }
 
-/// Read one NPY 1.0 array from bytes. Check the exact payload before allocation.
-pub fn Tensor.from_npy<T: Element + Copy + std.Storable>(bytes: [u8]) -> Tensor<T> fails { Error } {
+// Check a header against the length of the whole file, of which `bytes` holds at least the header. Returns the shape and
+// where the values start. Their number and size then fit the file exactly.
+priv fn npy_layout<T: Element + Copy + std.Storable>(bytes: [u8], length: u64) -> (Vec<u64>, u64) fails { Error } {
     if bytes.len() < 10 || bytes[0] != 147 || !std.slice.eq(bytes[1..6], "NUMPY") { fail .InvalidNpy }
     if bytes[6] != 1 || bytes[7] != 0 { fail .UnsupportedNpy }
     let end = 10 + std.bytes.load_u16_le(bytes, 8).to_u64()
     if end > bytes.len() || end % 16 != 0 || bytes[end - 1] != 10 { fail .InvalidNpy }
-    let size = Element.size<T>()
     let dims = parse_npy_header(bytes[10..end - 1], Element.descriptor<T>())?
-    let n = volume(dims)?
-    if bytes.len() - end != n * size { fail .InvalidNpy }
+    if length - end != volume(dims)? * Element.size<T>() { fail .InvalidNpy }
+    (dims, end)
+}
+
+/// Read one NPY 1.0 array from bytes. Check the exact payload before allocation.
+pub fn Tensor.from_npy<T: Element + Copy + std.Storable>(bytes: [u8]) -> Tensor<T> fails { Error } {
+    let (dims, end) = npy_layout<T>(bytes, bytes.len())?
+    let size = Element.size<T>()
+    let n = (bytes.len() - end) / size
     let data = Vec.with_capacity<T>(n)
     for i in 0..n { data.push(Element.load<T>(bytes, end + i * size)) }
     Tensor { dims, data }
@@ -113,18 +120,26 @@ pub fn Tensor.from_npy<T: Element + Copy + std.Storable>(bytes: [u8]) -> Tensor<
 
 /// Materialize a view in logical row-major order, preserving all bits.
 pub fn View.to_npy<T: Element + Copy + std.Storable>(v: View<T>) -> Vec<u8> fails { Error } {
+    let out: Vec<u8> = []
+    append_npy(v, mut out)?
+    out
+}
+
+// Write the bytes of one file after those that `out` already holds.
+priv fn append_npy<T: Element + Copy + std.Storable>(v: View<T>, mut out: Vec<u8>) fails { Error } {
     if v.rank() > 64 { fail .UnsupportedNpy }
-    let out: Vec<u8> = [147, 78, 85, 77, 80, 89, 1, 0, 0, 0]
+    let start = out.len()
+    for b in [147u8, 78, 85, 77, 80, 89, 1, 0, 0, 0] { out.push(b) }
     out.push_str("{'descr': '${Element.descriptor<T>()}', 'fortran_order': False, 'shape': (")
     for d in v.shape() {
         out.push_u64(d)
         out.push_str(", ")
     }
     out.push_str("), }")
-    while (out.len() + 1) % 64 != 0 { out.push(32) }
+    while (out.len() - start + 1) % 64 != 0 { out.push(32) }
     out.push(10)
-    let header_len = out.len() - 10
-    out.put_u16_le(8, header_len.to_u16())
+    let header_len = out.len() - start - 10
+    out.put_u16_le(start + 8, header_len.to_u16())
     if v.len() > (std.i64.MAX.to_u64() - out.len()) / Element.size<T>() { fail .ShapeOverflow }
     out.reserve(v.len() * Element.size<T>())
     if v.as_slice() is .Some(xs) {
@@ -132,5 +147,4 @@ pub fn View.to_npy<T: Element + Copy + std.Storable>(v: View<T>) -> Vec<u8> fail
     } else {
         for i in 0..v.len() { Element.store<T>(flat(v, i), mut out) }
     }
-    out
 }
