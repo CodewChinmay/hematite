@@ -152,6 +152,9 @@ Use another package for broader SciPy-style routines
 | Find or replace bad values | `x.is_finite().all()`, `x.is_finite().where(x, y)?` |
 | Rows by position or by mask | `x.take(0, [2, 0])?`, `x.keep(0, mask)?` |
 | Matching values as one list | `x.select_where(mask)?` |
+| Distinct values, and how often each occurs | `x.unique()`, `x.unique_counts()` with `.values` and `.counts` |
+| Compare the values of two arrays | `x.isin(y)` gives a mask, `x.intersect1d(y)`, `x.union1d(y)`, `x.setdiff1d(y)` |
+| Histogram, with `.counts` and `.edges` | `x.histogram(20)?`, `x.histogram(20, .Some((0.0, 1.0)))?`, `x.histogram_edges([0.0, 1.0, 5.0])?` |
 | Write into part of tensor `t` | `t.assign([rows, columns], x)?`, `t.fill([rows], 0.0)?` with `Slice` values |
 | Change element type | `x.convert<f64, f32>()` |
 | Solve a x = b, or fit it | `a.solve(b)?`, `a.least_squares(b)?.x` |

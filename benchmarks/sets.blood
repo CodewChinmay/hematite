@@ -1,0 +1,54 @@
+// Time unique values, set operations and histograms on n values, for sets.py. Input 0 is normal values, 1 is 1,000 whole numbers.
+// Each row gives the job, input, element bytes and the median ns per call.
+namespace benchmarks.sets
+
+@inline(never)
+fn run<T: hematite.Element + Copy + std.Storable>(a: hematite.View<T>, b: hematite.View<T>, few: hematite.View<T>, edges: [T], job: u64) -> u64 fails { hematite.Error } {
+    match job {
+        0 => a.unique().len(),
+        1 => a.unique_counts().counts.as_slice()[0],
+        2 => a.intersect1d(b).len(),
+        3 => a.union1d(b).len(),
+        4 => a.setdiff1d(b).len(),
+        5 => a.isin(b).count_true(),
+        6 => a.isin(few).count_true(),
+        7 => a.histogram(100)?.counts.as_slice()[50],
+        8 => a.histogram_edges(edges)?.counts.as_slice()[50],
+        9 => a.isin(few.slice(0, hematite.Slice { stop: .Some(10) })?).count_true(),
+        _ => a.isin(few.slice(0, hematite.Slice { stop: .Some(1) })?).count_true(),
+    }
+}
+
+fn values<T: hematite.Element + Copy + std.Storable>(n: u64, input: u64, mut rng: std.rand.Rng) -> hematite.Tensor<T> fails { hematite.Error } {
+    if input == 0 { return hematite.Tensor.normal<T>([n], mut rng)? }
+    let out = Vec.with_capacity<T>(n)
+    for _ in 0..n { out.push(hematite.Element.narrow<T>(rng.below(1000).to_f64())) }
+    hematite.Tensor.from_vec([n], out)?
+}
+
+fn measure<T: hematite.Element + Copy + std.Storable>(n: u64, bytes: u64) needs { std.sys.Host } fails { std.sys.IoError, hematite.Error } {
+    let rng = std.rand.seeded(142)
+    for input in 0..2u64 {
+        let a = values<T>(n, input, mut rng)?
+        let b = values<T>(n, input, mut rng)?
+        let few = b.view().slice(0, hematite.Slice { stop: .Some(100) })?
+        let edges = hematite.Tensor.linspace<T>(hematite.Element.narrow<T>(-4.0), hematite.Element.narrow<T>(4.0), 101)?
+        for job in 0..11u64 {
+            let times: Vec<u64> = []
+            for _ in 0..5 {
+                let start = std.perf.now_ns()
+                let _ = run(a.view(), b.view(), few, edges.as_slice(), job)?.black_box()
+                times.push(std.perf.now_ns() - start)
+            }
+            times.sort()
+            std.sys.Stdio.write_out("$job $input $bytes ${times[2]}\n")?
+        }
+    }
+}
+
+pub fn main() fails { std.sys.IoError, hematite.Error } {
+    provide { std.sys.Host } {
+        measure<f32>(1048576, 4)?
+        measure<f64>(1048576, 8)?
+    }
+}

@@ -31,6 +31,9 @@
 - New: large reductions on several threads, with [one file to copy](examples/reductions.blood). Hematite itself still starts no thread. Every number of
   threads gives the same bits. On an Apple M4 with 1024 × 1024 f64 values, four threads take about a third of the time for a sum. The last digit of a whole
   sum or mean can differ from `v.sum()`. The new functions `block_count`, `reduce_block` and `reduce_blocks` do the work. See [the API](docs/API.md#reductions-on-several-threads).
+- New: `unique`, `unique_counts`, `intersect1d`, `union1d`, `setdiff1d` and `isin`, with the rules of NumPy for NaN. New: `histogram` with a number of bins and
+  an optional range, and `histogram_edges` with your own edges. On an Apple M4 with 1,048,576 values they take less time than NumPy 2.6.0, except `isin` with ten
+  values to find or fewer. See [the API](docs/API.md#unique-values-and-sets).
 
 ## v0.5.1 · Faster math
 
