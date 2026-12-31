@@ -7,6 +7,7 @@
 - `Graph` and `Node`: record arithmetic, `pow`, reductions and matrix products, and get gradients of any order with `gradient`.
 - Graph gradients for `exp`, `expm1`, `log`, `log1p`, `sqrt`, `sin`, `cos`, `tan`, `abs`, `clip` and `where` with a fixed mask.
 - Graph gradients for `reshape`, `permute`, `transpose`, `broadcast_to`, `slice`, `take`, `concatenate` and `stack`.
+- Graph gradients for `solve` and `cholesky`, for models such as Gaussian likelihoods and least squares fits.
 - `maximum` and `minimum` compare two arrays value by value.
 - `hematite.Error` has two new variants: `UnknownNode` and `NotOneValue`.
 - The [f32 digit reader](examples/digits/README.md) trains with automatic gradients and checks them against the manual version.

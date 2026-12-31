@@ -301,13 +301,35 @@ let both = g.concatenate([head, g.take(x, 0, [-1, -1])?])?
 A position that `take` picks more than once, or a node that is joined more than once, adds up all its gradients. Elements
 left out by `slice` or `take` have gradient zero, even where the slope of an earlier operation is infinite or NaN.
 
+`solve(a, b)` and `cholesky(a)` accept the same shapes as the array methods and return the same errors, including
+`NotFinite`, `Singular` and `NotPositiveDefinite`. Neither gradient forms an inverse.
+
+```blood
+let l = g.cholesky(covariance)?
+let white = g.solve(l, g.sub(y, mean)?)?
+```
+
+- `cholesky` reads the lower triangle only, so its gradient is zero above the diagonal. An element below the diagonal stands for
+  both of its mirrored places and gets the slope of the two together. To spread the gradient evenly over a full symmetric
+  matrix `k`, factor `(k + kᵀ) / 2`.
+- An element of `solve` uses all of `a` and its whole column of `b`, but not the other columns. An element (i, j) of the
+  factor uses the lower triangle of the first j + 1 rows and the first j + 1 elements of row i. Everything else has gradient
+  zero, even behind an infinite or NaN slope.
+- An infinite or NaN slope that reaches `solve` becomes NaN for its whole column of `b` and for all of `a`. In `cholesky` it can
+  make the slope of any element that the selected ones use NaN.
+- The gradient solves with aᵀ. For a matrix that is singular up to rounding, that can fail with `Singular` after `solve` itself succeeded.
+- These rules hold for a gradient and for the second derivatives of a whole gradient. When you differentiate only some elements
+  of a `cholesky` or `solve` gradient again, a triangular matrix inside the rule counts as used in full. An unused element
+  behind an infinite or NaN slope can then get NaN instead of zero.
+
 `gradient` needs a `blas` provider, such as `hematite.Portable`, even when the graph has no product. [Issues in the v0.4 milestone](https://github.com/desboisGIT/hematite/milestone/1) add the rest.
 
 `gradient(loss, wanted)` needs a loss that holds one value. It returns one node per wanted node, with the same shape. The gradient is
 zero where the loss does not depend on the node. Because gradients are nodes, you can take the gradient of a gradient.
 
 - `abs` has slope zero at both signed zeros and NaN at NaN. `clip` passes the slope through at and between the bounds, even when they coincide. Its slope is zero outside the bounds and NaN for a NaN input.
-- Elements tied for the smallest or largest of their group share its slope equally.
+- Elements tied for the smallest or largest of their group share its slope equally. The others have gradient zero, even behind an
+  infinite or NaN slope.
 - The slope of `x^0` is zero everywhere. Other slopes that are infinite or NaN are returned as they are, such as `x^0.5` at 0.
 - A failed operation adds nothing to the graph.
 - A node belongs to the graph that returned it. In another graph it is `UnknownNode` if that graph is smaller, and otherwise it
