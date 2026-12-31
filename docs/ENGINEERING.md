@@ -1300,12 +1300,12 @@ floating results so the last bits of different math libraries can vary.
 
 ### Speed against v0.4.0
 
-Commit `6474a1a` against `v0.4.0` (`39b2628`), on an Apple M4 that was in normal use.
+Commit `5824fc6` against `v0.4.0` (`39b2628`), on an Apple M4 that was in normal use. Only pages changed after it.
 
-- **Arrays, statistics and products.** `python3 benchmarks/pull_request.py --base v0.4.0` timed 30 workloads that both versions can run. The largest ratio was 1.06, for
-  `std` at 1024, and nothing passed the limit of 1.10. `exp` took 0.41 times as long. Training the dense digit reader took 0.77 times as long, with each version running its own program.
-- **Elementwise arithmetic.** `benchmarks.elements` ran 66 times for each version, in alternating order. Every median was between 0.99 and 1.02 times v0.4.0.
+- **Arrays, statistics and products.** `python3 benchmarks/pull_request.py --base v0.4.0` timed 30 workloads that both versions can run. The largest ratio was 1.04, for
+  `center` at 1024, and nothing passed the limit of 1.10. `exp` took 0.41 times as long. Training the dense digit reader took 0.76 times as long, with each version running its own program.
+- **Elementwise arithmetic.** `benchmarks.elements` ran 66 times for each version, in alternating order, at `6474a1a`. These loops have not changed since. Every median was between 0.99 and 1.02 times v0.4.0.
   A single pair of runs had shown `add` at 128 as 1.32 and `div` at 2048 as 1.20. Eleven pairs still left two doubtful cases. One pair of runs is not enough here.
-- **Pure Blood products.** `benchmarks.products` ran three times for each version. No best time and no median was more than 5% slower.
-- **Digit reader.** The graph took 0.86 times as long as the hand-written gradient. The limit is 1.5.
+- **Pure Blood products.** `benchmarks.products` ran three times for each version, also at `6474a1a`. No best time and no median was more than 5% slower.
+- **Digit reader.** The graph took 0.85 times as long as the hand-written gradient. The limit is 1.5.
 - **Long tests.** Every part of `make extended` passed on the same commit.
