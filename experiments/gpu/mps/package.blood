@@ -1,0 +1,13 @@
+/// One f32 product with Apple's Metal Performance Shaders. macOS only.
+Package {
+    name: "gpu_product.mps"
+    caps: []
+    ffi: Ffi {
+        symbols: ["hematite_mps_*"]
+        macos: Link {
+            c_sources: ["mps.m"]
+            c_flags: ["-fobjc-arc"]
+            frameworks: ["Foundation", "Metal", "MetalPerformanceShaders"]
+        }
+    }
+}

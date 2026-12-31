@@ -90,6 +90,7 @@ Still to do:
 - One small interface that a backend implements. The CPU code becomes the first backend.
 - One GPU backend, held to the same tests as the CPU with stated tolerances.
 - This needs a stable way to reach a GPU from Blood. If there is none by then, v0.9 and v1.0 go ahead without it.
+- [What works today](GPU.md): a matrix product and a training step ran on an Apple GPU. The advice is to wait for a stable route.
 
 ### v0.9 Freeze and harden
 

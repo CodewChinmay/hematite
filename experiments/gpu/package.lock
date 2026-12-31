@@ -1,0 +1,51 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "blas"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
+      hash: "blake3:35abf776756f74d1719c04091f45791fe4f1817b4aa3fd82104c72910e756653"
+      path: "pkg/blas"
+    }
+    LockedDep {
+      name: "blas.cblas"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
+      hash: "blake3:33d43d4e33b2de1007d9d3c998acf3a3b77b6558bd8166062eaf21345d859a2e"
+      path: "pkg/blas/cblas"
+      deps: ["blas"]
+      allow_ffi: true
+    }
+    LockedDep {
+      name: "hematite"
+      url: "https://github.com/desboisGIT/hematite.git"
+      version: "0.5.0"
+      commit: "8b77ae58c2187e7e1199f4663d29dc9871e5c858"
+      hash: "blake3:4d1ecd7e91759b4c5af0ee84152ffb886cdb0bfc73bd532cfcfc3d3148dfa4cb"
+      deps: ["blas", "linalg"]
+    }
+    LockedDep {
+      name: "linalg"
+      url: "https://github.com/gamenerds/blood-numerics.git"
+      version: "0.3.2"
+      ref: "refs/tags/v0.3.2"
+      commit: "bb0550f98efcd21c3e5ef5ea27957b8ca7c08a3f"
+      hash: "blake3:0cf9a4e90a2a2b7face2fe19880e03f2e5eb61816daa478881df1520d81a2703"
+      path: "linalg"
+    }
+    LockedDep {
+      name: "metal"
+      url: "https://github.com/thevilledev/blood-gpu.git"
+      version: "0.2.0"
+      ref: "refs/tags/v0.2.0"
+      commit: "0deb2c50866e98e415887f22ac20032f6e11d5b3"
+      hash: "blake3:aeff14c90a5bbfaa230d0106927e4cf1d86df1533a4bf37d4d82a3b16a610ed4"
+      path: "pkg/metal"
+      allow_ffi: true
+    }
+  ]
+}

@@ -1,0 +1,81 @@
+namespace gpu_product.kernels
+
+// Both kernels compute c = alpha op(a) op(b) + beta c for row-major f32 matrices, with c dense.
+// `flags` holds 1 when a is transposed and 2 when b is.
+//
+// `plain` uses one thread for each element of c.
+// `tiled` gives each SIMD group of 32 threads a 32 by 32 tile of c, as 16 blocks of 8 by 8 that stay in registers.
+// Tiles that cross the edge of c use the loop of `plain`.
+pub const SOURCE: str = """
+#include <metal_stdlib>
+using namespace metal;
+
+struct Matrices {
+    device const float *a;
+    device const float *b;
+    uint lda, ldb;
+    bool ta, tb;
+    float left(uint i, uint p) const { return ta ? a[ulong(p) * lda + i] : a[ulong(i) * lda + p]; }
+    float right(uint p, uint j) const { return tb ? b[ulong(j) * ldb + p] : b[ulong(p) * ldb + j]; }
+    float dot(uint i, uint j, uint from, uint to) const {
+        float sum = 0.0f;
+        for (uint p = from; p < to; ++p) sum = fma(left(i, p), right(p, j), sum);
+        return sum;
+    }
+};
+
+static void put(device float *c, ulong at, float sum, float alpha, float beta) {
+    c[at] = beta == 0.0f ? alpha * sum : fma(alpha, sum, beta * c[at]);
+}
+
+kernel void plain(device const float *a [[buffer(0)]], device const float *b [[buffer(1)]],
+                  device float *c [[buffer(2)]], constant uint &m [[buffer(3)]],
+                  constant uint &n [[buffer(4)]], constant uint &k [[buffer(5)]],
+                  constant uint &lda [[buffer(6)]], constant uint &ldb [[buffer(7)]],
+                  constant uint &flags [[buffer(8)]], constant float &alpha [[buffer(9)]],
+                  constant float &beta [[buffer(10)]], uint2 at [[thread_position_in_grid]]) {
+    if (at.y >= m || at.x >= n) return;
+    Matrices x = { a, b, lda, ldb, (flags & 1) != 0, (flags & 2) != 0 };
+    put(c, ulong(at.y) * n + at.x, x.dot(at.y, at.x, 0, k), alpha, beta);
+}
+
+kernel void tiled(device const float *a [[buffer(0)]], device const float *b [[buffer(1)]],
+                  device float *c [[buffer(2)]], constant uint &m [[buffer(3)]],
+                  constant uint &n [[buffer(4)]], constant uint &k [[buffer(5)]],
+                  constant uint &lda [[buffer(6)]], constant uint &ldb [[buffer(7)]],
+                  constant uint &flags [[buffer(8)]], constant float &alpha [[buffer(9)]],
+                  constant float &beta [[buffer(10)]], uint2 tile [[threadgroup_position_in_grid]],
+                  uint lane [[thread_index_in_threadgroup]]) {
+    Matrices x = { a, b, lda, ldb, (flags & 1) != 0, (flags & 2) != 0 };
+    uint top = tile.y * 32, start = tile.x * 32, row = top + lane;
+    if (top + 32 > m || start + 32 > n) {
+        if (row >= m) return;
+        for (uint j = start; j < min(start + 32, n); ++j)
+            put(c, ulong(row) * n + j, x.dot(row, j, 0, k), alpha, beta);
+        return;
+    }
+    threadgroup float sums[32 * 32];
+    simdgroup_float8x8 s[4][4];
+    for (uint i = 0; i < 4; ++i)
+        for (uint j = 0; j < 4; ++j) s[i][j] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    uint whole = k & ~7u;
+    for (uint p = 0; p < whole; p += 8) {
+        simdgroup_float8x8 u[4], v[4];
+        for (uint i = 0; i < 4; ++i) {
+            uint r = top + i * 8, q = start + i * 8;
+            simdgroup_load(u[i], a + (x.ta ? ulong(p) * lda + r : ulong(r) * lda + p), lda, ulong2(0), x.ta);
+            simdgroup_load(v[i], b + (x.tb ? ulong(q) * ldb + p : ulong(p) * ldb + q), ldb, ulong2(0), x.tb);
+        }
+        for (uint i = 0; i < 4; ++i)
+            for (uint j = 0; j < 4; ++j) simdgroup_multiply_accumulate(s[i][j], u[i], v[j], s[i][j]);
+    }
+    for (uint i = 0; i < 4; ++i)
+        for (uint j = 0; j < 4; ++j) simdgroup_store(s[i][j], sums + i * 256 + j * 8, 32);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint j = 0; j < 32; ++j) {
+        float sum = sums[lane * 32 + j];
+        if (whole < k) sum += x.dot(row, start + j, whole, k);
+        put(c, ulong(row) * n + start + j, sum, alpha, beta);
+    }
+}
+"""

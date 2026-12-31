@@ -1,0 +1,41 @@
+namespace gpu_product.mps
+
+/// The native half, in mps.m. Provide it where the program starts.
+pub extern service Sys {
+    priv fn start(n: u64) -> u64 = "hematite_mps_open";
+    priv fn stop(handle: u64) = "hematite_mps_close";
+    priv fn put(handle: u64, a: [f32], b: [f32]) -> i32 = "hematite_mps_upload";
+    priv fn run(handle: u64) -> i32 = "hematite_mps_multiply";
+    priv fn get(handle: u64, mut c: [f32]) -> i32 = "hematite_mps_download";
+}
+
+@derive(Show, Copy)
+pub enum Error { NoDevice, Size, Command }
+
+/// Buffers and a kernel for products of n by n matrices.
+pub linear struct Square { priv handle: u64 }
+
+pub fn open(n: u64) -> Square needs { Sys } fails { Error } {
+    if n == 0 { fail .Size }
+    let handle = Sys.start(n)
+    if handle == 0 { fail .NoDevice }
+    Square { handle }
+}
+
+pub fn close(move s: Square) needs { Sys } {
+    let Square { handle } = s
+    Sys.stop(handle)
+}
+
+pub fn upload(s: Square, a: [f32], b: [f32]) needs { Sys } fails { Error } {
+    if Sys.put(s.handle, a, b) != 0 { fail .Size }
+}
+
+/// Multiply the uploaded matrices and wait for the GPU.
+pub fn multiply(s: Square) needs { Sys } fails { Error } {
+    if Sys.run(s.handle) != 0 { fail .Command }
+}
+
+pub fn download(s: Square, mut c: [f32]) needs { Sys } fails { Error } {
+    if Sys.get(s.handle, mut c) != 0 { fail .Size }
+}

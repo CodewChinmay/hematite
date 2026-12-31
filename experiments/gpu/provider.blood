@@ -1,0 +1,130 @@
+// A `blas.Blas` provider that runs large f32 products on the GPU, for code that only knows `blas.Blas`.
+namespace gpu_product.provider
+
+/// The size and layout of c = alpha op(a) op(b) + beta c, with c dense.
+@derive(Copy)
+pub struct Product {
+    pub m: u64
+    pub n: u64
+    pub k: u64
+    pub lda: u64
+    pub ldb: u64
+    pub ta: blas.Transpose = .NoTrans
+    pub tb: blas.Transpose = .NoTrans
+    pub alpha: f32 = 1.0f32
+    pub beta: f32 = 0.0f32
+}
+
+@derive(Copy)
+pub enum Kind { Plain, Tiled }
+
+/// Add one product to the batch that `metal.sync` submits.
+pub fn encode(ctx: metal.Context, entry: metal.Kernel, kind: Kind, p: Product, a: metal.Buffer, b: metal.Buffer,
+    c: metal.Buffer) needs { metal.Driver } fails { metal.Error } {
+    let shape = match kind {
+        .Plain => metal.Launch {
+            grid_x: ((p.n + 15) / 16).to_u32(), grid_y: ((p.m + 15) / 16).to_u32(), block_x: 16, block_y: 16
+        },
+        .Tiled => metal.Launch { grid_x: ((p.n + 31) / 32).to_u32(), grid_y: ((p.m + 31) / 32).to_u32(), block_x: 32 },
+    }
+    let flags = (if p.ta == .Trans { 1u32 } else { 0u32 }) + (if p.tb == .Trans { 2u32 } else { 0u32 })
+    metal.dispatch(ctx, entry, shape, [
+        .Device(a), .Device(b), .Device(c), .U32(p.m.to_u32()), .U32(p.n.to_u32()), .U32(p.k.to_u32()),
+        .U32(p.lda.to_u32()), .U32(p.ldb.to_u32()), .U32(flags), .F32(p.alpha), .F32(p.beta)
+    ])?
+}
+
+// What the provider keeps between calls. Each buffer holds `room` values.
+priv linear struct State {
+    ctx: metal.Context
+    entry: metal.Kernel
+    room: u64
+    a: metal.Buffer
+    b: metal.Buffer
+    c: metal.Buffer
+}
+
+priv fn open(room: u64) -> State needs { metal.Driver } fails { metal.Error } {
+    let ctx = metal.open()?
+    errdefer { let _ = metal.close(move ctx) }
+    let module = metal.load(ctx, gpu_product.kernels.SOURCE)?
+    let entry = metal.kernel(ctx, module, c"tiled")?
+    let a = metal.allocate(mut ctx, room * 4)?
+    let b = metal.allocate(mut ctx, room * 4)?
+    let c = metal.allocate(mut ctx, room * 4)?
+    State { ctx, entry, room, a, b, c }
+}
+
+priv fn shut(move s: State) needs { metal.Driver } {
+    let State { ctx, entry: _, room: _, a: _, b: _, c: _ } = s
+    let _ = metal.close(move ctx)
+}
+
+// Copy a and b in, multiply, and copy c out. This happens on every call: `blas.Blas` only passes CPU slices.
+priv fn run(s: State, p: Product, a: [f32], b: [f32], mut c: [f32]) needs { metal.Driver } fails { metal.Error } {
+    metal.upload_f32(s.ctx, s.a, 0, a)?
+    metal.upload_f32(s.ctx, s.b, 0, b)?
+    if p.beta != 0.0f32 { metal.upload_f32(s.ctx, s.c, 0, c)? }
+    encode(s.ctx, s.entry, .Tiled, p, s.a, s.b, s.c)?
+    metal.sync(s.ctx)?
+    metal.download_f32(s.ctx, s.c, 0, mut c)?
+}
+
+priv fn span(rows: u64, cols: u64, ld: u64) -> u64 { (rows - 1) * ld + cols }
+
+/// f32 products of at least `from` multiplications run on the GPU when each matrix has at most `room` values.
+/// Everything else, and any product that Metal refuses, runs in `hematite.Portable`. Metal has no f64.
+pub layer Gpu(from: u64, room: u64): blas.Blas needs { metal.Driver } fails { metal.Error } {
+    let state: State = open(room)?
+    defer shut(move state)
+    fn sgemm(ta: blas.Transpose, tb: blas.Transpose, m: u64, n: u64, k: u64, alpha: f32, a: [f32], lda: u64,
+        b: [f32], ldb: u64, beta: f32, mut c: [f32], ldc: u64) fails { blas.Error } {
+        blas.validate_gemm(ta, tb, m, n, k, lda, a.len(), ldb, b.len(), ldc, c.len())?
+        if m > 0 && n > 0 && k > 0 && ldc == n && m.to_f64() * n.to_f64() * k.to_f64() >= from.to_f64() {
+            let na = if ta == .NoTrans { span(m, k, lda) } else { span(k, m, lda) }
+            let nb = if tb == .NoTrans { span(k, n, ldb) } else { span(n, k, ldb) }
+            if na <= room && nb <= room && m * n <= room {
+                let p = Product { m, n, k, lda, ldb, ta, tb, alpha, beta }
+                // c is written only by the last step, so a failure leaves it as it was.
+                if (try run(state, p, a[..na], b[..nb], mut c[..m * n])) is .Ok(_) { return }
+            }
+        }
+        provide { hematite.Portable } { blas.Blas.sgemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, mut c, ldc)? }
+    }
+    fn dgemm(ta: blas.Transpose, tb: blas.Transpose, m: u64, n: u64, k: u64, alpha: f64, a: [f64], lda: u64,
+        b: [f64], ldb: u64, beta: f64, mut c: [f64], ldc: u64) fails { blas.Error } {
+        provide { hematite.Portable } { blas.Blas.dgemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, mut c, ldc)? }
+    }
+    fn sdot(n: u64, x: [f32], incx: u64, y: [f32], incy: u64) -> f32 fails { blas.Error } {
+        provide { hematite.Portable } { blas.Blas.sdot(n, x, incx, y, incy)? }
+    }
+    fn saxpy(n: u64, alpha: f32, x: [f32], incx: u64, mut y: [f32], incy: u64) fails { blas.Error } {
+        provide { hematite.Portable } { blas.Blas.saxpy(n, alpha, x, incx, mut y, incy)? }
+    }
+    fn sscal(n: u64, alpha: f32, mut x: [f32], incx: u64) fails { blas.Error } {
+        provide { hematite.Portable } { blas.Blas.sscal(n, alpha, mut x, incx)? }
+    }
+    fn snrm2(n: u64, x: [f32], incx: u64) -> f32 fails { blas.Error } {
+        provide { hematite.Portable } { blas.Blas.snrm2(n, x, incx)? }
+    }
+    fn sgemv(trans: blas.Transpose, m: u64, n: u64, alpha: f32, a: [f32], lda: u64, x: [f32], incx: u64,
+        beta: f32, mut y: [f32], incy: u64) fails { blas.Error } {
+        provide { hematite.Portable } { blas.Blas.sgemv(trans, m, n, alpha, a, lda, x, incx, beta, mut y, incy)? }
+    }
+    fn ddot(n: u64, x: [f64], incx: u64, y: [f64], incy: u64) -> f64 fails { blas.Error } {
+        provide { hematite.Portable } { blas.Blas.ddot(n, x, incx, y, incy)? }
+    }
+    fn daxpy(n: u64, alpha: f64, x: [f64], incx: u64, mut y: [f64], incy: u64) fails { blas.Error } {
+        provide { hematite.Portable } { blas.Blas.daxpy(n, alpha, x, incx, mut y, incy)? }
+    }
+    fn dscal(n: u64, alpha: f64, mut x: [f64], incx: u64) fails { blas.Error } {
+        provide { hematite.Portable } { blas.Blas.dscal(n, alpha, mut x, incx)? }
+    }
+    fn dnrm2(n: u64, x: [f64], incx: u64) -> f64 fails { blas.Error } {
+        provide { hematite.Portable } { blas.Blas.dnrm2(n, x, incx)? }
+    }
+    fn dgemv(trans: blas.Transpose, m: u64, n: u64, alpha: f64, a: [f64], lda: u64, x: [f64], incx: u64,
+        beta: f64, mut y: [f64], incy: u64) fails { blas.Error } {
+        provide { hematite.Portable } { blas.Blas.dgemv(trans, m, n, alpha, a, lda, x, incx, beta, mut y, incy)? }
+    }
+}

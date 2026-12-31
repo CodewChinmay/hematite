@@ -1,0 +1,13 @@
+Package {
+    name: "gpu_product"
+    entry: "gpu_product.main"
+    // Lets functions other than `main` provide a layer that needs a C service.
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "hematite", source: .Git { url: "https://github.com/desboisGIT/hematite.git", rev: "8b77ae58c2187e7e1199f4663d29dc9871e5c858" } }
+        Dep { name: "blas", source: .Blood }
+        Dep { name: "blas.cblas", source: .Blood, allow_ffi: true }
+        Dep { name: "metal", source: .Git { url: "https://github.com/thevilledev/blood-gpu.git", tag: "v0.2.0", path: "pkg/metal" }, allow_ffi: true }
+        Dep { name: "gpu_product.mps", allow_ffi: true }
+    ]
+}
