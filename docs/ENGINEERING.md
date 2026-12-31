@@ -889,3 +889,23 @@ Two independent reviews read the new code after it was merged. They wrote their 
   and gave them separate keys in the driver. No held-out run was repeated.
 - The model list works for training and files. Its order still matters, so the predictor checks both names.
   The graph owns its values, so the shared prediction helper copies the scores before it returns.
+
+## 2026-12-31 · Image training profile
+
+Apple M4, Blood 0.0.28, release, Portable, one thread. First profile of
+aff5324, seed 1, 1,437 rows, 30 epochs. Load averages 3.58, 4.63, 4.32.
+Mean microseconds per batch over 690 steps, including the short batches.
+Timers surround each forward call and each reverse `pull`. Pool includes
+its two reshapes. Each operation includes its own allocations.
+
+| Work | Forward | Reverse |
+|---|---:|---:|
+| Graph and inputs | 0.95 | |
+| Convolution | 60.54 | 110.54 |
+| ReLU | 580.68 | 227.69 |
+| Max pool | 148.77 | 61.79 |
+| Reshape | 1.16 | 1.38 |
+| Dense product | 14.11 | 34.49 |
+| Loss | 3.20 | 7.76 |
+
+Adam took 6.46 us. Total 869.38 ms, 493,260 heap allocations.
