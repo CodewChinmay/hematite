@@ -29,6 +29,8 @@ check: check-docs check-lint check-debug check-release check-guard check-seeds c
 # Snippets in docs/TRAINING.md must be copies of code in examples/letters.
 check-docs:
 	$(PYTHON) validation/documented.py
+	$(PYTHON) validation/numpy_recipes.py
+	blood test --frozen examples.numpy_tests
 
 check-lint: | build
 	blood check --frozen
