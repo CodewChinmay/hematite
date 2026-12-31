@@ -1,0 +1,66 @@
+// Reductions that skip NaN, products and masks along an axis, for the arrays that nan.py sends. Reads NPY files, each preceded
+// by its length as eight little-endian bytes, and writes results the same way.
+namespace validation.nan
+
+fn put<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, x: hematite.Tensor<T>) fails { hematite.Error } {
+    let bytes = x.view().to_npy()?
+    out.push_u64_le(bytes.len())
+    out.push_bytes(bytes)
+}
+
+fn put_mask(mut out: Vec<u8>, m: hematite.Mask) fails { hematite.Error } {
+    let data = Vec.with_capacity<f64>(m.as_slice().len())
+    for x in m.as_slice() { data.push(if x { 1.0 } else { 0.0 }) }
+    put(mut out, hematite.Tensor.from_vec<f64>(m.shape(), move data)?)?
+}
+
+fn put_counts(mut out: Vec<u8>, m: hematite.Indices) fails { hematite.Error } {
+    let data = Vec.with_capacity<f64>(m.as_slice().len())
+    for x in m.as_slice() { data.push(x.to_f64()) }
+    put(mut out, hematite.Tensor.from_vec<f64>(m.shape(), move data)?)?
+}
+
+fn next(input: [u8], mut at: u64) -> [u8] from { input } {
+    let start = at + 8
+    at = start + std.bytes.load_u64_le(input, at)
+    input[start..at]
+}
+
+// Each case is one array of three axes, read in reverse along the first axis and then with the last two axes swapped.
+fn answer<T: hematite.Element + Copy + std.Storable>(input: [u8], mut at: u64, mut out: Vec<u8>) fails { hematite.Error } {
+    let x = hematite.Tensor.from_npy<T>(next(input, mut at))?
+    let v = x.view().slice(0, hematite.Slice { step: -1 })?.transpose()?
+    let ops = [hematite.Reduction.Sum, hematite.Reduction.Mean, hematite.Reduction.Min, hematite.Reduction.Max]
+    for op in ops { put(mut out, hematite.Tensor.scalar<T>(v.nan_reduce(op)?))? }
+    for ddof in 0..2u64 {
+        put(mut out, hematite.Tensor.scalar<T>(v.nan_variance(ddof)?))?
+        put(mut out, hematite.Tensor.scalar<T>(v.nan_stddev(ddof)?))?
+    }
+    put(mut out, hematite.Tensor.scalar<T>(v.product()))?
+    let m = v.is_nan()
+    for axis in 0..3i64 {
+        for op in ops { put(mut out, v.nan_reduce_axis(axis, op)?)? }
+        for ddof in 0..2u64 {
+            put(mut out, v.nan_variance_axis(axis, ddof)?)?
+            put(mut out, v.nan_stddev_axis(axis, ddof)?)?
+        }
+        put(mut out, v.product_axis(axis)?)?
+        put_mask(mut out, m.any_axis(axis)?)?
+        put_mask(mut out, m.all_axis(axis)?)?
+        put_counts(mut out, m.count_true_axis(axis)?)?
+    }
+}
+
+pub fn main() fails { std.sys.IoError, hematite.Error } {
+    provide { std.sys.Host } {
+        let bytes = std.sys.Stdio.read_all_bytes(256 * 1024 * 1024)?
+        let input: [u8] = bytes.view_of()
+        let out: Vec<u8> = []
+        let at: u64 = 0
+        while at < input.len() {
+            answer<f64>(input, mut at, mut out)?
+            answer<f32>(input, mut at, mut out)?
+        }
+        std.sys.Stdio.write_out(out)?
+    }
+}

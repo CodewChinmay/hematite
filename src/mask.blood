@@ -41,9 +41,10 @@ pub fn Mask.all(m: Mask) -> bool {
 }
 
 /// Number of true entries.
-pub fn Mask.count_true(m: Mask) -> u64 {
+pub fn Mask.count_true(m: Mask) -> u64 { count_bools(m.data) }
+
+priv fn count_bools(xs: [bool]) -> u64 {
     let count: u64 = 0
-    let xs = m.data.view_of()
     let start: u64 = 0
     while start < xs.len() {
         // At most 255 at a time, so that the compiler can count in single bytes.

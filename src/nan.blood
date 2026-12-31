@@ -1,0 +1,389 @@
+namespace hematite
+
+// Reductions that leave NaN out. A sum takes a NaN as +0, which changes neither a total nor its correction, so the
+// kernels need no branch and an array without NaN keeps the bits of sum(), reduce_axis() and variance_axis().
+
+@inline(always)
+priv fn or_zero(x: simd<f64, 4>, value: simd<f64, 4>) -> simd<f64, 4> {
+    std.simd.f64x4.select(x == x, value, std.simd.f64x4.splat(0.0))
+}
+
+@derive(Copy)
+priv struct Present {}
+priv impl Term for Present {
+    @inline(always)
+    fn of(t: Present, x: simd<f64, 4>) -> simd<f64, 4> { or_zero(x, x) }
+}
+
+// One for each number, so that the sum counts them.
+@derive(Copy)
+priv struct One {}
+priv impl Term for One {
+    @inline(always)
+    fn of(t: One, x: simd<f64, 4>) -> simd<f64, 4> { or_zero(x, std.simd.f64x4.splat(1.0)) }
+}
+
+@derive(Copy)
+priv struct PresentSquared { from: Squared }
+priv impl Term for PresentSquared {
+    @inline(always)
+    fn of(t: PresentSquared, x: simd<f64, 4>) -> simd<f64, 4> { or_zero(x, Term.of(t.from, x)) }
+}
+
+// The numbers of a group in order, without NaN.
+priv fn present<T: Element + Copy + std.Storable>(v: View<T>, s: Series) -> Vec<f64> {
+    let out = Vec.with_capacity<f64>(s.size)
+    for i in 0..s.size {
+        let x = sample(v, s, i)
+        if !x.is_nan() { out.push(x) }
+    }
+    out
+}
+
+// The steps of reduce_axis, for a group that overflows on the way.
+priv fn careful_sum(xs: [f64]) -> f64 { stripe<f64>(xs, .Sum, 0, 1, xs.len()) }
+
+priv fn careful_moments(xs: [f64]) -> Moments {
+    let s = Series { base: 0, stride: 1, size: xs.len(), logical: false }
+    let layout = dense([xs.len()], xs.len())
+    moments(View { data: xs, layout }, s)
+}
+
+priv fn present_sum<T: Element + Copy + std.Storable>(v: View<T>) -> f64 {
+    if v.len() >= FEW {
+        let sum = finish(lane_sum(v, Present {}), .Sum, 0)
+        if sum.is_finite() { return sum }
+    }
+    careful_sum(present(v, whole(v)))
+}
+
+// Not for an empty view.
+priv fn present_count<T: Element + Copy + std.Storable>(v: View<T>) -> f64 { finish(lane_sum(v, One {}), .Sum, 0) }
+
+// Sixteen groups that a kernel reads side by side. At the end the last group fills the lanes that are left.
+priv struct Sixteen {
+    at: [i64; 16]
+    stride: i64
+    size: u64
+    adjacent: bool
+}
+
+priv fn sixteen_groups<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, first: u64) -> Sixteen {
+    let at = [0i64; 16]
+    let adjacent = true
+    for c in 0..16u64 {
+        at[c] = group_at(g, v, std.num.min(first + c, g.count - 1)).base
+        adjacent = adjacent && at[c] == at[0] + c.to_i64()
+    }
+    Sixteen { at, stride: g.stride, size: g.size, adjacent }
+}
+
+priv fn lane_series(s: Sixteen, c: u64) -> Series { Series { base: s.at[c], stride: s.stride, size: s.size, logical: false } }
+
+// Value i of each group.
+@inline(always)
+priv fn across<T: Element + Copy + std.Storable>(v: View<T>, s: Sixteen, i: u64) -> [simd<f64, 4>; 4] {
+    let step = s.stride * i.to_i64()
+    let out = [std.simd.f64x4.splat(0.0); 4]
+    if s.adjacent {
+        let row = v.data[(s.at[0] + step).to_u64()..]
+        let xs = row[0..16]
+        for k in 0..4 { out[k] = Element.four<T>(xs, 4 * k) }
+    } else {
+        for k in 0..4 {
+            out[k] = std.simd.f64x4.from_array([
+                Element.wide<T>(v.data[(s.at[4 * k] + step).to_u64()]),
+                Element.wide<T>(v.data[(s.at[4 * k + 1] + step).to_u64()]),
+                Element.wide<T>(v.data[(s.at[4 * k + 2] + step).to_u64()]),
+                Element.wide<T>(v.data[(s.at[4 * k + 3] + step).to_u64()]),
+            ])
+        }
+    }
+    out
+}
+
+@inline(always)
+priv fn lane(xs: [simd<f64, 4>; 4], c: u64) -> f64 { std.simd.f64x4.to_array(xs[c / 4])[c % 4] }
+
+priv fn present_sums<T: Element + Copy + std.Storable>(v: View<T>, s: Sixteen, op: Reduction) -> [f64; 16] {
+    let sums = lane_sums()
+    let counts = lane_sums().total
+    let one = std.simd.f64x4.splat(1.0)
+    for i in 0..s.size {
+        let xs = across(v, s, i)
+        for k in 0..4 {
+            add_four<f64>(mut sums, k, or_zero(xs[k], xs[k]))
+            if op == .Mean { counts[k] = counts[k] + or_zero(xs[k], one) }
+        }
+    }
+    let out = [0.0f64; 16]
+    for c in 0..16 {
+        let total = lane(sums.total, c)
+        // An infinite or NaN total is already the result, as in sixteen_columns.
+        if total.is_finite() {
+            total += lane(sums.correction, c)
+            if !total.is_finite() { total = careful_sum(present(v, lane_series(s, c))) }
+        }
+        // Without a number this is 0 / 0.
+        out[c] = if op == .Mean { total / lane(counts, c) } else { total }
+    }
+    out
+}
+
+@inline(always)
+priv fn beyond(x: simd<f64, 4>, y: simd<f64, 4>, op: Reduction) -> simd<f64, 4> {
+    // False for a NaN in x, so y stays.
+    std.simd.f64x4.select(if op == .Max { x > y } else { x < y }, x, y)
+}
+
+// The comparisons do not tell -0 from +0, or a group of NaN from one that holds the infinity they start with.
+priv fn settled<T: Element + Copy + std.Storable>(v: View<T>, s: Series, op: Reduction, found: f64) -> f64 {
+    if found == 0.0 {
+        let wanted = if op == .Max { 0.0 } else { -0.0 }
+        for i in 0..s.size { if sample(v, s, i).to_bits() == wanted.to_bits() { return wanted } }
+        return -wanted
+    }
+    if found == initial(op).value {
+        for i in 0..s.size { if !sample(v, s, i).is_nan() { return found } }
+        return std.f64.NAN
+    }
+    found
+}
+
+priv fn present_extremes<T: Element + Copy + std.Storable>(v: View<T>, s: Sixteen, op: Reduction) -> [f64; 16] {
+    let out = [0.0f64; 16]
+    if s.adjacent && Element.values<T>(v.data) is .Single(xs) {
+        out = single_extremes(xs, s, op)
+    } else {
+        let most = [std.simd.f64x4.splat(initial(op).value); 4]
+        for i in 0..s.size {
+            let xs = across(v, s, i)
+            for k in 0..4 { most[k] = beyond(xs[k], most[k], op) }
+        }
+        for c in 0..16 { out[c] = lane(most, c) }
+    }
+    for c in 0..16 { out[c] = settled(v, lane_series(s, c), op, out[c]) }
+    out
+}
+
+@inline(always)
+priv fn beyond_single(x: simd<f32, 8>, y: simd<f32, 8>, op: Reduction) -> simd<f32, 8> {
+    std.simd.f32x8.select(if op == .Max { x > y } else { x < y }, x, y)
+}
+
+@inline(always)
+priv fn single_start(op: Reduction) -> simd<f32, 8> { std.simd.f32x8.splat(initial(op).value.to_f32()) }
+
+// present_extremes for neighbouring f32 columns, before the care for zeros and NaN.
+priv fn single_extremes(data: [f32], s: Sixteen, op: Reduction) -> [f64; 16] {
+    let most = [single_start(op); 2]
+    for i in 0..s.size {
+        let row = data[(s.at[0] + s.stride * i.to_i64()).to_u64()..]
+        let xs = row[0..16]
+        for k in 0..2 { most[k] = beyond_single(std.simd.f32x8.load_slice(xs, 8 * k), most[k], op) }
+    }
+    let out = [0.0f64; 16]
+    for c in 0..16 { out[c] = std.simd.f32x8.to_array(most[c / 8])[c % 8].to_f64() }
+    out
+}
+
+priv fn dense_extreme<T: Element + Copy + std.Storable>(xs: [T], op: Reduction) -> f64 {
+    if Element.values<T>(xs) is .Single(ys) { return dense_single(ys, op) }
+    let most = [std.simd.f64x4.splat(initial(op).value); 4]
+    let i: u64 = 0
+    while xs.len() - i >= 16 {
+        let part = xs[i..i + 16]
+        for k in 0..4 { most[k] = beyond(Element.four<T>(part, 4 * k), most[k], op) }
+        i += 16
+    }
+    let best = initial(op).value
+    for c in 0..16 { best = if op == .Max { best.maximum(lane(most, c)) } else { best.minimum(lane(most, c)) } }
+    while i < xs.len() {
+        let x = Element.wide<T>(xs[i])
+        if if op == .Max { x > best } else { x < best } { best = x }
+        i += 1
+    }
+    best
+}
+
+priv fn dense_single(xs: [f32], op: Reduction) -> f64 {
+    let most = [single_start(op); 4]
+    let i: u64 = 0
+    while xs.len() - i >= 32 {
+        let part = xs[i..i + 32]
+        for k in 0..4 { most[k] = beyond_single(std.simd.f32x8.load_slice(part, 8 * k), most[k], op) }
+        i += 32
+    }
+    let all = beyond_single(beyond_single(most[0], most[1], op), beyond_single(most[2], most[3], op), op)
+    let best = if op == .Max { std.simd.f32x8.reduce_max(all) } else { std.simd.f32x8.reduce_min(all) }
+    while i < xs.len() {
+        let x = xs[i]
+        if if op == .Max { x > best } else { x < best } { best = x }
+        i += 1
+    }
+    best.to_f64()
+}
+
+priv fn present_extreme<T: Element + Copy + std.Storable>(v: View<T>, op: Reduction) -> f64 {
+    let best = initial(op).value
+    if v.as_slice() is .Some(xs) {
+        best = dense_extreme(xs, op)
+    } else {
+        let width = v.shape()[v.rank() - 1]
+        for r in 0..v.len() / width {
+            let row = row_in_order(v, r)
+            for i in 0..width {
+                let x = Element.wide<T>(scalar(row, i))
+                if if op == .Max { x > best } else { x < best } { best = x }
+            }
+        }
+    }
+    settled(v, whole(v), op, best)
+}
+
+/// Sum of all values except NaN, with the bits of sum() after each NaN became zero. An array of nothing but NaN gives +0.
+pub fn View.nan_sum<T: Element + Copy + std.Storable>(v: View<T>) -> T { Element.narrow<T>(present_sum(v)) }
+
+/// Like reduce, but leaves NaN out. If every value is NaN, .Sum gives +0 and the others give NaN.
+pub fn View.nan_reduce<T: Element + Copy + std.Storable>(v: View<T>, op: Reduction) -> T fails { Error } {
+    if op != .Sum && v.is_empty() { fail .EmptyReduction }
+    Element.narrow<T>(match op {
+        .Sum => present_sum(v),
+        .Mean => present_sum(v) / present_count(v),
+        .Min | .Max => present_extreme(v, op),
+    })
+}
+
+/// Like reduce_axis, but leaves NaN out. In a group where every value is NaN, .Sum gives +0 and the others give NaN.
+pub fn View.nan_reduce_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, op: Reduction, dims: Dimensions = .Drop) -> Tensor<T> fails { Error } {
+    let g = groups(v, axis, dims)?
+    if op != .Sum && g.size == 0 && g.count != 0 { fail .EmptyReduction }
+    let extreme = op == .Min || op == .Max
+    let data = Vec.with_capacity<T>(g.count)
+    if extreme && g.stride == 1 {
+        for j in 0..g.count {
+            let s = group_at(g, v, j)
+            let from = s.base.to_u64()
+            data.push(Element.narrow<T>(settled(v, s, op, dense_extreme(v.data[from..from + s.size], op))))
+        }
+    }
+    while data.len() < g.count {
+        let s = sixteen_groups(v, g, data.len())
+        let out = if extreme { present_extremes(v, s, op) } else { present_sums(v, s, op) }
+        for x in out[0..std.num.min(16, g.count - data.len())] { data.push(Element.narrow<T>(x)) }
+    }
+    Tensor { data, dims: g.shape }
+}
+
+// NaN if ddof leaves nothing to divide by.
+priv fn present_value(m: Moments, count: f64, ddof: u64, root: bool) -> f64 {
+    let n = count.to_u64()
+    if ddof >= n { std.f64.NAN } else { spread_value(m, n - ddof, root) }
+}
+
+// The steps of lane_moments. Without NaN these are the same numbers.
+priv fn present_moments<T: Element + Copy + std.Storable>(v: View<T>, count: f64) -> Option<Moments> {
+    if v.len() < FEW { return .None }
+    let sum = lane_sum(v, Present {})
+    let mean = finish(sum, .Sum, 0) / count
+    let low = (std.f64.fma(-mean, count, sum.value) + sum.correction) / count
+    let from = Squared { high: std.simd.f64x4.splat(mean), low: std.simd.f64x4.splat(low) }
+    let squares = finish(lane_sum(v, PresentSquared { from }), .Sum, 0)
+    let same = squares == 0.0 && mean.abs() > 1e-100
+    if same || (squares <= std.f64.MAX && squares >= 1e-280) {
+        .Some(Moments { origin: mean, scale: 1.0, mean: low, squares })
+    } else { .None }
+}
+
+priv fn present_spread<T: Element + Copy + std.Storable>(v: View<T>, ddof: u64, root: bool) -> f64 {
+    let count = present_count(v)
+    if ddof.to_f64() >= count { return std.f64.NAN }
+    let m = present_moments(v, count) ?? careful_moments(present(v, whole(v)))
+    present_value(m, count, ddof, root)
+}
+
+// The steps of sixteen_moments, without NaN. A group that needs more care goes through careful_moments.
+priv fn present_spreads<T: Element + Copy + std.Storable>(v: View<T>, s: Sixteen, ddof: u64, root: bool) -> [f64; 16] {
+    let zero = std.simd.f64x4.splat(0.0)
+    let one = std.simd.f64x4.splat(1.0)
+    // The first number of each group. Rows are read only until every group has one.
+    let origin = across(v, s, 0)
+    for i in 1..s.size {
+        let found = true
+        for k in 0..4 { found = found && std.simd.boolx4.all(origin[k] == origin[k]) }
+        if found { break }
+        let xs = across(v, s, i)
+        for k in 0..4 { origin[k] = std.simd.f64x4.select(origin[k] == origin[k], origin[k], xs[k]) }
+    }
+    let scale = [zero; 4]
+    let all = [zero; 4]
+    let count = [zero; 4]
+    for i in 0..s.size {
+        let xs = across(v, s, i)
+        for k in 0..4 {
+            let d = or_zero(xs[k], std.simd.f64x4.abs(xs[k] - origin[k]))
+            all[k] = all[k] + d
+            scale[k] = std.simd.f64x4.max(scale[k], d)
+            count[k] = count[k] + or_zero(xs[k], one)
+        }
+    }
+    let denom = [one; 4]
+    for k in 0..4 { denom[k] = std.simd.f64x4.select(scale[k] > zero, scale[k], one) }
+    let sum = lane_sums()
+    for i in 0..s.size {
+        let xs = across(v, s, i)
+        for k in 0..4 { add_four<f64>(mut sum, k, or_zero(xs[k], (xs[k] - origin[k]) / denom[k])) }
+    }
+    let mean = [zero; 4]
+    for k in 0..4 { mean[k] = (sum.total[k] + sum.correction[k]) / count[k] }
+    let squares = lane_sums()
+    for i in 0..s.size {
+        let xs = across(v, s, i)
+        for k in 0..4 {
+            let z = (xs[k] - origin[k]) / denom[k] - mean[k]
+            add_four<f64>(mut squares, k, or_zero(xs[k], z * z))
+        }
+    }
+    let out = [0.0f64; 16]
+    for c in 0..16 {
+        let n = lane(count, c)
+        let m = if n > 0.0 && !lane(all, c).is_finite() { careful_moments(present(v, lane_series(s, c))) } else {
+            Moments { origin: lane(origin, c), scale: lane(scale, c), mean: lane(mean, c), squares: lane(squares.total, c) + lane(squares.correction, c) }
+        }
+        out[c] = present_value(m, n, ddof, root)
+    }
+    out
+}
+
+priv fn present_spread_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, ddof: u64, dims: Dimensions, root: bool) -> Tensor<T> fails { Error } {
+    let g = groups(v, axis, dims)?
+    if g.count != 0 { require_samples(g.size, ddof)? }
+    let data = Vec.with_capacity<T>(g.count)
+    while data.len() < g.count {
+        let out = present_spreads(v, sixteen_groups(v, g, data.len()), ddof, root)
+        for x in out[0..std.num.min(16, g.count - data.len())] { data.push(Element.narrow<T>(x)) }
+    }
+    Tensor { data, dims: g.shape }
+}
+
+/// Like variance, but leaves NaN out. Divides by the count of numbers minus ddof, and gives NaN if that is not positive.
+pub fn View.nan_variance<T: Element + Copy + std.Storable>(v: View<T>, ddof: u64 = 0) -> T fails { Error } {
+    require_samples(v.len(), ddof)?
+    Element.narrow<T>(present_spread(v, ddof, false))
+}
+
+/// Like stddev, but leaves NaN out. Divides by the count of numbers minus ddof, and gives NaN if that is not positive.
+pub fn View.nan_stddev<T: Element + Copy + std.Storable>(v: View<T>, ddof: u64 = 0) -> T fails { Error } {
+    require_samples(v.len(), ddof)?
+    Element.narrow<T>(present_spread(v, ddof, true))
+}
+
+/// Like variance_axis, but leaves NaN out. A group with ddof numbers or fewer gives NaN.
+pub fn View.nan_variance_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, ddof: u64 = 0, dims: Dimensions = .Drop) -> Tensor<T> fails { Error } {
+    present_spread_axis(v, axis, ddof, dims, false)?
+}
+
+/// Like stddev_axis, but leaves NaN out. A group with ddof numbers or fewer gives NaN.
+pub fn View.nan_stddev_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, ddof: u64 = 0, dims: Dimensions = .Drop) -> Tensor<T> fails { Error } {
+    present_spread_axis(v, axis, ddof, dims, true)?
+}

@@ -1,0 +1,49 @@
+namespace hematite
+
+test "masks along an axis agree with plain loops" (seed: u64, mut t: std.Tape) {
+    // More than 255 along one axis, so that the counts in single bytes are added up more than once.
+    let long = t.pick(8) == 0
+    let shape = if long { [1 + t.pick(2), 250 + t.pick(300), 1 + t.pick(3)] } else { [t.pick(5), t.pick(20), t.pick(20)] }
+    let kind = t.pick(4)
+    let data: Vec<bool> = []
+    for _ in 0..shape[0] * shape[1] * shape[2] { data.push(if kind == 0 { true } else if kind == 1 { false } else { t.pick(6) != kind }) }
+    let m = Mask.from_vec(shape, move data)?
+    for axis in 0..3u64 {
+        let i = axis.to_i64()
+        let any = m.any_axis(i)?
+        let all = m.all_axis(i - 3)?
+        let counts = m.count_true_axis(i)?
+        assert m.any_axis(i, .Keep)?.shape()[axis] == 1 && m.count_true_axis(i, .Keep)?.shape()[axis] == 1
+        let rest: Vec<u64> = []
+        for k in 0..3u64 { if k != axis { rest.push(k) } }
+        assert any.shape().to_vec() == [shape[rest[0]], shape[rest[1]]]
+        assert all.shape().to_vec() == any.shape().to_vec() && counts.shape().to_vec() == any.shape().to_vec()
+        for a in 0..shape[rest[0]] {
+            for b in 0..shape[rest[1]] {
+                let count: u64 = 0
+                let at = [0i64; 3]
+                at[rest[0]] = a.to_i64()
+                at[rest[1]] = b.to_i64()
+                for j in 0..shape[axis] {
+                    at[axis] = j.to_i64()
+                    if m.get(at)? { count += 1 }
+                }
+                let to = [a.to_i64(), b.to_i64()]
+                assert counts.get(to)? == count
+                assert any.get(to)? == (count > 0)
+                assert all.get(to)? == (count == shape[axis])
+            }
+        }
+    }
+}
+
+test "empty groups of a mask" {
+    let m = Mask.from_vec([0, 2], [])?
+    assert m.any_axis(0)?.as_slice().to_vec() == [false, false]
+    assert m.all_axis(0)?.as_slice().to_vec() == [true, true]
+    assert m.count_true_axis(0)?.as_slice().to_vec() == [0u64, 0]
+    assert m.any_axis(1)?.as_slice().is_empty()
+    assert (try m.all_axis(2)) is .Err(.Axis)
+    let huge = Mask.from_vec([1 << 59, 0], [])?
+    assert huge.any_axis(0)?.as_slice().is_empty() && huge.count_true_axis(0)?.as_slice().is_empty()
+}
