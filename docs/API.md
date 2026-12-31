@@ -229,7 +229,18 @@ let dense = images.view().mean_pool2d(3, .Some(1))?
 `x.compare(op, y)?` broadcasts two views and returns a `hematite.Mask`.
 The operations are `.Eq`, `.Ne`, `.Lt`, `.Le`, `.Gt` and `.Ge`. NaN is
 unequal to everything, including itself. `x.is_nan()` and `x.is_finite()`
-classify values. Build a mask from your own booleans with
+classify values.
+
+`a.allclose(b, rtol, atol, equal_nan)?` returns true when every broadcast
+pair satisfies `|a - b| <= atol + rtol * |b|`. The defaults are
+`rtol = 1.0e-5`, `atol = 1.0e-8` and `equal_nan = false`.
+The relative tolerance is measured against `b`, so swapping the inputs
+can change the result. Equal infinities are close; a finite value and
+an infinity are not. NaNs compare false unless `equal_nan` is true.
+Two empty arrays are close. Negative, NaN or infinite tolerances give
+`.InvalidBounds`.
+
+Build a mask from your own booleans with
 `Mask.from_vec(shape, move values)?`.
 
 | Mask operation | Result |

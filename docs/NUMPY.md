@@ -137,7 +137,7 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 | 52 | `np.nonzero(a)` | [#107](https://github.com/desboisGIT/hematite/issues/107) | No coordinate arrays for matches. |
 | 63 | `np.argmax(a)` | `a.argmax()?` | Flat u64 index. First tie or first NaN wins. |
 | 66 | `np.searchsorted(y, 3.)` | [#108](https://github.com/desboisGIT/hematite/issues/108) | No insertion positions in sorted arrays. |
-| 70 | `np.allclose(a, b)` | [#106](https://github.com/desboisGIT/hematite/issues/106) | No combined relative and absolute tolerance test. |
+| 70 | `np.allclose(a, b)` | `a.allclose(b)?` | Broadcasts inputs and compares with relative and absolute tolerances. `rtol` is relative to `b`. |
 | 86 | `np.argmin(a)` | `a.argmin()?` | Flat u64 index. Empty input gives an error. |
 
 ## Summaries and statistics

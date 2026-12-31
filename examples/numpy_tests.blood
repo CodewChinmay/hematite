@@ -526,6 +526,15 @@ test "numpy argmax" {
     assert got == 0
 }
 
+test "numpy allclose" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let u = hematite.Tensor.from_vec<f64>([2, 2], [2.0, 3.0, 4.0, 5.0])?
+    let a = t.view()
+    let b = u.view()
+    let got = a.allclose(b)?
+    assert got == false
+}
+
 test "numpy argmin" {
     let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
     let a = t.view()
