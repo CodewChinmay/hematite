@@ -161,5 +161,5 @@ priv fn curve_or_single<T: Element + Copy + std.Storable, K: Curve + Single + Co
         let dense = v.to_tensor()
         if Element.values<T>(dense.as_slice()) is .Single(s) { single_dense(k, s, mut out) }
     }
-    Tensor { data: Element.release<T>(Buffer { double: [], single: out }), dims: v.layout.dims.clone() }
+    Tensor { data: Element.release<T>(Buffer { double: [], single: out }), dims: v.shape().to_vec() }
 }

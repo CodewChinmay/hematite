@@ -4,7 +4,7 @@ namespace hematite
 /// repeat and may be negative. All are checked before anything is copied.
 pub fn View.take<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, positions: [i64]) -> Tensor<T> fails { Error } {
     let at = axis_index(axis, v.rank())?
-    let size = v.layout.dims[at]
+    let size = v.shape()[at]
     let chosen = Vec.with_capacity<i64>(positions.len())
     for p in positions { chosen.push(coordinate(p, at, size)?) }
     gather(v, at, chosen)?
@@ -14,7 +14,7 @@ pub fn View.take<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, positi
 pub fn View.keep<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, mask: Mask) -> Tensor<T> fails { Error } {
     let at = axis_index(axis, v.rank())?
     if mask.dims.len() != 1 { fail .Rank { expected: 1, actual: mask.dims.len() } }
-    let size = v.layout.dims[at]
+    let size = v.shape()[at]
     if mask.data.len() != size { fail .Length { expected: size, actual: mask.data.len() } }
     let chosen: Vec<i64> = []
     for i in 0..size { if mask.data[i] { chosen.push(i.to_i64()) } }
@@ -33,16 +33,16 @@ pub fn View.select_where<T: Element + Copy + std.Storable>(v: View<T>, mask: Mas
 
 // Positions are already normalized to 0..size.
 priv fn gather<T: Element + Copy + std.Storable>(v: View<T>, at: u64, chosen: [i64]) -> Tensor<T> fails { Error } {
-    let dims = v.layout.dims.clone()
+    let dims = v.shape().to_vec()
     dims[at] = chosen.len()
     let count = volume(dims)?
     let data = Vec.with_capacity<T>(count)
     if count != 0 {
         let outer = volume(dims[0..at])?
         let inner = volume(dims[at + 1..])?
-        let before = v.layout.dims.view_of()[0..at]
-        let after = v.layout.dims.view_of()[at + 1..]
-        let steps = v.layout.steps.view_of()
+        let before = v.shape()[0..at]
+        let after = v.shape()[at + 1..]
+        let steps = v.strides()
         let step = steps[at]
         let dense_tail = inner == 1 || (after.len() == 1 && steps[at + 1] == 1)
         for i in 0..outer {
@@ -78,15 +78,15 @@ priv fn target<T: Element + Copy + std.Storable>(t: Tensor<T>, slices: [Slice]) 
 /// slice. Every check happens before the first write.
 pub fn Tensor.assign<T: Element + Copy + std.Storable>(mut t: Tensor<T>, slices: [Slice], source: View<T>) fails { Error } {
     let to = target(t, slices)?
-    let steps = expand_steps(source.shape(), source.strides(), to.dims)?
+    let steps = expand_steps(source.shape(), source.strides(), Axes.view_of(to.dims))?
     for i in 0..to.count {
-        let from = offset_at(source.layout.base, to.dims, steps, i).to_u64()
-        t.data[offset_at(to.base, to.dims, to.steps, i).to_u64()] = source.data[from]
+        let from = offset_at(source.layout.base, Axes.view_of(to.dims), Axes.view_of(steps), i).to_u64()
+        t.data[offset_at(to.base, Axes.view_of(to.dims), Axes.view_of(to.steps), i).to_u64()] = source.data[from]
     }
 }
 
 /// Set every element of a slice to one value.
 pub fn Tensor.fill<T: Element + Copy + std.Storable>(mut t: Tensor<T>, slices: [Slice], value: T) fails { Error } {
     let to = target(t, slices)?
-    for i in 0..to.count { t.data[offset_at(to.base, to.dims, to.steps, i).to_u64()] = value }
+    for i in 0..to.count { t.data[offset_at(to.base, Axes.view_of(to.dims), Axes.view_of(to.steps), i).to_u64()] = value }
 }

@@ -1,0 +1,135 @@
+namespace hematite
+
+// Up to four axes are stored in place and more in a Vec. `low` has any rank, and `high` shows the same values with `extra`
+// leading axes of size one, so that it always has more than four axes. Both must agree after every operation.
+priv fn check_same<T: Element + Copy + std.Storable>(low: View<T>, high: View<T>, extra: u64) fails { Error } {
+    assert high.rank() == low.rank() + extra && high.rank() > IN_PLACE
+    for i in 0..extra { assert high.shape()[i] == 1 }
+    assert high.shape()[extra..] == low.shape()
+    assert high.strides()[extra..] == low.strides()
+    assert high.len() == low.len() && high.layout.base == low.layout.base
+    assert high.is_contiguous() == low.is_contiguous()
+    let x = low.to_tensor()
+    let y = high.to_tensor()
+    assert x.shape() == low.shape() && y.shape() == high.shape()
+    for i in 0..x.len() { assert Element.wide<T>(x.as_slice()[i]).to_bits() == Element.wide<T>(y.as_slice()[i]).to_bits() }
+    let twice = low.add(low)?
+    let again = high.add(high)?
+    assert twice.shape() == low.shape() && again.shape() == high.shape()
+    for i in 0..twice.len() { assert Element.wide<T>(twice.as_slice()[i]) == Element.wide<T>(again.as_slice()[i]) }
+    assert Element.wide<T>(low.sum()).to_bits() == Element.wide<T>(high.sum()).to_bits()
+    let back = high.squeeze()
+    assert back.shape() == low.squeeze().shape() && back.strides() == low.squeeze().strides()
+}
+
+priv fn check_storages<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    let rank = t.pick(7)
+    let dims: Vec<u64> = []
+    for i in 0..rank { dims.push(if t.pick(12) == 0 { 0 } else { 1 + t.pick(4) }) }
+    let extra = 5 + t.pick(2)
+    let wide: Vec<u64> = Vec.filled(extra, 1)
+    for d in dims { wide.push(d) }
+    let values = Tensor.iota<T>(dims)?
+    let low = values.view()
+    let high = low.reshape(wide)?
+    check_same(low, high, extra)?
+    for round in 0..8 {
+        let n = low.rank()
+        let work = t.pick(6)
+        if work == 0 && n < 6 {
+            let at = t.pick(n + 1).to_i64()
+            low = low.expand_dims(at)?
+            high = high.expand_dims(at + extra.to_i64())?
+        } else if work == 1 && n >= 2 {
+            low = low.transpose()?
+            high = high.transpose()?
+        } else if work == 2 {
+            let order: Vec<u64> = []
+            for i in 0..n { order.push(i) }
+            for i in 0..n { order.swap(i, t.pick(n)) }
+            let more: Vec<u64> = []
+            for i in 0..extra { more.push(i) }
+            for i in order { more.push(i + extra) }
+            low = low.permute(order)?
+            high = high.permute(more)?
+        } else if work == 3 {
+            // Every axis of size one gets any size, zero included.
+            let target: Vec<u64> = []
+            for d in low.shape() { target.push(if d == 1 { t.pick(4) } else { d }) }
+            let more: Vec<u64> = Vec.filled(extra, 1)
+            for d in target { more.push(d) }
+            low = low.broadcast_to(target)?
+            high = high.broadcast_to(more)?
+        } else if n > 0 {
+            let axis = t.pick(n)
+            let size = low.shape()[axis]
+            let there = (axis + extra).to_i64()
+            if work == 4 && size > 0 {
+                let index = t.pick(size).to_i64()
+                low = low.select(axis.to_i64(), index)?
+                high = high.select(there, index)?
+            } else {
+                let step = 1 + t.pick(2).to_i64()
+                let s = Slice { start: .Some(t.pick(size + 1).to_i64()), step: if t.pick(2) == 0 { step } else { -step } }
+                low = low.slice(axis.to_i64(), s)?
+                high = high.slice(there, s)?
+            }
+        }
+        check_same(low, high, extra)?
+    }
+}
+
+test "views stored in place equal views of a higher rank for f64" (seed: u64, mut t: std.Tape) { check_storages<f64>(mut t)? }
+test "views stored in place equal views of a higher rank for f32" (seed: u64, mut t: std.Tape) { check_storages<f32>(mut t)? }
+
+test "an axis more or less moves a view between both storages" {
+    for rank in 0..7 {
+        let dims: Vec<u64> = []
+        for i in 0..rank { dims.push(i + 2) }
+        let a = Tensor.iota<f64>(dims)?
+        let v = a.view()
+        for at in 0..=rank {
+            let wide: Vec<u64> = dims.clone()
+            wide.insert(at, 1)?
+            let grown = v.expand_dims(at.to_i64())?
+            assert grown.shape() == wide && grown.strides()[at] == 0
+            let same = grown.squeeze_axis(at.to_i64())?
+            assert same.shape() == dims && same.strides() == v.strides()
+            assert grown.squeeze().shape() == dims
+            assert grown.as_slice() == .Some(a.as_slice())
+            let last: Vec<i64> = []
+            for d in wide { last.push(d.to_i64() - 1) }
+            assert grown.get(last)? == (a.len() - 1).to_f64()
+        }
+    }
+}
+
+test "views of every rank refuse the same mistakes" {
+    for rank in 2..7 {
+        let a = Tensor.zeros<f64>(Vec.filled<u64>(rank, 2))?
+        let v = a.view()
+        let order: Vec<u64> = Vec.filled(rank, 0)
+        assert (try v.permute(order)) is .Err(.Permutation)
+        order[0] = rank
+        assert (try v.permute(order)) is .Err(.Permutation)
+        assert (try v.select(rank.to_i64(), 0)) is .Err(.Axis)
+        assert (try v.select(0, 2)) is .Err(.Index)
+        assert (try v.slice(rank.to_i64(), Slice {})) is .Err(.Axis)
+        assert (try v.expand_dims(rank.to_i64() + 1)) is .Err(.Axis)
+        assert (try v.squeeze_axis(0)) is .Err(.NotSingleton)
+        assert (try v.broadcast_to(Vec.filled<u64>(rank - 1, 2))) is .Err(.Rank)
+        assert (try v.broadcast_to(Vec.filled<u64>(rank, 3))) is .Err(.Broadcast)
+    }
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn views_without_heap(t: Tensor<f64>) -> u64 fails { Error } {
+    let v = t.view().slice(1, Slice { step: -1 })?.transpose()?.permute([3, 0, 2, 1])?.select(0, 1)?
+    let w = v.expand_dims(0)?.squeeze()
+    w.broadcast_to([2, 2, 5, 3])?.len() + t.view().reshape([10, 12])?.len()
+}
+
+test "views of up to four axes allocate nothing" {
+    let t = Tensor.iota<f64>([2, 3, 4, 5])?
+    let _ = views_without_heap(t)?
+}

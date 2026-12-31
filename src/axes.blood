@@ -1,0 +1,65 @@
+namespace hematite
+
+// One number for each axis. Up to four are stored in place, so a view of low rank allocates nothing. For a higher rank
+// they are all in `many`, which does not allocate while it is empty.
+priv const IN_PLACE: u64 = 4
+
+priv struct Axes<T> {
+    few: [T; 4]
+    rank: u64
+    many: Vec<T>
+}
+
+fn Axes.filled<T: Copy + std.Storable>(rank: u64, x: T) -> Axes<T> {
+    Axes { few: [x, x, x, x], rank, many: if rank > IN_PLACE { Vec.filled(rank, x) } else { [] } }
+}
+
+fn Axes.view_of<T: Copy + std.Storable>(a: Axes<T>) -> [T] {
+    if a.rank <= IN_PLACE { a.few[0..a.rank] } else { a.many.view_of() }
+}
+
+fn Axes.set<T: Copy + std.Storable>(mut a: Axes<T>, i: u64, x: T) {
+    if a.rank <= IN_PLACE { a.few[i] = x } else { a.many[i] = x }
+}
+
+fn Axes.swap<T: Copy + std.Storable>(mut a: Axes<T>, i: u64, j: u64) {
+    if a.rank <= IN_PLACE { a.few.swap(i, j) } else { a.many.swap(i, j) }
+}
+
+fn Axes.push<T: Copy + std.Storable>(mut a: Axes<T>, x: T) {
+    if a.rank < IN_PLACE {
+        a.few[a.rank] = x
+    } else {
+        if a.rank == IN_PLACE { a.many = a.few.to_vec() }
+        a.many.push(x)
+    }
+    a.rank += 1
+}
+
+priv fn size_at<T: Copy + std.Storable>(xs: [T], i: u64, spare: T) -> T { if i < xs.len() { xs[i] } else { spare } }
+
+// The places after the last axis hold `spare`, and are never read.
+fn Axes.from_slice<T: Copy + std.Storable>(xs: [T], spare: T) -> Axes<T> {
+    Axes {
+        few: [size_at(xs, 0, spare), size_at(xs, 1, spare), size_at(xs, 2, spare), size_at(xs, 3, spare)]
+        rank: xs.len()
+        many: if xs.len() > IN_PLACE { xs.to_vec() } else { [] }
+    }
+}
+
+fn Axes.without<T: Copy + std.Storable>(a: Axes<T>, axis: u64, spare: T) -> Axes<T> {
+    let out = Axes.filled(0, spare)
+    let xs = a.view_of()
+    for i in 0..xs.len() { if i != axis { out.push(xs[i]) } }
+    out
+}
+
+fn Axes.with<T: Copy + std.Storable>(a: Axes<T>, axis: u64, x: T) -> Axes<T> {
+    let out = Axes.filled(0, x)
+    let xs = a.view_of()
+    for i in 0..=xs.len() {
+        if i == axis { out.push(x) }
+        if i < xs.len() { out.push(xs[i]) }
+    }
+    out
+}

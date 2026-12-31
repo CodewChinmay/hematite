@@ -71,13 +71,13 @@ priv fn classify<T: Element + Copy + std.Storable>(v: View<T>, finite: bool) -> 
             for i in 0..xs.len() { data[i] = in_class(xs[i], false) }
         }
     } else {
-        let width = v.layout.dims[v.rank() - 1]
+        let width = v.shape()[v.rank() - 1]
         for r in 0..v.len() / width {
             let row = logical_row(v, r)
             for i in 0..width { data[r * width + i] = in_class(scalar(row, i), finite) }
         }
     }
-    Mask { dims: v.layout.dims.clone(), data }
+    Mask { dims: v.shape().to_vec(), data }
 }
 
 /// True where a value is neither NaN nor infinite.
@@ -113,10 +113,10 @@ pub fn Mask.where<T: Element + Copy + std.Storable>(m: Mask, yes: View<T>, no: V
     let x = yes.broadcast_to(dims)?
     let y = no.broadcast_to(dims)?
     let layout = dense(m.dims, m.data.len())
-    let steps = expand_steps(m.dims, layout.steps, dims)?
+    let steps = expand_steps(m.dims, Axes.view_of(layout.steps), dims)?
     let data = Vec.with_capacity<T>(x.len())
     for i in 0..x.len() {
-        let at = offset_at(0, dims, steps, i).to_u64()
+        let at = offset_at(0, dims, Axes.view_of(steps), i).to_u64()
         data.push(if m.data[at] { flat(x, i) } else { flat(y, i) })
     }
     Tensor { dims, data }

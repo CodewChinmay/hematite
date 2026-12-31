@@ -2,7 +2,7 @@ namespace hematite
 
 /// Dense copy of the input shape filled with a single constant.
 pub fn View.full_like<T: Element + Copy + std.Storable>(v: View<T>, value: T) -> Tensor<T> {
-    Tensor { dims: v.layout.dims.clone(), data: Vec.filled(v.len(), value) }
+    Tensor { dims: v.shape().to_vec(), data: Vec.filled(v.len(), value) }
 }
 
 /// New tensor of zeros with the shape of this view.
