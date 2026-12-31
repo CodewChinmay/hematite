@@ -1,9 +1,11 @@
 """Independent byte exchange and fixed-stream distribution checks."""
 
+from decimal import Decimal, getcontext
 import io
 import json
 import math
 from pathlib import Path
+import re
 import subprocess
 import warnings
 import zipfile
@@ -11,6 +13,7 @@ import zipfile
 import numpy as np
 
 
+getcontext().prec = 400  # Enough for the exact middle of two f32 values.
 BINARY = Path("build/files").resolve()
 
 
@@ -130,6 +133,110 @@ def safetensors(rng):
     print(f"safetensors: {files} exact round trips and {len(bad)} typed rejections")
 
 
+def read_tables(records):
+    """The array and the text that Hematite gives for each (dtype, separator, lines to skip, text), or the error."""
+    payload = b"".join(bytes([int(kind[2]), ord(separator), skip]) + len(text).to_bytes(4, "little") + text
+                       for kind, separator, skip, text in records)
+    raw, at, out = subprocess.check_output([BINARY, "tables"], input=payload, timeout=60), 0, []
+
+    def part():
+        nonlocal at
+        end = at + 4 + int.from_bytes(raw[at:at + 4], "little")
+        piece, at = raw[at + 4:end], end
+        return piece
+
+    for _ in records:
+        array, text = part(), part()
+        out.append((np.load(io.BytesIO(array), allow_pickle=False) if array else None, text.decode()))
+    if at != len(raw):
+        raise AssertionError("bytes after the last table")
+    return out
+
+
+def numpy_table(kind, separator, skip, text):
+    """np.loadtxt with our rules: a space means any blanks, and lines with only blanks or a comment are left out."""
+    blanks = rb" " if separator == "\t" else rb"[ \t]"
+    text = re.sub(rb"(?m)^" + blanks + rb"+(?=#|\r?$)", b"", text)
+    try:
+        x = np.loadtxt(io.BytesIO(text), dtype=kind, delimiter=None if separator == " " else separator, skiprows=skip, ndmin=2)
+    except ValueError:
+        return None
+    return x if x.size else np.zeros((0, 0), dtype=kind)
+
+
+def same_table(got, want):
+    """The same bits, except that a NaN is any NaN."""
+    if got is None or want is None:
+        return got is want
+    return got.dtype == want.dtype and got.shape == want.shape and np.array_equal(got, want, equal_nan=True) \
+        and np.array_equal(np.signbit(got) & ~np.isnan(got), np.signbit(want) & ~np.isnan(want))
+
+
+def tables(rng):
+    # What np.savetxt writes, and what Hematite writes back, for random bits.
+    records, wanted = [], []
+    for turn in range(200):
+        kind = "<f4" if turn % 2 else "<f8"
+        shape = tuple(map(int, rng.integers(1, 9, size=2)))
+        x = np.frombuffer(rng.bytes(int(kind[2]) * math.prod(shape)), dtype=kind).reshape(shape)
+        if turn % 4 > 1:
+            x = rng.integers(-10**6, 10**6, size=shape).astype(kind) / np.array(10 ** (turn % 5), dtype=kind)
+        f, separator = io.BytesIO(), ",;\t |"[turn % 5]
+        np.savetxt(f, x, delimiter=separator, newline="\r\n" if turn % 3 == 0 else "\n", header="a b" if turn % 7 == 0 else "")
+        records.append((kind, separator, 0, f.getvalue()))
+        wanted.append(x)
+    for (kind, separator, _, _), x, (got, text) in zip(records, wanted, read_tables(records)):
+        if not same_table(got, x) or not same_table(numpy_table(kind, separator, 0, text.encode()), x):
+            raise AssertionError(f"round trip changed {x} to {got} and {text!r}")
+        # NumPy prints the shortest digits too, in another layout.
+        for value, field in zip(x.flat, text.replace("\n", separator).split(separator)):
+            digits = len(field.lstrip("-").split("e")[0].replace(".", "").strip("0"))
+            shortest = np.format_float_scientific(value).split("e")[0].replace(".", "").strip("-0")
+            if np.isfinite(value) and digits != len(shortest):
+                raise AssertionError(f"{field} is not the shortest text for {value!r}")
+
+    # Random texts: the same values or a refusal from both.
+    pieces = [b"1", b"2", b"30", b".5", b"-", b"+", b"e", b"e2", b"nan", b"-inf", b"x", b" ", b"\t", b"#", b"\r\n", b"\n", b"\n", b"1_0", b"7."]
+    records = []
+    for turn in range(20_000):
+        separator = ", ;\t"[turn % 4]
+        odds = np.array([3, 3, 3, 3] + [0.2] * 6 + [0.1, 1, 0.3, 0.1, 1, 2, 2, 0.1, 1] + [14])
+        chosen = rng.choice(len(odds), size=rng.integers(0, 14), p=odds / odds.sum())
+        text = b"".join((pieces + [separator.encode()])[i] for i in chosen)
+        if turn % 2:  # Well formed lines, so that many texts are accepted.
+            width = int(rng.integers(1, 4))
+            text = b"\n".join(separator.encode().join(pieces[i] for i in rng.integers(0, 4, size=width)) for _ in range(turn % 5)) + text[-2:]
+        records.append(("<f4" if turn % 3 else "<f8", separator, int(rng.integers(0, 4)) // 2, text))
+    accepted = 0
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # NumPy warns about empty input.
+        for record, (got, text) in zip(records, read_tables(records)):
+            want = numpy_table(*record)
+            if not same_table(got, want):
+                raise AssertionError(f"{record}: {got} {text!r} is not {want}")
+            accepted += want is not None
+    if not 5_000 < accepted < 15_000:
+        raise AssertionError(f"only one kind of text: {accepted} of {len(records)} accepted")
+
+    # Decimals around the middle of two f32 values, where rounding to f64 first gives the wrong neighbour.
+    texts, wanted = [], []
+    for low in rng.integers(0x00800000, 0x7F000000, size=500, dtype=np.uint32):
+        below, above = np.array([low, low + 1], dtype=np.uint32).view(np.float32)
+        middle = (Decimal(float(below)) + Decimal(float(above))) / 2
+        tiny = middle.scaleb(-40)
+        texts += [f"{middle - tiny}", f"{middle}", f"{middle + tiny}"]
+        wanted += [below, above if low % 2 else below, above]
+    (got, _), = read_tables([("<f4", ",", 0, "\n".join(texts).encode())])
+    np.testing.assert_array_equal(got[:, 0], np.array(wanted, dtype=np.float32), strict=True)
+
+    # The errors name the place.
+    for text, message in ((b"1,2\n3,x", "TextNumber { line: 2, column: 2 }"), (b"1,2\n\n3", "TextColumns { line: 3, expected: 2, actual: 1 }")):
+        (got, answer), = read_tables([("<f8", ",", 0, text)])
+        if got is not None or message not in answer:
+            raise AssertionError(f"{answer!r} is not {message}")
+    print(f"text: 200 round trips, {len(records)} random texts with {accepted} accepted, and {len(texts)} f32 roundings agree")
+
+
 class Pipe(io.BytesIO):
     """A stream without a position, for which zipfile writes the sizes after the bytes."""
 
@@ -235,6 +342,7 @@ def main():
         refuse("reverse", payload)
     print(f"npy: {len(shapes)} exact round trips and {len(bad)} typed rejections")
     safetensors(rng)
+    tables(rng)
     npz(rng)
 
     # Deterministic sanity checks, not a statistical certification of the generator.

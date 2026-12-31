@@ -459,6 +459,36 @@ An `.npz` file holds several arrays, each with a name. `np.savez` and `np.savez_
 - **Memory.** Compressed data can be about a thousand times smaller than its array, also in an honest file of zeros. A large array is unpacked only if
   its header fits the size in the archive. If strangers send you files, limit the size of the file.
 
+## Tables as text
+
+`Tensor.from_text` reads a table of numbers, such as a CSV file, like `np.loadtxt`. `to_text` writes one, like `np.savetxt`. Both work in memory, so your
+application reads and writes the file.
+
+| Call | Result |
+|---|---|
+| `Tensor.from_text<f64>(text, separator, skip_rows)?` | A matrix `[rows, columns]`, also for one row or one column. `text` is a `str` or bytes. The separator is `','` and `skip_rows` is 0 by default. |
+| `v.to_text(separator)?` | A `str` with one line for each row of a matrix, or one value on each line for a vector. The separator is `','` by default. |
+
+- **Separator.** One ASCII byte such as `';'` or `'\t'`. A space stands for any run of spaces and tabs, so aligned columns work. Letters, digits and
+  `+ - . # "` give `.TextSeparator`, and so do line ends and bytes from 128.
+- **Numbers.** Decimal numbers, `nan`, `inf` and `infinity`, with a sign and in any case. Each one is rounded once to the nearest f32 or f64. NumPy rounds to f64
+  first, so its f32 can differ in rare cases. Numbers that are too large become infinite. Spaces and tabs around a number are ignored.
+- **Lines.** LF and CRLF, with or without one at the end. A UTF-8 byte order mark at the start is ignored.
+- **Left out.** Blank lines, and everything from `#` to the end of a line, as in NumPy. `skip_rows` counts every line, also blank ones and comments.
+- **No numbers.** An empty text, or one with only comments or skipped lines, gives the shape `[0, 0]`. NumPy warns and gives no rows too. Check `is_empty()` if you need data.
+- **Writing.** Each number has the fewest digits that read back to the same bits. A NaN is written as `nan`, without its sign and payload. An array without values gives an empty text.
+- **Not supported.** Quoted text, columns of other types, and missing values: an empty field is an error. For those use the `csv` package, as
+  [the sensors example](../examples/sensors.blood) does.
+
+| Error | Meaning |
+|---|---|
+| `.TextNumber { line, column }` | The text there is no number. Without `skip_rows`, a header gives line 1 and column 1. |
+| `.TextColumns { line, expected, actual }` | This line has another number of columns than the first one with numbers. |
+| `.TextSeparator` | The separator could be part of a number, a comment, a quoted text or a line end. |
+| `.Rank { expected, actual }` | `to_text` got an array that is no vector and no matrix. |
+
+Lines and columns are counted from 1. Lines are those of the file, so skipped and blank ones count. Columns are fields, not characters.
+
 ## Safetensors files
 
 `to_safetensors(weights)?` turns the weights of [a model](#training-a-model) into the bytes of one file, and
@@ -852,6 +882,7 @@ A project that also uses its `linalg` package directly must pick the same versio
 | `.InvalidBounds` | NaN or reversed bounds in `clip`, a nonfinite end in `linspace`, a range or edges that a histogram cannot use, a negative or NaN tolerance, an optimizer setting outside its range, or a setting of `layer_norm` or `dropout` outside its range |
 | `.DegreesOfFreedom` | Too few samples for the requested `ddof` |
 | `.InvalidNpy`, `.UnsupportedNpy` | Damaged NumPy data, or a valid format this version does not read |
+| `.TextNumber`, `.TextColumns`, `.TextSeparator` | A text that is no number, a line with another number of columns, or a separator that cannot be used in [a table](#tables-as-text) |
 | `.InvalidNpz`, `.UnsupportedNpz` | A damaged NPZ archive or names that it cannot hold, or an archive with encryption, another compression or too many bytes |
 | `.UnknownName` | A name that the NPZ file does not have |
 | `.InvalidSafetensors`, `.UnsupportedSafetensors` | A damaged safetensors file or names that it cannot hold, or an element type, rank or header size that this version does not read |

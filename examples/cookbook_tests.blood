@@ -114,6 +114,13 @@ test "join rows" {
     assert c.as_slice() == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
 }
 
+test "read and write a table as text" {
+    let x = hematite.Tensor.from_text<f64>("height,weight\n1.5,60\n1.8,75.5\n", ',', 1)?
+    assert x.shape() == [2, 2]
+    assert x.as_slice() == [1.5, 60.0, 1.8, 75.5]
+    assert x.view().to_text()? == "1.5,60\n1.8,75.5\n"
+}
+
 test "exchange a NumPy file" {
     let x = hematite.Tensor.from_vec<f64>([2, 2], [1.0, 2.0, 3.0, 4.0])?
     let bytes = x.view().transpose()?.to_npy()?

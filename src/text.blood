@@ -1,0 +1,108 @@
+namespace hematite
+
+// Where a field starts and ends without the blanks around it, where the next one starts, and if this was the last of its line.
+@derive(Copy)
+priv struct TextField {
+    start: u64
+    end: u64
+    next: u64
+    last: bool
+}
+
+priv fn skip_blanks(line: [u8], from: u64, separator: u8) -> u64 {
+    let i = from
+    while i < line.len() && (line[i] == ' ' || (line[i] == '\t' && separator != '\t')) { i += 1 }
+    i
+}
+
+// A line without its line end. A space as separator stands for any run of spaces and tabs. An empty line has one empty field.
+@inline
+priv fn text_field(line: [u8], from: u64, separator: u8) -> TextField {
+    let start = skip_blanks(line, from, separator)
+    let end = start
+    let i = start
+    while i < line.len() {
+        let c = line[i]
+        if c == separator || c == '#' { break }
+        if c == ' ' || c == '\t' {
+            if separator == ' ' { break }
+        } else {
+            end = i + 1
+        }
+        i += 1
+    }
+    if separator == ' ' { i = skip_blanks(line, i, separator) }
+    let last = i == line.len() || line[i] == '#'
+    TextField { start, end, next: if last || separator == ' ' { i } else { i + 1 }, last }
+}
+
+// A byte that can be part of a number, a comment, a quoted text, a line end or a longer character separates nothing.
+priv fn check_separator(c: u8) fails { Error } {
+    let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+    let digit = c >= '0' && c <= '9'
+    if letter || digit || c == '+' || c == '-' || c == '.' || c == '#' || c == '"' || c == 10 || c == 13 || c >= 128 {
+        fail .TextSeparator
+    }
+}
+
+/// Read a table of numbers from text, like `np.loadtxt`. The result is always a matrix [rows, columns].
+/// The separator is one ASCII byte, and a space stands for any run of spaces and tabs. The first `skip_rows` lines are
+/// not read. Blank lines and everything after `#` are left out. Text without numbers gives the shape [0, 0].
+pub fn Tensor.from_text<T: Element + Copy + std.Storable>(bytes: [u8], separator: u8 = ',', skip_rows: u64 = 0) -> Tensor<T> fails { Error } {
+    check_separator(separator)?
+    let data: Vec<T> = []
+    let rows: u64 = 0
+    let columns: u64 = 0
+    let line: u64 = 0
+    let next: u64 = if bytes.len() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF { 3 } else { 0 }
+    while next < bytes.len() {
+        let start = next
+        let end = std.bytes.find_byte(bytes, start, bytes.len(), '\n')
+        next = end + 1
+        line += 1
+        if line <= skip_rows { continue }
+        if end > start && bytes[end - 1] == 13 { end -= 1 }
+        let text = bytes[start..end]
+        let column: u64 = 0
+        let field = text_field(text, 0, separator)
+        if field.last && field.start == field.end { continue }
+        loop {
+            column += 1
+            if rows == 0 || column <= columns {
+                match try Element.parse<T>(text[field.start..field.end]) {
+                    .Ok(x) => { data.push(x) },
+                    .Err(_) => { fail .TextNumber { line, column } },
+                }
+            }
+            if field.last { break }
+            field = text_field(text, field.next, separator)
+        }
+        if rows == 0 { columns = column }
+        if column != columns { fail .TextColumns { line, expected: columns, actual: column } }
+        rows += 1
+    }
+    Tensor { data, dims: [rows, columns] }
+}
+
+/// Write a vector or a matrix as text, like `np.savetxt`: one line for each row, and one value on each line for a vector.
+/// Each number is the shortest text that reads back to the same bits. A NaN becomes `nan`, without its sign and payload.
+pub fn View.to_text<T: Element + Copy + std.Storable>(v: View<T>, separator: u8 = ',') -> str fails { Error } {
+    check_separator(separator)?
+    if v.rank() != 1 && v.rank() != 2 { fail .Rank { expected: 2, actual: v.rank() } }
+    let out = ""
+    if v.is_empty() { return out }
+    let columns = if v.rank() == 1 { 1 } else { v.shape()[1] }
+    let between = std.bytes.to_str([separator]) catch { _ => { fail .TextSeparator } }
+    let column: u64 = 0
+    for i in 0..v.len() {
+        Element.print<T>(flat(v, i), mut out)
+        column += 1
+        if column == columns {
+            out.push("\n")
+            column = 0
+        } else {
+            out.push(between)
+        }
+    }
+    out
+}
