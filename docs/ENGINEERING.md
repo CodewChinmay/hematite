@@ -642,4 +642,6 @@ That is one run, and hosted machines vary. Every check still runs on both system
 - **Deliberate faults.** 12 in the checker and 7 in graph rules. The new tests caught all 7 in the rules and 8 in the checker at once.
   Three more needed new tests: which of equal errors is reported, a loss that changes its size after a step, and the rounding of the step.
   The last one changed nothing, since graph values are always dense.
+- **Independent review.** 14,400 altered gradients gave no miss that the formula does not explain. In f32, `abs` and relu failed about one
+  random point in nine, because of the kink. The review also led to a test of the floor and to an `index` that `get` accepts.
 - **Compiler gap.** A closure parameter captured by two closures in one function was refused with `UseUninit`. The tests use one closure.

@@ -4,8 +4,8 @@ namespace hematite
 pub struct GradientCheck {
     /// The difference between the two slopes, relative to their size. Infinite when a slope is infinite or NaN.
     error: f64
-    /// The position of that element in the input, with one number per axis.
-    index: Vec<u64>
+    /// The position of that element in the input, with one number per axis, ready for `get`.
+    index: Vec<i64>
     /// The slope that `Graph.gradient` gives there.
     gradient: f64
     /// The slope measured by moving that element, on the side that disagrees more.
@@ -73,12 +73,12 @@ priv fn loss_at<T: Element + Copy + std.Storable>(f: |mut Graph<T>, Node| -> Nod
     Element.wide<T>(loss.data[0])
 }
 
-priv fn position(shape: [u64], i: u64) -> Vec<u64> {
-    let out = shape.to_vec()
+priv fn position(shape: [u64], i: u64) -> Vec<i64> {
+    let out = Vec.filled<i64>(shape.len(), 0)
     let rest = i
     for k in 0..shape.len() {
         let axis = shape.len() - 1 - k
-        out[axis] = rest % shape[axis]
+        out[axis] = (rest % shape[axis]).to_i64()
         rest /= shape[axis]
     }
     out
