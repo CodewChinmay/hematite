@@ -144,3 +144,22 @@ test "large powers have fixed bits in both parts of the logarithm" {
         assert down.as_slice()[i].to_bits() == bits[8 + i]
     }
 }
+
+test "f32 powers round correctly next to the largest f32" {
+    // The exact power is 0.99988 of the way from the largest f32 to the point where results become infinite.
+    let x = Tensor.full<f32>([9], 0.7771896719932556)?
+    for y in x.view().pow(-351.9757995605469).as_slice() { assert y == std.f32.MAX }
+    // Every f32 base near the largest square root, cube root and so on, against f64.
+    for exponent in [2.0f32, 3.0, 7.5, -1.5, -20.25, 100.0] {
+        let e = exponent.to_f64()
+        let middle = std.f32.MAX.to_f64().pow(1.0 / e).to_f32().to_bits()
+        let xs = Vec.with_capacity<f32>(4001)
+        for i in 0..4001u32 { xs.push(std.f32.from_bits(middle - 2000 + i)) }
+        let ys = View.from_slice<f32>([4001], xs)?.pow(exponent)
+        for i in 0..4001 {
+            let want = xs[i].to_f64().pow(e).to_f32()
+            let got = ys.as_slice()[i]
+            assert got.is_infinite() == want.is_infinite()
+        }
+    }
+}

@@ -247,7 +247,8 @@ pair satisfies `|a - b| <= atol + rtol * |b|`. The defaults are
 The relative tolerance is measured against `b`, so swapping the inputs
 can change the result. Equal infinities are close; a finite value and
 an infinity are not. NaNs compare false unless `equal_nan` is true.
-Two empty arrays are close. Negative, NaN or infinite tolerances give
+Two empty arrays are close. If the difference is larger than the
+largest f64, it counts as infinite, and so does such a tolerance, as in NumPy. Negative, NaN or infinite tolerances give
 `.InvalidBounds`.
 
 Build a mask from your own booleans with
@@ -451,8 +452,8 @@ An `.npz` file holds several arrays, each with a name. `np.savez` and `np.savez_
 - **Order.** Arrays are written in the order of the list and returned in the order of the file.
 - **Arrays.** Each one follows the rules for `.npy` files above, so an array that is not supported gives `.UnsupportedNpy`. A name that the file does
   not have gives `.UnknownName`.
-- **Writing.** Files are not compressed. All dates are 1980-01-01, so the same tensors always give the same bytes. Repeated names and names with a zero
-  character give `.InvalidNpz`. A file of 4 GiB or more, or with 65,535 arrays or more, gives `.UnsupportedNpz`.
+- **Writing.** Files are not compressed. All dates are 1980-01-01, so the same tensors always give the same bytes. Repeated names, names with a zero
+  character, and a last name that looks like a zip record give `.InvalidNpz`. A file of 4 GiB or more, or with 65,535 arrays or more, gives `.UnsupportedNpz`.
 - **Reading.** Stored and deflate-compressed files, also with zip64 records. Encryption, other kinds of compression, and names in an old character set
   give `.UnsupportedNpz`. Files in the archive whose names do not end in `.npy` are left out.
 - **Damaged files.** Every offset, size, name and checksum is checked, and no two arrays may share bytes. Otherwise you get `.InvalidNpz`.
