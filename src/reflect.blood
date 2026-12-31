@@ -1,0 +1,82 @@
+namespace hematite
+
+// Mirrors I - tau v vᵀ, as LAPACK uses them to bring a matrix to a simpler form.
+
+// The smallest and largest lengths that can be squared and divided by without care.
+priv const LENGTH_FROM: f64 = 1.0e-140
+priv const LENGTH_TO: f64 = 1.0e140
+
+// The length of x, without overflow on the way.
+@overflow(wrap)
+priv fn length_of(x: [f64]) -> f64 {
+    let size = linalg.dot(x, x).sqrt()
+    if size > LENGTH_FROM && size < LENGTH_TO { return size }
+    let top = 0.0f64
+    for v in x { top = std.f64.max(top, v.abs()) }
+    if top == 0.0 || !top.is_finite() { return top }
+    let sum = 0.0f64
+    for v in x { sum += (v / top) * (v / top) }
+    top * sum.sqrt()
+}
+
+// Turn x into the vector v with v[0] = 1 whose mirror sends x to (left, 0, 0, ...). Returns left and tau.
+priv fn mirror(mut x: [f64]) -> (f64, f64) {
+    let first = x[0]
+    let rest = length_of(x[1..])
+    x[0] = 1.0
+    if rest == 0.0 { return (first, 0.0) }
+    let size = std.f64.hypot(first, rest)
+    if size > LENGTH_FROM && size < LENGTH_TO {
+        let left = -size.copysign(first)
+        linalg.scale_run(mut x, 1.0 / (first - left), 1, x.len() - 1)
+        return (left, (left - first) / left)
+    }
+    // What is left of a column can be too small to divide by.
+    let k: i64 = if size < 1.0 { 600 } else { -600 }
+    x[0] = first
+    stretch(mut x, k)
+    let (left, tau) = mirror(mut x)
+    let back = [left]
+    stretch(mut back, -k)
+    (back[0], tau)
+}
+
+// Mirrors whose vectors are the `count` rows of v, each `n` long: H₀ H₁ ... = I - vᵀ t v with t an upper triangle.
+@overflow(wrap)
+priv fn mirror_table(v: [f64], taus: [f64], count: u64, n: u64) -> Vec<f64> {
+    let t = Vec.filled(count * count, 0.0f64)
+    let z = Vec.filled(count, 0.0f64)
+    for c in 0..count {
+        t[c * count + c] = taus[c]
+        if taus[c] == 0.0 { continue }
+        // Row c of v starts with c zeros.
+        for p in 0..c { z[p] = -taus[c] * linalg.dot_run(v, p * n + c, v, c * n + c, n - c) }
+        for r in 0..c {
+            let sum = 0.0f64
+            for p in r..c { sum = t[r * count + p].fma(z[p], sum) }
+            t[r * count + c] = sum
+        }
+    }
+    t
+}
+
+// Multiply the rows of z, columns from `left` on, by mirrors: each row r becomes H₀ H₁ ... r.
+@overflow(wrap)
+priv fn mirror_rows(mut z: [f64], rows: u64, cols: u64, left: u64, v: [f64], taus: [f64], count: u64, mut w: Panels) {
+    let n = cols - left
+    let t = mirror_table(v, taus, count, n)
+    let flat = Place { at: 0, down: n, along: 1 }
+    let part = Place { at: left, down: cols, along: 1 }
+    let a = Vec.filled(rows * count, 0.0f64)
+    let b = Vec.filled(rows * count, 0.0f64)
+    let thin = Place { at: 0, down: count, along: 1 }
+    hold_left(mut w, z, part, rows, n)
+    hold_right(mut w, v, place_turned(flat), n, count)
+    add_panels(mut w, 1.0, mut a, 0, count, rows, n, count)
+    hold_left(mut w, a, thin, rows, count)
+    hold_right(mut w, t, place_turned(thin), count, count)
+    add_panels(mut w, 1.0, mut b, 0, count, rows, count, count)
+    hold_left(mut w, b, thin, rows, count)
+    hold_right(mut w, v, flat, count, n)
+    add_panels(mut w, -1.0, mut z, left, cols, rows, count, n)
+}

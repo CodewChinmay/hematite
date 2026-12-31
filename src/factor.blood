@@ -16,13 +16,13 @@ priv struct Place {
 }
 
 @inline(always)
-priv fn Place.get(p: Place, i: u64, j: u64) -> u64 { p.at + i * p.down + j * p.along }
+priv fn place(p: Place, i: u64, j: u64) -> u64 { p.at + i * p.down + j * p.along }
 
 @inline(always)
-priv fn Place.part(p: Place, i: u64, j: u64) -> Place { Place { at: Place.get(p, i, j), down: p.down, along: p.along } }
+priv fn place_part(p: Place, i: u64, j: u64) -> Place { Place { at: place(p, i, j), down: p.down, along: p.along } }
 
 @inline(always)
-priv fn Place.turned(p: Place) -> Place { Place { at: p.at, down: p.along, along: p.down } }
+priv fn place_turned(p: Place) -> Place { Place { at: p.at, down: p.along, along: p.down } }
 
 @inline(always)
 priv fn read4(x: [f64], at: u64) -> simd<f64, 4> { std.simd.f64x4.load_slice(x, at) }
@@ -41,7 +41,7 @@ priv struct Panels {
     edge: Vec<f64>
 }
 
-priv fn Panels.new() -> Panels { Panels { left: [], right: [], edge: Vec.filled(ROWS * LEAF, 0.0) } }
+priv fn new_panels() -> Panels { Panels { left: [], right: [], edge: Vec.filled(ROWS * LEAF, 0.0) } }
 
 priv fn grow(mut v: Vec<f64>, size: u64) {
     if v.len() < size { v = Vec.filled(size + size / 2, 0.0) }
@@ -49,12 +49,12 @@ priv fn grow(mut v: Vec<f64>, size: u64) {
 
 // Panels of ROWS rows of an m by k matrix. Missing rows of the last one keep old values, which no one reads.
 @overflow(wrap)
-priv fn Panels.hold_left(mut w: Panels, x: [f64], p: Place, m: u64, k: u64) {
+priv fn hold_left(mut w: Panels, x: [f64], p: Place, m: u64, k: u64) {
     grow(mut w.left, (m + ROWS - 1) / ROWS * ROWS * k)
     let i: u64 = 0
     while i < m {
         let out = w.left.slice_mut(i * k, (i + ROWS) * k)
-        let at = Place.get(p, i, 0)
+        let at = place(p, i, 0)
         if i + ROWS <= m {
             if p.along == 1 {
                 let a = x[at..at + k]
@@ -88,12 +88,12 @@ priv fn Panels.hold_left(mut w: Panels, x: [f64], p: Place, m: u64, k: u64) {
 
 // Panels of LEAF columns of a k by n matrix, with the same rule for missing columns.
 @overflow(wrap)
-priv fn Panels.hold_right(mut w: Panels, x: [f64], p: Place, k: u64, n: u64) {
+priv fn hold_right(mut w: Panels, x: [f64], p: Place, k: u64, n: u64) {
     grow(mut w.right, (n + LEAF - 1) / LEAF * LEAF * k)
     let j: u64 = 0
     while j < n {
         let out = w.right.slice_mut(j * k, (j + LEAF) * k)
-        let at = Place.get(p, 0, j)
+        let at = place(p, 0, j)
         let size = std.num.min(LEAF, n - j)
         if p.along == 1 && size == LEAF {
             for q in 0..k {
@@ -114,7 +114,7 @@ priv fn Panels.hold_right(mut w: Panels, x: [f64], p: Place, k: u64, n: u64) {
 // c += by * left * right for the m by n matrix at `at`, whose rows are `row` apart. With `upper`,
 // tiles below the diagonal are skipped and what is written below it has no meaning.
 @overflow(wrap)
-priv fn Panels.add(mut w: Panels, by: f64, mut c: [f64], at: u64, row: u64, m: u64, k: u64, n: u64, upper: bool = false) {
+priv fn add_panels(mut w: Panels, by: f64, mut c: [f64], at: u64, row: u64, m: u64, k: u64, n: u64, upper: bool = false) {
     if m == 0 || n == 0 || k == 0 { return }
     let top: u64 = 0
     while top < m {
@@ -171,7 +171,7 @@ priv fn solve_triangle(mut b: [f64], at: u64, row: u64, cols: u64, other: Option
         let table = [0.0f64; 64]
         for i in 0..size {
             for k in 0..i + 1 {
-                let from = if forward { Place.get(t, i, k) } else { Place.get(t, size - 1 - i, size - 1 - k) }
+                let from = if forward { place(t, i, k) } else { place(t, size - 1 - i, size - 1 - k) }
                 let v = if other is .Some(x) { x[from] } else { b[from] }
                 table[i * LEAF + k] = if i == k { if unit { 1.0 } else { v } } else { -v }
             }
@@ -182,30 +182,30 @@ priv fn solve_triangle(mut b: [f64], at: u64, row: u64, cols: u64, other: Option
     let rest = size - half
     let (first, second) = if forward { (0u64, half) } else { (half, 0u64) }
     let (one, two) = if forward { (half, rest) } else { (rest, half) }
-    solve_triangle(mut b, at + first * row, row, cols, other, Place.part(t, first, first), one, forward, unit, mut w)
-    let side = Place.part(t, second, first)
-    if other is .Some(x) { w.hold_left(x, side, two, one) } else { w.hold_left(b, side, two, one) }
-    w.hold_right(b, Place { at: at + first * row, down: row, along: 1 }, one, cols)
-    w.add(-1.0, mut b, at + second * row, row, two, one, cols)
-    solve_triangle(mut b, at + second * row, row, cols, other, Place.part(t, second, second), two, forward, unit, mut w)
+    solve_triangle(mut b, at + first * row, row, cols, other, place_part(t, first, first), one, forward, unit, mut w)
+    let side = place_part(t, second, first)
+    if other is .Some(x) { hold_left(mut w, x, side, two, one) } else { hold_left(mut w, b, side, two, one) }
+    hold_right(mut w, b, Place { at: at + first * row, down: row, along: 1 }, one, cols)
+    add_panels(mut w, -1.0, mut b, at + second * row, row, two, one, cols)
+    solve_triangle(mut b, at + second * row, row, cols, other, place_part(t, second, second), two, forward, unit, mut w)
 }
 
 // One leaf of `solve_triangle`. `t` holds the triangle in the order of solution, negated beside its diagonal.
 // `back` starts with the last row.
 @overflow(wrap)
 priv fn solve_leaf(mut b: [f64], at: u64, row: u64, back: bool, cols: u64, t: [f64; 64], size: u64) {
-    let place = [0u64; 8]
-    for i in 0..size { place[i] = at + (if back { size - 1 - i } else { i }) * row }
+    let rows = [0u64; 8]
+    for i in 0..size { rows[i] = at + (if back { size - 1 - i } else { i }) * row }
     let j: u64 = 0
     if size == LEAF {
-        let p0 = place[0]
-        let p1 = place[1]
-        let p2 = place[2]
-        let p3 = place[3]
-        let p4 = place[4]
-        let p5 = place[5]
-        let p6 = place[6]
-        let p7 = place[7]
+        let p0 = rows[0]
+        let p1 = rows[1]
+        let p2 = rows[2]
+        let p3 = rows[3]
+        let p4 = rows[4]
+        let p5 = rows[5]
+        let p6 = rows[6]
+        let p7 = rows[7]
         while j + 4 <= cols {
             let x0 = read4(b, p0 + j) / all4(t[0])
             let x1 = fused4(all4(t[8]), x0, read4(b, p1 + j)) / all4(t[9])
@@ -234,9 +234,9 @@ priv fn solve_leaf(mut b: [f64], at: u64, row: u64, back: bool, cols: u64, t: [f
     }
     while j < cols {
         for i in 0..size {
-            let sum = b[place[i] + j]
-            for k in 0..i { sum = t[i * LEAF + k].fma(b[place[k] + j], sum) }
-            b[place[i] + j] = sum / t[i * LEAF + i]
+            let sum = b[rows[i] + j]
+            for k in 0..i { sum = t[i * LEAF + k].fma(b[rows[k] + j], sum) }
+            b[rows[i] + j] = sum / t[i * LEAF + i]
         }
         j += 1
     }
@@ -265,7 +265,7 @@ priv struct Lu {
 priv fn Lu.new(move x: Vec<f64>, n: u64) -> Lu {
     let f = Lu { n, lu: x, swaps: Vec.filled(n, 0u64), singular: false }
     let buffer = Vec.filled(n * LEAF, 0.0f64)
-    let w = Panels.new()
+    let w = new_panels()
     f.eliminate(0, n, mut buffer, mut w)
     f
 }
@@ -279,9 +279,9 @@ priv fn Lu.eliminate(mut f: Lu, from: u64, to: u64, mut buffer: Vec<f64>, mut w:
     f.eliminate(from, mid, mut buffer, mut w)
     solve_triangle(mut f.lu, from * n + mid, n, to - mid, .None, Place { at: from * n + from, down: n, along: 1 }, mid - from, true, true, mut w)
     if mid < n {
-        w.hold_left(f.lu, Place { at: mid * n + from, down: n, along: 1 }, n - mid, mid - from)
-        w.hold_right(f.lu, Place { at: from * n + mid, down: n, along: 1 }, mid - from, to - mid)
-        w.add(-1.0, mut f.lu, mid * n + mid, n, n - mid, mid - from, to - mid)
+        hold_left(mut w, f.lu, Place { at: mid * n + from, down: n, along: 1 }, n - mid, mid - from)
+        hold_right(mut w, f.lu, Place { at: from * n + mid, down: n, along: 1 }, mid - from, to - mid)
+        add_panels(mut w, -1.0, mut f.lu, mid * n + mid, n, n - mid, mid - from, to - mid)
     }
     f.eliminate(mid, to, mut buffer, mut w)
 }
@@ -368,7 +368,7 @@ priv fn Lu.solve(f: Lu, move b: Vec<f64>, cols: u64) -> Vec<f64> fails { linalg.
         }
         return b
     }
-    let w = Panels.new()
+    let w = new_panels()
     let t = Place { at: 0, down: n, along: 1 }
     solve_triangle(mut b, 0, cols, cols, .Some(f.lu), t, n, true, true, mut w)
     solve_triangle(mut b, 0, cols, cols, .Some(f.lu), t, n, false, false, mut w)
@@ -379,7 +379,7 @@ priv fn Lu.solve(f: Lu, move b: Vec<f64>, cols: u64) -> Vec<f64> fails { linalg.
 priv fn Lu.inverse(f: Lu) -> Vec<f64> fails { linalg.Error } {
     if f.singular { fail .Singular }
     let n = f.n
-    let w = Panels.new()
+    let w = new_panels()
     // The inverse of L is a lower triangle too, so row i of it needs columns up to i only.
     let y = linalg.identity(n)
     invert_lower(mut y, f.lu, n, 0, n, mut w)
@@ -407,9 +407,9 @@ priv fn invert_lower(mut y: [f64], t: [f64], n: u64, from: u64, to: u64, mut w: 
     let mid = from + half
     // [A 0; B C] has the inverse [A' 0; -C'B A' C'].
     invert_lower(mut y, t, n, from, mid, mut w)
-    w.hold_left(t, Place { at: mid * n + from, down: n, along: 1 }, to - mid, half)
-    w.hold_right(y, diagonal, half, half)
-    w.add(-1.0, mut y, mid * n + from, n, to - mid, half, half)
+    hold_left(mut w, t, Place { at: mid * n + from, down: n, along: 1 }, to - mid, half)
+    hold_right(mut w, y, diagonal, half, half)
+    add_panels(mut w, -1.0, mut y, mid * n + from, n, to - mid, half, half)
     solve_triangle(mut y, mid * n + from, n, half, .Some(t), Place { at: mid * n + mid, down: n, along: 1 }, to - mid, true, true, mut w)
     invert_lower(mut y, t, n, mid, to, mut w)
 }
@@ -442,9 +442,9 @@ priv fn cholesky_upper(mut x: [f64], n: u64, from: u64, to: u64, mut w: Panels) 
     cholesky_upper(mut x, n, from, mid, mut w)?
     let side = Place { at: from * n + mid, down: n, along: 1 }
     solve_triangle(mut x, side.at, n, to - mid, .None, Place { at: from * n + from, down: 1, along: n }, mid - from, true, false, mut w)
-    w.hold_left(x, Place.turned(side), to - mid, mid - from)
-    w.hold_right(x, side, mid - from, to - mid)
-    w.add(-1.0, mut x, mid * n + mid, n, to - mid, mid - from, to - mid, true)
+    hold_left(mut w, x, place_turned(side), to - mid, mid - from)
+    hold_right(mut w, x, side, mid - from, to - mid)
+    add_panels(mut w, -1.0, mut x, mid * n + mid, n, to - mid, mid - from, to - mid, true)
     cholesky_upper(mut x, n, mid, to, mut w)?
 }
 
@@ -497,7 +497,7 @@ priv fn factor_determinant(move a: Vec<f64>, n: u64) -> f64 {
 priv fn factor_cholesky(move a: Vec<f64>, n: u64) -> Vec<f64> fails { linalg.Error } {
     if n < CHOLESKY_FROM { return linalg.cholesky(a, n)? }
     let x = linalg.transposed(a, n, n)
-    let w = Panels.new()
+    let w = new_panels()
     cholesky_upper(mut x, n, 0, n, mut w)?
     for i in 1..n { std.slice.fill(mut x[i * n..i * n + i], 0.0) }
     linalg.transposed(x, n, n)

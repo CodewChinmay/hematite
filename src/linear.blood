@@ -164,6 +164,6 @@ pub struct Eigen<T> {
 /// so an asymmetric matrix is treated as if its lower triangle were mirrored.
 pub fn View.eigen_symmetric<T: Element + Copy + std.Storable>(a: View<T>) -> Eigen<T> fails { Error } {
     let m = lower_triangle(a)?
-    let f = linalg.eigh(m.data, m.rows) catch { e => fail refusal(e) }
+    let f = factor_eigen(move m.data, m.rows) catch { e => fail refusal(e) }
     Eigen { values: rounded([m.rows], f.values)?, vectors: as_columns(f.rows, m.rows, m.rows)? }
 }
