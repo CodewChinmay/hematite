@@ -2246,6 +2246,68 @@ archives with wrong sizes, offsets, checksums, flags and shared bytes, and damag
 compressed, written to a stream, and with zip64 records. We planted 17 faults. The first tests missed two: a wrong number of files, and a wrong name in front of a file.
 Both now have a test.
 
+## Unique values, sets and histograms (#142)
+
+New methods on `View`: `unique`, `unique_counts`, `intersect1d`, `union1d`, `setdiff1d`, `isin`, `histogram` and `histogram_edges`. **No existing result changed.**
+
+### Decisions
+
+- **Names of NumPy**, because people and coding agents try them first. Blood has no overloading, so your own edges have their own method.
+- **Whole numbers as keys.** Each value becomes a u64 or u32 with the same order, and Blood's `sort_u64` or `sort_u32` sorts them. Zeros of both signs
+  share one key, and so do all NaNs, so sorting needs no special case.
+- **NaN as in NumPy.** One value within an array, equal to nothing in another array. A zero is returned as +0, so the result does not depend on the order.
+- **`isin` searches a sorted list** without a branch on the data. We did not try a hash table: some inputs would make it very slow. With 16 values to find
+  or fewer, one pass for each value takes less time (3.0 ms instead of 4.4 for ten normal f64 values).
+- **The edges decide.** `histogram` guesses the bin with one multiplication and then moves until the edges agree. If the width of the range or its
+  inverse is not finite, it searches the edges instead. Edges come from `Tensor.linspace`, which does not overflow.
+- **Too many bins** for the element type give an error, as in NumPy, because some bins could never hold a value.
+
+### Times
+
+Median ms of 5 calls on 1,048,576 values, on an Apple M4 with Blood 0.0.28 and NumPy 2.6.0, on one thread. For the first three set operations the second array has
+as many values. [sets.py](../benchmarks/sets.py) prints these numbers.
+
+| Call | Values | f32 | NumPy f32 | f64 | NumPy f64 |
+|---|---|---:|---:|---:|---:|
+| `unique` | normal | 7.4 | 15.7 | 9.2 | 31.2 |
+| `unique` | 1,000 distinct | 6.3 | 11.9 | 5.5 | 16.0 |
+| `unique_counts` | normal | 6.9 | 17.0 | 10.0 | 31.9 |
+| `unique_counts` | 1,000 distinct | 6.3 | 9.8 | 5.4 | 16.1 |
+| `intersect1d` | normal | 12.5 | 66.2 | 21.6 | 129.7 |
+| `intersect1d` | 1,000 distinct | 12.9 | 22.7 | 11.2 | 32.1 |
+| `union1d` | normal | 12.9 | 34.3 | 23.8 | 65.7 |
+| `union1d` | 1,000 distinct | 12.9 | 20.5 | 10.9 | 32.5 |
+| `setdiff1d` | normal | 17.5 | 48.6 | 27.2 | 82.9 |
+| `setdiff1d` | 1,000 distinct | 12.9 | 22.6 | 11.1 | 32.1 |
+| `isin`, 1,048,576 values to find | normal | 45.5 | 113.0 | 80.9 | 138.2 |
+| `isin`, 1,048,576 values to find | 1,000 distinct | 15.8 | 61.0 | 15.2 | 68.9 |
+| `isin`, 100 to find | normal | 5.7 | 91.1 | 6.1 | 86.7 |
+| `isin`, 100 to find | 1,000 distinct | 6.1 | 51.4 | 6.0 | 52.4 |
+| `histogram`, 100 bins | normal | 1.3 | 4.2 | 1.2 | 4.2 |
+| `histogram`, 100 bins | 1,000 distinct | 1.9 | 4.3 | 1.3 | 4.3 |
+| `histogram_edges`, 101 edges | normal | 8.5 | 14.4 | 7.3 | 24.4 |
+| `histogram_edges`, 101 edges | 1,000 distinct | 0.8 | 10.8 | 0.4 | 16.5 |
+| `isin`, 10 to find | normal | 2.8 | 2.1 | 3.0 | 1.9 |
+| `isin`, 10 to find | 1,000 distinct | 3.0 | 2.0 | 3.0 | 1.9 |
+| `isin`, 1 to find | normal | 0.4 | 0.2 | 0.6 | 0.2 |
+| `isin`, 1 to find | 1,000 distinct | 0.4 | 0.2 | 0.6 | 0.2 |
+
+- **The aim of at most twice NumPy's time** is met everywhere except `isin` with one value to find. There the fixed cost of the keys counts: 0.6 ms instead of 0.2 in f64,
+  and about 0.4 instead of 0.2 in f32.
+- Most whole numbers from 0 to 999 lie outside the edges from -4 to 4, so `histogram_edges` has little to do there.
+
+### What did not work
+
+- **`reduce(.Min)` and `reduce(.Max)` for the ends.** With the same library code, the f64 histogram took 2.7 ms in one program and 10.7 ms in another. A profile showed 90% of
+  the time in these two scalar loops. We did not find the cause, and `reduce` is unchanged. One pass of our own in lanes finds both ends and checks for NaN and infinity. Now the histogram takes 1.2 ms.
+
+### Tests
+
+Every function is compared with a plain loop in six layouts, with ties, NaNs of both signs, infinities, both zeros, and the largest and smallest numbers. Histograms get
+every edge and the numbers right beside it, for eight numbers of bins and six ranges. `validation/sets.py` compares 120 pairs of arrays with NumPy. The sets are equal.
+Edges differ by at most three units in the last place of the largest edge, and NumPy finds the same counts when it gets our edges.
+We planted 14 faults, and 13 made a test fail. The last one skipped the search for extreme ranges, which only costs time, because the edges decide.
+
 ## Tables as text (#149)
 
 `Tensor.from_text` and `to_text` read and write tables of numbers in memory. **No existing result changed.** There is no new dependency.

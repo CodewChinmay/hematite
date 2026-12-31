@@ -10,6 +10,8 @@
   `npz_names` lists them. Files from `np.savez` and `np.savez_compressed` can be read, in f32 and f64. See [the API](docs/API.md#several-arrays-in-one-file).
   `hematite.Error` has three new variants: `InvalidNpz`, `UnsupportedNpz` and `UnknownName`.
 - New: `a.allclose(b)?` compares two arrays with a relative and an absolute tolerance, like `np.allclose`. By [@CodewChinmay](https://github.com/CodewChinmay).
+- New: `floor`, `ceil`, `round` and `sign`, and `a.hypot(b)?` for pairs. `round` sends halfway values to the even number, like NumPy.
+  By [@CodewChinmay](https://github.com/CodewChinmay).
 - New: `median`, `quantile` and `quantile_axis`, like `np.median` and `np.quantile`. Infinities count as ordinary values.
   By [@Nitjsefnie](https://github.com/Nitjsefnie).
 - New: `hematite.einsum("bij,bjk->bik", [x.view(), y.view()])?` names axes with letters, like `np.einsum`, for one or two arrays: products, batches of
@@ -38,6 +40,9 @@
 - New: large reductions on several threads, with [one file to copy](examples/reductions.blood). Hematite itself still starts no thread. Every number of
   threads gives the same bits. On an Apple M4 with 1024 × 1024 f64 values, four threads take about a third of the time for a sum. The last digit of a whole
   sum or mean can differ from `v.sum()`. The new functions `block_count`, `reduce_block` and `reduce_blocks` do the work. See [the API](docs/API.md#reductions-on-several-threads).
+- New: `unique`, `unique_counts`, `intersect1d`, `union1d`, `setdiff1d` and `isin`, with the rules of NumPy for NaN. New: `histogram` with a number of bins and
+  an optional range, and `histogram_edges` with your own edges. On an Apple M4 with 1,048,576 values they take less time than NumPy 2.6.0, except `isin` with ten
+  values to find or fewer. See [the API](docs/API.md#unique-values-and-sets).
 
 ## v0.5.1 · Faster math
 

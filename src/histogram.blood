@@ -1,0 +1,130 @@
+namespace hematite
+
+/// Result of `histogram` and `histogram_edges`.
+pub struct Histogram<T> {
+    /// Number of values in each bin.
+    pub counts: Indices
+    /// The edges of the bins, one more than there are bins. Bin i starts at edge i and ends just before edge i + 1.
+    /// The last bin includes its right edge.
+    pub edges: Tensor<T>
+}
+
+/// Count the values in `bins` bins of equal width between the smallest and the largest value, or between the two ends of `range`.
+/// Values outside the range and NaNs are not counted. Without a range, NaN or infinity fails with `NotFinite`.
+/// Zero bins fail with `Length`. Reversed or nonfinite ends, and more bins than the element type can separate, fail with `InvalidBounds`.
+pub fn View.histogram<T: Element + Copy + std.Storable>(v: View<T>, bins: u64 = 10, range: Option<(T, T)> = .None) -> Histogram<T> fails { Error } {
+    if bins == 0 { fail .Length { expected: 1, actual: 0 } }
+    if bins >= std.i64.MAX.to_u64() / 8 { fail .ShapeOverflow }
+    let .Some(xs) = v.as_slice() else {
+        let copy = v.to_tensor()
+        return copy.view().histogram(bins, range)?
+    }
+    let (low, high) = ends(xs, range)?
+    let edges = Tensor.linspace<T>(low, high, bins + 1)?
+    let es = edges.as_slice()
+    for i in 0..bins {
+        if !(Element.wide<T>(es[i]) < Element.wide<T>(es[i + 1])) { fail .InvalidBounds }
+    }
+    let first = Element.wide<T>(low)
+    let scale = bins.to_f64() / (Element.wide<T>(high) - first)
+    // A width beyond the largest number gives zero, and a tiny one can give infinity. Then search the edges instead.
+    let even = scale > 0.0 && scale.is_finite()
+    let counts = count_bins(xs, es, if even { .Some(scale) } else { .None })
+    Histogram { counts, edges }
+}
+
+/// Count the values between given edges, which must not decrease. Infinite edges are fine.
+/// Values outside the edges and NaNs are not counted. Fewer than two edges fail with `Length`, and NaN or decreasing edges with `InvalidBounds`.
+pub fn View.histogram_edges<T: Element + Copy + std.Storable>(v: View<T>, edges: [T]) -> Histogram<T> fails { Error } {
+    if edges.len() < 2 { fail .Length { expected: 2, actual: edges.len() } }
+    for i in 0..edges.len() - 1 {
+        if !(Element.wide<T>(edges[i]) <= Element.wide<T>(edges[i + 1])) { fail .InvalidBounds }
+    }
+    let .Some(xs) = v.as_slice() else {
+        let copy = v.to_tensor()
+        return copy.view().histogram_edges(edges)?
+    }
+    Histogram { counts: count_bins(xs, edges, .None), edges: Tensor { dims: [edges.len()], data: edges.to_vec() } }
+}
+
+// Smallest and largest value of a nonempty slice. Fails if a value is not finite. One pass in lanes takes less time than two calls of `reduce`.
+priv fn extent<T: Element + Copy + std.Storable>(xs: [T]) -> (f64, f64) fails { Error } {
+    let low = Element.wide<T>(xs[0])
+    let high = low
+    // Zero times NaN or infinity is NaN, and it stays.
+    let odd = low * 0.0
+    let i: u64 = 0
+    if xs.len() >= 8 {
+        let lows = std.simd.f64x4.splat(low)
+        let highs = lows
+        let odds = std.simd.f64x4.splat(odd)
+        while xs.len() - i >= 8 {
+            for at in [i, i + 4] {
+                let x = Element.four<T>(xs, at)
+                lows = std.simd.f64x4.select(x < lows, x, lows)
+                highs = std.simd.f64x4.select(x > highs, x, highs)
+                odds = odds + x * std.simd.f64x4.splat(0.0)
+            }
+            i += 8
+        }
+        let a = lows.to_array()
+        let b = highs.to_array()
+        let c = odds.to_array()
+        for k in 0..4u64 {
+            if a[k] < low { low = a[k] }
+            if b[k] > high { high = b[k] }
+            odd += c[k]
+        }
+    }
+    while i < xs.len() {
+        let x = Element.wide<T>(xs[i])
+        if x < low { low = x }
+        if x > high { high = x }
+        odd += x * 0.0
+        i += 1
+    }
+    if odd != 0.0 { fail .NotFinite }
+    // Zeros of both signs are equal, so the sign of a zero found here would depend on the order. Always use +0.
+    (low + 0.0, high + 0.0)
+}
+
+// The two ends of the bins. Equal ends move apart by a half on each side, as in NumPy.
+priv fn ends<T: Element + Copy + std.Storable>(xs: [T], range: Option<(T, T)>) -> (T, T) fails { Error } {
+    let (a, b): (f64, f64) = if range is .Some((low, high)) { (Element.wide<T>(low), Element.wide<T>(high)) } else if xs.is_empty() { (0.0, 1.0) } else { extent(xs)? }
+    if !a.is_finite() || !b.is_finite() || a > b { fail .InvalidBounds }
+    if a == b { (Element.narrow<T>(a - 0.5), Element.narrow<T>(b + 0.5)) } else { (Element.narrow<T>(a), Element.narrow<T>(b)) }
+}
+
+priv fn count_bins<T: Element + Copy + std.Storable>(xs: [T], edges: [T], scale: Option<f64>) -> Indices {
+    let bins = edges.len() - 1
+    let wide = Vec.with_capacity<f64>(edges.len())
+    for e in edges { wide.push(Element.wide<T>(e)) }
+    let counts: Vec<u64> = Vec.filled(bins, 0)
+    add_counts(mut counts, xs, wide, scale)
+    Indices { dims: [bins], data: counts }
+}
+
+priv fn add_counts<T: Element + Copy + std.Storable>(mut counts: [u64], xs: [T], edges: [f64], scale: Option<f64>) {
+    let last = counts.len() - 1
+    let low = edges[0]
+    let high = edges[last + 1]
+    if scale is .Some(by) {
+        for value in xs {
+            let x = Element.wide<T>(value)
+            if x >= low && x <= high {
+                // Rounding can miss the bin by a little. The edges decide.
+                let i = std.num.min(((x - low) * by).to_u64(), last)
+                while x < edges[i] { i -= 1 }
+                while i < last && x >= edges[i + 1] { i += 1 }
+                counts[i] += 1
+            }
+        }
+    } else {
+        // Without the right end, so that the last bin includes it.
+        let starts = edges[0..last + 1]
+        for value in xs {
+            let x = Element.wide<T>(value)
+            if x >= low && x <= high { counts[count_up_to(starts, x) - 1] += 1 }
+        }
+    }
+}

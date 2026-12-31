@@ -917,6 +917,10 @@ priv fn pull_math<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, s:
             }
             return
         },
+        .Floor => { return },
+        .Ceil => { return },
+        .Round => { return },
+        .Sign => { return },
         .Pow { exponent } => {
             // x^0 is constant even at zero, where 0 * x^-1 would be NaN.
             if exponent == 0.0 { return }

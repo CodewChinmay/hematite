@@ -75,6 +75,7 @@ Already done:
 - SIMD versions of `tan`, `log1p` and `pow`, and f32 math in eight lanes.
 - Views of up to four axes without an allocation, so small arrays are faster.
 - [Tables of numbers as text](API.md#tables-as-text), such as CSV files, read straight into an array and written.
+- Unique values with counts, set operations and histograms.
 - [Slowdowns shown in the pull request](../benchmarks/README.md#speed-of-a-pull-request) that causes them.
 
 Still to do:
@@ -85,7 +86,7 @@ Still to do:
 ### v0.7 More kinds of data
 
 - Integer and boolean arrays with written rules for overflow and conversion.
-- Sorting, unique values, histograms and set operations. Quantiles and `einsum` are already in v0.6.
+- Sorting. Unique values, set operations, histograms, quantiles and `einsum` are already in v0.6.
 - More `.npy` types. `.npz` archives and tables as text are already in v0.6.
 - Close the gaps in the [100 NumPy calls](NUMPY.md) or explain why we leave them out.
 

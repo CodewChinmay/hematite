@@ -1,0 +1,66 @@
+// Unique values, set operations and histograms of the arrays that sets.py sends. Reads NPY files, each preceded by its
+// length as eight little-endian bytes, and writes results the same way.
+namespace validation.sets
+
+fn put<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, x: hematite.View<T>) fails { hematite.Error } {
+    let bytes = x.to_npy()?
+    out.push_u64_le(bytes.len())
+    out.push_bytes(bytes)
+}
+
+fn put_numbers(mut out: Vec<u8>, shape: [u64], xs: [u64]) fails { hematite.Error } {
+    let data = Vec.with_capacity<f64>(xs.len())
+    for x in xs { data.push(x.to_f64()) }
+    put(mut out, hematite.View.from_slice<f64>(shape, data)?)?
+}
+
+fn put_histogram<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, h: hematite.Histogram<T>) fails { hematite.Error } {
+    put_numbers(mut out, h.counts.shape(), h.counts.as_slice())?
+    put(mut out, h.edges.view())?
+}
+
+fn next(input: [u8], mut at: u64) -> [u8] from { input } {
+    let start = at + 8
+    at = start + std.bytes.load_u64_le(input, at)
+    input[start..at]
+}
+
+// Each case is a, b and edges.
+fn answer<T: hematite.Element + Copy + std.Storable>(input: [u8], mut at: u64, mut out: Vec<u8>) fails { hematite.Error } {
+    let x = hematite.Tensor.from_npy<T>(next(input, mut at))?
+    let y = hematite.Tensor.from_npy<T>(next(input, mut at))?
+    let edges = hematite.Tensor.from_npy<T>(next(input, mut at))?
+    let a = x.view().transpose()?
+    let b = y.view().slice(0, hematite.Slice { step: -1 })?
+    let u = a.unique_counts()
+    put(mut out, a.unique().view())?
+    put(mut out, u.values.view())?
+    put_numbers(mut out, u.counts.shape(), u.counts.as_slice())?
+    put(mut out, a.intersect1d(b).view())?
+    put(mut out, a.union1d(b).view())?
+    put(mut out, a.setdiff1d(b).view())?
+    let found: Vec<u64> = []
+    let mask = a.isin(b)
+    for m in mask.as_slice() { found.push(if m { 1 } else { 0 }) }
+    put_numbers(mut out, mask.shape(), found)?
+    let range = (edges.get([0])?, edges.get([-1])?)
+    for bins in [1u64, 10, 37] { put_histogram(mut out, a.histogram(bins, .Some(range))?)? }
+    put_histogram(mut out, a.histogram_edges(edges.as_slice())?)?
+    // Without NaN and infinities, the ends come from the values.
+    let kept = a.select_where(a.is_finite())?
+    put_histogram(mut out, kept.view().histogram()?)?
+}
+
+pub fn main() fails { std.sys.IoError, hematite.Error } {
+    provide { std.sys.Host } {
+        let bytes = std.sys.Stdio.read_all_bytes(256 * 1024 * 1024)?
+        let input: [u8] = bytes.view_of()
+        let out: Vec<u8> = []
+        let at: u64 = 0
+        while at < input.len() {
+            answer<f64>(input, mut at, mut out)?
+            answer<f32>(input, mut at, mut out)?
+        }
+        std.sys.Stdio.write_out(out)?
+    }
+}

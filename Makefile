@@ -146,6 +146,8 @@ compare-numerics: | build
 	$(PYTHON) validation/layers.py
 	blood build --release --frozen validation.optimizers.main -o build/optimizers
 	$(PYTHON) validation/optimizers.py
+	blood build --release --frozen validation.sets.main -o build/sets-check
+	$(PYTHON) validation/sets.py
 	blood build --frozen validation.files.main -o build/files
 	$(PYTHON) validation/files.py
 
