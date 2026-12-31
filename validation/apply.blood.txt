@@ -1,0 +1,6 @@
+namespace consumer
+
+pub fn invalid() fails { hematite.Error } {
+    let t = hematite.Tensor.ones<f64>([2, 2])?
+    t.apply(.Add, t.view())?
+}

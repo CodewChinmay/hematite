@@ -129,6 +129,9 @@ consumer:
 	grep view_escapes check.log; \
 	cp "$$root/validation/alias.blood.txt" escape.blood; \
 	if blood check >check.log 2>&1; then echo "aliased output was accepted"; exit 1; fi; \
+	grep call_aliases check.log; \
+	cp "$$root/validation/apply.blood.txt" escape.blood; \
+	if blood check >check.log 2>&1; then echo "a tensor updated from itself was accepted"; exit 1; fi; \
 	grep call_aliases check.log
 
 .PHONY: benchmark
