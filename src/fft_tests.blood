@@ -1,0 +1,434 @@
+namespace hematite
+
+// One line of a direct sum over exact angles, n² steps. The inverse is not divided by n.
+priv fn direct(z: Complex<f64>, inverse: bool) -> Complex<f64> fails { Error } {
+    let n = z.re.len()
+    let (wr, wi) = roots(n)
+    let out = Complex { re: Tensor.zeros<f64>([n])?, im: Tensor.zeros<f64>([n])? }
+    for k in 0..n {
+        let x = 0.0f64
+        let y = 0.0f64
+        let r = 0u64
+        for j in 0..n {
+            let c = wr[r]
+            let d = if inverse { -wi[r] } else { wi[r] }
+            x += z.re.data[j] * c - z.im.data[j] * d
+            y += z.re.data[j] * d + z.im.data[j] * c
+            r += k
+            if r >= n { r -= n }
+        }
+        out.re.data[k] = x
+        out.im.data[k] = y
+    }
+    out
+}
+
+priv fn norm(xs: [f64]) -> f64 {
+    let sum = 0.0f64
+    for x in xs { sum += x * x }
+    sum.sqrt()
+}
+
+priv fn largest_gap<T: Element + Copy + std.Storable>(got: [T], want: [f64], by: f64) -> f64 {
+    let worst = 0.0f64
+    for i in 0..got.len() { worst = std.num.max(worst, (Element.wide<T>(got[i]) * by - want[i]).abs()) }
+    worst
+}
+
+priv fn random_complex<T: Element + Copy + std.Storable>(shape: [u64], mut rng: std.rand.Rng) -> Complex<T> fails { Error } {
+    Complex { re: Tensor.normal<T>(shape, mut rng)?, im: Tensor.normal<T>(shape, mut rng)? }
+}
+
+priv fn equal_bits<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> bool {
+    let (x, y) = (a.to_tensor(), b.to_tensor())
+    if x.shape() != y.shape() { return false }
+    for i in 0..x.len() { if Element.wide<T>(x.data[i]).to_bits() != Element.wide<T>(y.data[i]).to_bits() { return false } }
+    true
+}
+
+// All four transforms of one line against the direct sum. `unit` is the rounding error of the type.
+priv fn check_length_n<T: Element + Copy + std.Storable>(n: u64, unit: f64, mut rng: std.rand.Rng) fails { Error } {
+    let z = random_complex<T>([n], mut rng)?
+    let wide = Complex { re: z.re.view().convert<T, f64>(), im: z.im.view().convert<T, f64>() }
+    let limit = 16.0 * unit * (norm(wide.re.data) + norm(wide.im.data) + 1.0)
+    let forward = direct(wide, false)?
+    let backward = direct(wide, true)?
+    let a = z.fft()?
+    let b = z.ifft()?
+    // The direct sum itself loses more on long lines.
+    let sum = 1.0e-16 * n.to_f64() * (norm(wide.re.data) + norm(wide.im.data))
+    assert largest_gap(a.re.data, forward.re.data, 1.0) <= limit + sum
+    assert largest_gap(a.im.data, forward.im.data, 1.0) <= limit + sum
+    assert largest_gap(b.re.data, backward.re.data, n.to_f64()) <= limit + sum
+    assert largest_gap(b.im.data, backward.im.data, n.to_f64()) <= limit + sum
+
+    let count = n / 2 + 1
+    let real = direct(Complex { re: wide.re, im: Tensor.zeros<f64>([n])? }, false)?
+    let half = z.re.view().rfft()?
+    assert half.re.shape() == [count] && half.im.shape() == [count]
+    assert largest_gap(half.re.data, real.re.data, 1.0) <= limit + sum
+    assert largest_gap(half.im.data, real.im.data, 1.0) <= limit + sum
+    assert Element.wide<T>(half.im.data[0]) == 0.0
+    if n % 2 == 0 { assert Element.wide<T>(half.im.data[n / 2]) == 0.0 }
+
+    // The inverse of numbers that no rfft returned: the imaginary parts at both ends do not count.
+    let parts = random_complex<T>([count], mut rng)?
+    let full = Complex { re: Tensor.zeros<f64>([n])?, im: Tensor.zeros<f64>([n])? }
+    for k in 0..n {
+        let j = if k < count { k } else { n - k }
+        full.re.data[k] = Element.wide<T>(parts.re.data[j])
+        let y = Element.wide<T>(parts.im.data[j])
+        full.im.data[k] = if k == 0 || 2 * k == n { 0.0 } else if k < count { y } else { -y }
+    }
+    let size = norm(full.re.data) + norm(full.im.data) + 1.0
+    let back = parts.irfft(n)?
+    assert back.shape() == [n]
+    assert largest_gap(back.data, direct(full, true)?.re.data, n.to_f64()) <= (16.0 * unit + 1.0e-16 * n.to_f64()) * size
+}
+
+test "every length up to 100 agrees with the direct sum" {
+    let rng = std.rand.seeded(159)
+    for n in 1..101u64 {
+        check_length_n<f64>(n, 1.1102230246251565e-16, mut rng)?
+        check_length_n<f32>(n, 5.960464477539063e-8, mut rng)?
+    }
+}
+
+test "every length from 101 to 200 agrees with the direct sum" {
+    let rng = std.rand.seeded(160)
+    for n in 101..201u64 {
+        check_length_n<f64>(n, 1.1102230246251565e-16, mut rng)?
+        check_length_n<f32>(n, 5.960464477539063e-8, mut rng)?
+    }
+}
+
+test "long primes, their doubles and products of small primes agree with the direct sum" {
+    let rng = std.rand.seeded(161)
+    // 961 is 31², the largest prime with its own pass. 1369 is 37², the smallest without one.
+    for n in [211u64, 422, 961, 1009, 1024, 1155, 1369] {
+        check_length_n<f64>(n, 1.1102230246251565e-16, mut rng)?
+        check_length_n<f32>(n, 5.960464477539063e-8, mut rng)?
+    }
+}
+
+test "roots of long tables are exact to the last digit" {
+    // From 200-bit arithmetic.
+    let known: [(u64, u64, f64, f64); 6] = [
+        (123456, 1000003, 0.7139348402268504, -0.7002121420757152)
+        (1, 1048576, 0.9999999999820472, -5.9921124526424275e-06)
+        (393217, 1048576, -0.7071110182372019, -0.7071025441105041)
+        (999999, 1000003, 0.9999999996841745, 2.513266582807501e-05)
+        (77777, 1000000, 0.8829498871192479, -0.4694672478843518)
+        (250001, 1000000, -6.283185307138245e-06, -0.9999999999802608)
+    ]
+    for (j, n, c, s) in known {
+        let (re, im) = roots(n)
+        assert re.len() == n && im.len() == n
+        assert ((re[j] - c) / c).abs() <= 2.3e-16 && ((im[j] - s) / s).abs() <= 2.3e-16
+    }
+}
+
+test "angles keep the digits that one f64 can not hold" {
+    // Here the angle rounded to f64 is wrong by almost a whole unit in the last place.
+    let known: [(u64, u64, f64, f64); 4] = [
+        (8974, 100059, 0.8453797848303053, -0.5341657227867271)
+        (4986, 100683, 0.9519807651140206, -0.3061578397704752)
+        (7977, 100059, 0.8771439271601582, -0.48022758255441245)
+        (3989, 100011, 0.9687616486844491, -0.2479936854804735)
+    ]
+    for (j, n, c, s) in known {
+        let (re, im) = roots(n)
+        assert re[j] == c && im[j] == s
+    }
+}
+
+test "roots of short tables lie on the axes exactly" {
+    for n in 1..130u64 {
+        let (re, im) = roots(n)
+        for j in 0..n {
+            let x = 2.0 * std.f64.PI * j.to_f64() / n.to_f64()
+            assert (re[j] - x.cos()).abs() < 2.0e-15 && (im[j] + x.sin()).abs() < 2.0e-15
+            if 4 * j % n == 0 { assert re[j] * im[j] == 0.0 }
+            if 8 * j % n == 0 && 4 * j % n != 0 { assert (re[j].abs() - im[j].abs()).abs() < 1.2e-16 }
+        }
+    }
+}
+
+test "lengths where a square is a multiple of twice the length survive a round trip" {
+    // 202² = 2 * 20402, and 20402 = 2 * 101² has a long prime.
+    let rng = std.rand.seeded(163)
+    for n in [20402u64, 40804] {
+        let z = random_complex<f64>([n], mut rng)?
+        let limit = 2.0e-15 * (norm(z.re.data) + norm(z.im.data))
+        let back = z.fft()?.ifft()?
+        assert largest_gap(back.re.data, z.re.data, 1.0) < limit && largest_gap(back.im.data, z.im.data, 1.0) < limit
+        assert largest_gap(z.re.view().rfft()?.irfft(n)?.data, z.re.data, 1.0) < limit
+    }
+}
+
+// A length with many different kinds of factors.
+priv fn pick_length(mut t: std.Tape) -> u64 {
+    if t.pick(3) == 0 { return 1 + t.pick(130) }
+    [1u64, 2, 3, 4, 8, 15, 16, 21, 32, 37, 41, 60, 64, 74, 77, 81, 100, 125, 128, 202][t.pick(20)]
+}
+
+// A view with steps, in another order of the axes, against its dense copy, and against each line on its own.
+priv fn check_line_layouts<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    let rank = 1 + t.pick(3)
+    let axis = t.pick(rank)
+    let n = pick_length(mut t)
+    let shape: Vec<u64> = []
+    for i in 0..rank { shape.push(if i == axis { n } else { 1 + t.pick(6) }) }
+    let rng = std.rand.seeded(t.pick(1000000))
+    // Every second value along each axis, backwards on some, in another order of the axes.
+    let order: Vec<u64> = []
+    for i in 0..rank { order.push((i + 1) % rank) }
+    let stored: Vec<u64> = []
+    for i in order { stored.push(2 * shape[i]) }
+    let a = Tensor.normal<T>(stored, mut rng)?
+    let v = a.view()
+    for i in 0..rank { v = v.slice(i.to_i64(), Slice { step: if t.pick(2) == 0 { 2 } else { -2 } })? }
+    let back: Vec<u64> = []
+    for i in 0..rank { back.push((i + rank - 1) % rank) }
+    v = v.permute(back)?
+    assert v.shape() == shape.view_of()
+    let x = v.to_tensor()
+    let at = axis.to_i64()
+    let z = v.rfft(at)?
+    let dense = x.view().rfft(at - rank.to_i64())?
+    assert equal_bits(z.re.view(), dense.re.view()) && equal_bits(z.im.view(), dense.im.view())
+    let count = n / 2 + 1
+    assert z.re.shape()[axis] == count
+
+    let y = random_complex<T>(shape, mut rng)?
+    let full = y.fft(at)?
+    let inverse = y.ifft(at)?
+    let real = z.irfft(n, at)?
+    // Each line on its own has the same bits as in a group of four.
+    let lines = x.len() / n
+    let u = x.view().permute(axis_last(rank, axis))?.to_tensor()
+    let zr = z.re.view().permute(axis_last(rank, axis))?.to_tensor()
+    let zi = z.im.view().permute(axis_last(rank, axis))?.to_tensor()
+    let yr = y.re.view().permute(axis_last(rank, axis))?.to_tensor()
+    let yi = y.im.view().permute(axis_last(rank, axis))?.to_tensor()
+    let fr = full.re.view().permute(axis_last(rank, axis))?.to_tensor()
+    let fi = full.im.view().permute(axis_last(rank, axis))?.to_tensor()
+    let ir = inverse.re.view().permute(axis_last(rank, axis))?.to_tensor()
+    let ii = inverse.im.view().permute(axis_last(rank, axis))?.to_tensor()
+    let rr = real.view().permute(axis_last(rank, axis))?.to_tensor()
+    for i in 0..lines {
+        let one = View.from_slice<T>([n], u.data[i * n..i * n + n])?.rfft()?
+        assert equal_bits(one.re.view(), View.from_slice<T>([count], zr.data[i * count..i * count + count])?)
+        assert equal_bits(one.im.view(), View.from_slice<T>([count], zi.data[i * count..i * count + count])?)
+        assert equal_bits(one.irfft(n)?.view(), View.from_slice<T>([n], rr.data[i * n..i * n + n])?)
+        let line = Complex {
+            re: Tensor.from_vec<T>([n], yr.data[i * n..i * n + n].to_vec())?
+            im: Tensor.from_vec<T>([n], yi.data[i * n..i * n + n].to_vec())?
+        }
+        let f = line.fft()?
+        assert equal_bits(f.re.view(), View.from_slice<T>([n], fr.data[i * n..i * n + n])?)
+        assert equal_bits(f.im.view(), View.from_slice<T>([n], fi.data[i * n..i * n + n])?)
+        let g = line.ifft()?
+        assert equal_bits(g.re.view(), View.from_slice<T>([n], ir.data[i * n..i * n + n])?)
+        assert equal_bits(g.im.view(), View.from_slice<T>([n], ii.data[i * n..i * n + n])?)
+    }
+}
+
+priv fn axis_last(rank: u64, axis: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..rank { if i != axis { out.push(i) } }
+    out.push(axis)
+    out
+}
+
+test "every layout and every group of lines gives the same bits" (seed: u64, mut t: std.Tape) {
+    check_line_layouts<f64>(mut t)?
+    check_line_layouts<f32>(mut t)?
+}
+
+test "transforms invert each other, are linear and keep the energy" (seed: u64, mut t: std.Tape) {
+    let n = if t.pick(8) == 0 { 1000 + t.pick(3000) } else { pick_length(mut t) }
+    let rng = std.rand.seeded(t.pick(1000000))
+    let a = random_complex<f64>([n], mut rng)?
+    let b = random_complex<f64>([n], mut rng)?
+    let limit = 2.0e-15 * (norm(a.re.data) + norm(a.im.data) + norm(b.re.data) + norm(b.im.data) + 1.0)
+    let f = a.fft()?
+    let g = b.fft()?
+    let back = f.ifft()?
+    assert largest_gap(back.re.data, a.re.data, 1.0) < limit && largest_gap(back.im.data, a.im.data, 1.0) < limit
+    let there = a.ifft()?.fft()?
+    assert largest_gap(there.re.data, a.re.data, 1.0) < limit && largest_gap(there.im.data, a.im.data, 1.0) < limit
+    assert largest_gap(a.re.view().rfft()?.irfft(n)?.data, a.re.data, 1.0) < limit
+
+    let mixed = Complex { re: a.re.view().scale(3.0)?.view().add(b.re.view())?, im: a.im.view().scale(3.0)?.view().add(b.im.view())? }
+    let h = mixed.fft()?
+    let re = f.re.view().scale(3.0)?.view().add(g.re.view())?
+    let im = f.im.view().scale(3.0)?.view().add(g.im.view())?
+    assert largest_gap(h.re.data, re.data, 1.0) < 4.0 * limit && largest_gap(h.im.data, im.data, 1.0) < 4.0 * limit
+
+    let time = norm(a.re.data).pow(2.0) + norm(a.im.data).pow(2.0)
+    let spectrum = norm(f.re.data).pow(2.0) + norm(f.im.data).pow(2.0)
+    assert (spectrum / n.to_f64() / time - 1.0).abs() < 1.0e-14
+}
+
+// Whether one line of a matrix is NaN and all others have the bits of `want`.
+priv fn only_line_is_nan(got: View<f64>, want: View<f64>, line: u64) -> bool fails { Error } {
+    for i in 0..want.shape()[0] {
+        let row = got.select(0, i.to_i64())?
+        if i == line {
+            if !row.is_nan().all() { return false }
+        } else if !equal_bits(row, want.select(0, i.to_i64())?) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn both_lines_are_nan(got: Complex<f64>, want: Complex<f64>, line: u64) -> bool fails { Error } {
+    only_line_is_nan(got.re.view(), want.re.view(), line)? && only_line_is_nan(got.im.view(), want.im.view(), line)?
+}
+
+priv fn replaced(x: Tensor<f64>, at: u64, value: f64) -> Tensor<f64> {
+    let out = x.view().to_tensor()
+    out.data[at] = value
+    out
+}
+
+test "NaN and infinities make their whole line NaN and no other" {
+    let rng = std.rand.seeded(162)
+    for n in [2u64, 3, 4, 5, 6, 8, 9, 14, 16, 22, 37, 41, 74] {
+        let count = n / 2 + 1
+        let z = random_complex<f64>([5, n], mut rng)?
+        let half = random_complex<f64>([5, count], mut rng)?
+        let real = z.re.view().rfft()?
+        let forward = z.fft()?
+        let inverse = z.ifft()?
+        let back = half.irfft(n)?
+        for j in 0..n {
+            for bad in [std.f64.NAN, std.f64.INFINITY, -std.f64.INFINITY] {
+                // Line 1 is in a group of four, and line 4 is alone.
+                for line in [1u64, 4] {
+                    let x = Complex { re: replaced(z.re, line * n + j, bad), im: z.im.view().to_tensor() }
+                    let y = Complex { re: z.re.view().to_tensor(), im: replaced(z.im, line * n + j, bad) }
+                    assert both_lines_are_nan(x.re.view().rfft()?, real, line)?
+                    assert both_lines_are_nan(x.fft()?, forward, line)?
+                    assert both_lines_are_nan(y.fft()?, forward, line)?
+                    assert both_lines_are_nan(x.ifft()?, inverse, line)?
+                    assert both_lines_are_nan(y.ifft()?, inverse, line)?
+                    if j >= count { continue }
+                    let u = Complex { re: replaced(half.re, line * count + j, bad), im: half.im.view().to_tensor() }
+                    let v = Complex { re: half.re.view().to_tensor(), im: replaced(half.im, line * count + j, bad) }
+                    assert only_line_is_nan(u.irfft(n)?.view(), back.view(), line)?
+                    if j == 0 || 2 * j == n {
+                        // These imaginary parts do not count.
+                        assert equal_bits(v.irfft(n)?.view(), back.view())
+                    } else {
+                        assert only_line_is_nan(v.irfft(n)?.view(), back.view(), line)?
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "finite lines whose sums overflow are not replaced by NaN" {
+    let m = std.f64.MAX
+    let x = Tensor.from_vec<f64>([4], [m, m, 0.0, 0.0])?
+    let z = x.view().rfft()?
+    assert z.re.data[0] == std.f64.INFINITY && z.im.data[0] == 0.0
+    assert z.re.data[1] == m && z.im.data[1] == -m
+    assert z.re.data[2] == 0.0 && z.im.data[2] == 0.0
+    // Imaginary parts that do not count do not spoil such a line either.
+    let nan = std.f64.NAN
+    let four = Complex { re: Tensor.full<f64>([3], m)?, im: Tensor.from_vec<f64>([3], [nan, 0.0, nan])? }
+    assert four.irfft(4)?.data[0] == std.f64.INFINITY
+    let three = Complex { re: Tensor.full<f64>([2], m)?, im: Tensor.from_vec<f64>([2], [nan, 0.0])? }
+    assert three.irfft(3)?.data[0] == std.f64.INFINITY
+    // In f32 only the result overflows.
+    let n = std.f32.MAX
+    let y = Tensor.from_vec<f32>([3], [n, n, n])?.view().rfft()?
+    assert y.re.data[0] == std.f32.INFINITY && y.re.data[1].abs() < 1.0e24f32
+}
+
+test "a line of one value is its own transform" {
+    for x in [2.5f64, -0.0, std.f64.INFINITY, std.f64.NAN] {
+        let one = Tensor.from_vec<f64>([1], [x])?
+        let z = one.view().rfft()?
+        assert equal_bits(z.re.view(), one.view()) && z.im.data == [0.0]
+        assert equal_bits(z.irfft(1)?.view(), one.view())
+        let w = Complex { re: one.view().to_tensor(), im: Tensor.from_vec<f64>([1], [3.0])? }
+        assert equal_bits(w.fft()?.re.view(), one.view()) && w.fft()?.im.data == [3.0]
+        assert equal_bits(w.ifft()?.re.view(), one.view()) && w.ifft()?.im.data == [3.0]
+    }
+}
+
+test "small transforms have their exact values" {
+    let x = Tensor.from_vec<f64>([4], [1.0, 2.0, 3.0, 4.0])?
+    let z = x.view().rfft()?
+    assert z.re.data == [10.0, -2.0, -2.0] && z.im.data == [0.0, 2.0, 0.0]
+    assert z.irfft(4)?.data == [1.0, 2.0, 3.0, 4.0]
+    let full = Complex { re: x, im: Tensor.zeros<f64>([4])? }.fft()?
+    assert full.re.data == [10.0, -2.0, -2.0, -2.0] && full.im.data == [0.0, 2.0, 0.0, -2.0]
+    let back = full.ifft()?
+    assert back.re.data == [1.0, 2.0, 3.0, 4.0] && back.im.data == [0.0, 0.0, 0.0, 0.0]
+    // The five numbers of eight values and of nine values give different signals.
+    let five = Complex { re: Tensor.ones<f64>([5])?, im: Tensor.zeros<f64>([5])? }
+    assert five.irfft(8)?.shape() == [8] && five.irfft(9)?.shape() == [9]
+}
+
+test "transforms refuse empty lines, missing axes and wrong shapes" {
+    let none = Tensor.zeros<f64>([3, 0])?
+    assert (try none.view().rfft()) is .Err(.EmptyInput)
+    let nothing = Complex { re: Tensor.zeros<f64>([0])?, im: Tensor.zeros<f64>([0])? }
+    assert (try nothing.fft()) is .Err(.EmptyInput) && (try nothing.ifft()) is .Err(.EmptyInput)
+    // No lines at all are an empty result.
+    let z = none.view().rfft(0)?
+    assert z.re.shape() == [2, 0] && z.im.shape() == [2, 0]
+    assert z.irfft(3, 0)?.shape() == [3, 0] && z.fft(0)?.im.shape() == [2, 0] && z.ifft(0)?.re.shape() == [2, 0]
+    assert (try z.irfft(0, 0)) is .Err(.EmptyInput)
+    assert (try z.irfft(4, 0)) is .Err(.Length { expected: 3, actual: 2 })
+
+    let one = Tensor.scalar<f64>(1.0)
+    assert (try one.view().rfft()) is .Err(.Axis { axis: -1, rank: 0 })
+    let x = Tensor.ones<f64>([2, 3])?
+    assert (try x.view().rfft(2)) is .Err(.Axis { axis: 2, rank: 2 }) && (try x.view().rfft(-3)) is .Err(.Axis)
+    let tall = Complex { re: Tensor.ones<f64>([2, 3])?, im: Tensor.ones<f64>([2, 4])? }
+    assert (try tall.fft()) is .Err(.Broadcast { axis: 1, left: 3, right: 4 })
+    assert (try tall.irfft(4)) is .Err(.Broadcast)
+    let flat = Complex { re: Tensor.ones<f64>([2, 3])?, im: Tensor.ones<f64>([6])? }
+    assert (try flat.ifft()) is .Err(.Rank { expected: 2, actual: 1 })
+}
+
+test "sizes are checked before any memory is reserved" {
+    let huge: u64 = 1152921504606846975
+    let empty: [f64] = []
+    let v = View.from_slice<f64>([0, huge], empty)?
+    assert v.rfft()?.re.shape() == [0, huge / 2 + 1]
+    let z = Complex { re: Tensor.zeros<f64>([0, huge])?, im: Tensor.zeros<f64>([0, huge])? }
+    assert z.fft()?.re.shape() == [0, huge]
+    let one = [1.0f64]
+    let wide = View.from_slice<f64>([1], one)?.broadcast_to([huge])?
+    assert (try wide.rfft()) is .Err(.ShapeOverflow)
+    let few = Complex { re: Tensor.zeros<f64>([0, 5])?, im: Tensor.zeros<f64>([0, 5])? }
+    assert few.irfft(8)?.shape() == [0, 8]
+    // The largest n there is needs more numbers than the axis has.
+    assert (try few.irfft(std.u64.MAX)) is .Err(.Length)
+    assert (try Tensor.rfftfreq<f64>(std.u64.MAX)) is .Err(.ShapeOverflow)
+    assert (try Tensor.fftfreq<f32>(std.u64.MAX)) is .Err(.ShapeOverflow)
+}
+
+test "frequencies are those of the numbers in a transform" {
+    assert Tensor.rfftfreq<f64>(8, 0.5)?.data == [0.0, 0.25, 0.5, 0.75, 1.0]
+    assert Tensor.rfftfreq<f64>(5)?.data == [0.0, 0.2, 0.4]
+    assert Tensor.fftfreq<f64>(8, 0.5)?.data == [0.0, 0.25, 0.5, 0.75, -1.0, -0.75, -0.5, -0.25]
+    assert Tensor.fftfreq<f32>(5)?.data == [0.0f32, 0.2, 0.4, -0.4, -0.2]
+    assert Tensor.rfftfreq<f64>(1)?.data == [0.0] && Tensor.fftfreq<f64>(1)?.data == [0.0]
+    assert Tensor.rfftfreq<f64>(2)?.data == [0.0, 0.5] && Tensor.fftfreq<f64>(2)?.data == [0.0, -0.5]
+    assert (try Tensor.rfftfreq<f64>(0)) is .Err(.EmptyInput) && (try Tensor.fftfreq<f64>(0)) is .Err(.EmptyInput)
+    for bad in [0.0f64, std.f64.NAN, std.f64.INFINITY] { assert (try Tensor.rfftfreq<f64>(4, bad)) is .Err(.InvalidBounds) }
+    // A wave with three periods in 40 values, one every 0.1 s, has 0.75 Hz.
+    let x = Tensor.linspace<f64>(0.0, 6.0 * std.f64.PI, 40, false)?.view().sin()
+    let z = x.view().rfft()?
+    let top = z.re.view().hypot(z.im.view())?.view().argmax()?
+    assert top == 3 && Tensor.rfftfreq<f64>(40, 0.1)?.data[top] == 0.75
+}

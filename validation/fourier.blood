@@ -1,0 +1,49 @@
+// The Fourier transforms of the arrays that fourier.py sends. Reads NPY files, each preceded by its length as eight
+// little-endian bytes, and writes results the same way.
+namespace validation.fourier
+
+fn put<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, x: hematite.View<T>) fails { hematite.Error } {
+    let bytes = x.to_npy()?
+    out.push_u64_le(bytes.len())
+    out.push_bytes(bytes)
+}
+
+fn put_both<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, z: hematite.Complex<T>) fails { hematite.Error } {
+    put(mut out, z.re.view())?
+    put(mut out, z.im.view())?
+}
+
+fn next(input: [u8], mut at: u64) -> [u8] from { input } {
+    let start = at + 8
+    at = start + std.bytes.load_u64_le(input, at)
+    input[start..at]
+}
+
+// Each case is the axis, the real and the imaginary parts.
+fn answer<T: hematite.Element + Copy + std.Storable>(input: [u8], mut at: u64, mut out: Vec<u8>) fails { hematite.Error } {
+    let axis = hematite.Tensor.from_npy<f64>(next(input, mut at))?.get([0])?.to_i64()
+    let z = hematite.Complex { re: hematite.Tensor.from_npy<T>(next(input, mut at))?, im: hematite.Tensor.from_npy<T>(next(input, mut at))? }
+    let n = z.re.shape()[axis.to_u64()]
+    put_both(mut out, z.re.view().rfft(axis)?)?
+    put_both(mut out, z.fft(axis)?)?
+    put_both(mut out, z.ifft(axis)?)?
+    let half = hematite.Slice { stop: .Some((n / 2 + 1).to_i64()) }
+    let few = hematite.Complex { re: z.re.view().slice(axis, half)?.to_tensor(), im: z.im.view().slice(axis, half)?.to_tensor() }
+    put(mut out, few.irfft(n, axis)?.view())?
+    put(mut out, hematite.Tensor.rfftfreq<T>(n, 0.1)?.view())?
+    put(mut out, hematite.Tensor.fftfreq<T>(n, 0.1)?.view())?
+}
+
+pub fn main() fails { std.sys.IoError, hematite.Error } {
+    provide { std.sys.Host } {
+        let bytes = std.sys.Stdio.read_all_bytes(1024 * 1024 * 1024)?
+        let input: [u8] = bytes.view_of()
+        let out: Vec<u8> = []
+        let at: u64 = 0
+        while at < input.len() {
+            answer<f64>(input, mut at, mut out)?
+            answer<f32>(input, mut at, mut out)?
+        }
+        std.sys.Stdio.write_out(out)?
+    }
+}

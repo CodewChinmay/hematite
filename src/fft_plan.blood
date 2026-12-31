@@ -1,0 +1,258 @@
+namespace hematite
+
+// The smallest prime factor that takes Bluestein's method.
+priv const LONG_PRIME: u64 = 101
+
+// A transform of `size` values by repeated passes. The roots are those of `size * every`, so that a transform of real
+// values can share them.
+priv struct Passes {
+    size: u64
+    every: u64
+    radices: Vec<u64>
+}
+
+// Everything that depends only on the length.
+priv struct Plan {
+    size: u64
+    re: Vec<f64>
+    im: Vec<f64>
+    passes: Passes
+    chirp: Option<Chirp>
+}
+
+// Bluestein's method writes a transform of any length as a convolution, for which a longer, easy length will do.
+priv struct Chirp {
+    // exp(-pi i k² / size)
+    re: Vec<f64>
+    im: Vec<f64>
+    // The transform of the other factor, divided by the length of the passes.
+    filter_re: Vec<f64>
+    filter_im: Vec<f64>
+    root_re: Vec<f64>
+    root_im: Vec<f64>
+}
+
+// Lines side by side: value j of line q is at j * s + q. The second pair of buffers holds the next pass.
+priv struct WorkLines {
+    re: Vec<f64>
+    im: Vec<f64>
+    next_re: Vec<f64>
+    next_im: Vec<f64>
+}
+
+priv fn line_buffers(n: u64) -> WorkLines {
+    WorkLines { re: Vec.filled(n, 0.0f64), im: Vec.filled(n, 0.0f64), next_re: Vec.filled(n, 0.0f64), next_im: Vec.filled(n, 0.0f64) }
+}
+
+// Cosine and sine of pi u / (4 n), for four whole numbers u from 0 to n.
+@inline(always)
+priv fn eighth_turn(u: simd<f64, 4>, high: simd<f64, 4>, low: simd<f64, 4>) -> (simd<f64, 4>, simd<f64, 4>) {
+    let r = u * high
+    // What the product lost, and the part of the step below its last digit.
+    let lo = std.simd.f64x4.fma(u, low, std.simd.f64x4.fma(u, high, std.simd.f64x4.neg(r)))
+    let z = r * r
+    let (p, q) = trig_series(z)
+    let half = wide_constant(-0.5)
+    let s = r + std.simd.f64x4.fma(r * z, p, std.simd.f64x4.fma(half * z, lo, lo))
+    let c = wide_constant(1.0) + std.simd.f64x4.fma(half * r, r, std.simd.f64x4.fma(z * z, q, std.simd.f64x4.neg(r) * lo))
+    (c, s)
+}
+
+// exp(-2 pi i j / n) for j below n. Whole numbers reduce each angle to an eighth of a turn, so long tables are as exact as
+// short ones.
+priv fn roots(n: u64) -> (Vec<f64>, Vec<f64>) {
+    // Room for the rest of a group of four.
+    let re = Vec.filled(n + 4, 0.0f64)
+    let im = Vec.filled(n + 4, 0.0f64)
+    let quarters = 4.0 * n.to_f64()
+    let step = std.f64.PI / quarters
+    let rest = (std.f64.fma(-step, quarters, std.f64.PI) + 1.2246467991473532e-16) / quarters
+    let (high, low) = (wide_constant(step), wide_constant(rest))
+    // The other parts of the circle repeat these values.
+    let count = if n % 4 == 0 { n / 4 + 1 } else { n / 2 + 1 }
+    let i: u64 = 0
+    while i < count {
+        let u: [f64; 4] = [0.0; 4]
+        for k in 0..4u64 {
+            let e = 8 * (i + k)
+            // Mirror at a quarter turn, then at an eighth.
+            if e > 2 * n { e = 4 * n - std.num.min(e, 4 * n) }
+            if e > n { e = 2 * n - e }
+            u[k] = e.to_f64()
+        }
+        let (c, s) = eighth_turn(std.simd.f64x4.from_array(u), high, low)
+        let (a, b) = (c.to_array(), s.to_array())
+        for k in 0..4u64 {
+            let e = 8 * (i + k)
+            let mirrored = e > 2 * n
+            if mirrored { e = 4 * n - std.num.min(e, 4 * n) }
+            let (x, y) = if e > n { (b[k], a[k]) } else { (a[k], b[k]) }
+            if i + k < n {
+                re[i + k] = if mirrored { -x } else { x }
+                im[i + k] = -y
+            }
+        }
+        i += 4
+    }
+    if n % 4 == 0 {
+        let part = n / 4
+        for j in 0..part {
+            let (x, y) = (re[j], im[j])
+            re[part + j] = y
+            im[part + j] = -x
+            re[2 * part + j] = -x
+            im[2 * part + j] = -y
+            re[3 * part + j] = -y
+            im[3 * part + j] = x
+        }
+    } else {
+        for j in 1..(n + 1) / 2 {
+            re[n - j] = re[j]
+            im[n - j] = -im[j]
+        }
+    }
+    re.truncate(n)
+    im.truncate(n)
+    (re, im)
+}
+
+// The passes for a length, or none if it has a large prime factor.
+priv fn factors(size: u64) -> Option<Vec<u64>> {
+    let out: Vec<u64> = []
+    let n = size
+    // Fours come first. They make the first pass of a line, and all later ones then work on whole groups of four.
+    while n % 4 == 0 {
+        out.push(4)
+        n /= 4
+    }
+    if n % 2 == 0 { out.push(2); n /= 2 }
+    let r: u64 = 3
+    while n > 1 && r < LONG_PRIME {
+        while n % r == 0 {
+            out.push(r)
+            n /= r
+        }
+        r += 2
+    }
+    if n == 1 { .Some(out) } else { .None }
+}
+
+// The shortest length of the form 2^a, 3 * 2^a, 5 * 2^a, 9 * 2^a or 15 * 2^a that holds `least` values.
+priv fn easy_length(least: u64) -> u64 {
+    let best: u64 = 1 << 63
+    for odd in [1u64, 3, 5, 9, 15] {
+        let n = odd * 4
+        while n < least { n *= 2 }
+        best = std.num.min(best, n)
+    }
+    best
+}
+
+// The number of values that the buffers need for each line.
+priv fn line_length(size: u64) -> u64 {
+    if factors(size) is .Some(_) { size } else { easy_length(2 * size - 1) }
+}
+
+// A plan for complex lines of `size` values, with the roots of size * every.
+priv fn plan(size: u64, every: u64) -> Plan {
+    if factors(size) is .Some(radices) {
+        let (re, im) = roots(size * every)
+        return Plan { size, re, im, passes: Passes { size, every, radices }, chirp: .None }
+    }
+    // Also the roots that a transform of 2 * size real values needs.
+    let (re, im) = roots(2 * size)
+    let long = easy_length(2 * size - 1)
+    let radices = factors(long) ?? []
+    let passes = Passes { size: long, every: 1, radices }
+    let chirp_re = Vec.with_capacity<f64>(size)
+    let chirp_im = Vec.with_capacity<f64>(size)
+    // k² modulo 2 size, from one square to the next, so that nothing overflows.
+    let square: u64 = 0
+    for k in 0..size {
+        chirp_re.push(re[square])
+        chirp_im.push(im[square])
+        square += 2 * k + 1
+        if square >= 2 * size { square -= 2 * size }
+    }
+    let (root_re, root_im) = roots(long)
+    let w = line_buffers(long)
+    let scale = 1.0 / long.to_f64()
+    for k in 0..size {
+        w.re[k] = chirp_re[k] * scale
+        w.im[k] = -chirp_im[k] * scale
+        if k > 0 {
+            w.re[long - k] = w.re[k]
+            w.im[long - k] = w.im[k]
+        }
+    }
+    run_passes(passes, root_re, root_im, mut w, 1, false)
+    let chirp = Chirp { re: chirp_re, im: chirp_im, filter_re: w.re, filter_im: w.im, root_re, root_im }
+    Plan { size, re, im, passes, chirp: .Some(chirp) }
+}
+
+// Transform `s` lines. The inverse without its division is the same with the real and imaginary parts exchanged.
+priv fn run_passes(p: Passes, re: [f64], im: [f64], mut w: WorkLines, s: u64, inverse: bool) {
+    let done = s
+    let left = p.size
+    for r in p.radices {
+        left /= r
+        let pass = Pass { r, s: done, m: left, step: done / s * p.every }
+        if inverse {
+            fft_pass(pass, re, im, w.im, w.re, mut w.next_im, mut w.next_re)
+        } else {
+            fft_pass(pass, re, im, w.re, w.im, mut w.next_re, mut w.next_im)
+        }
+        std.mem.swap(mut w.re, mut w.next_re)
+        std.mem.swap(mut w.im, mut w.next_im)
+        done *= r
+    }
+}
+
+// Multiply value k of every line by number k of a list, or by its conjugate.
+priv fn turn_lines(mut re: [f64], mut im: [f64], s: u64, by_re: [f64], by_im: [f64]) {
+    if s == 1 {
+        let k: u64 = 0
+        while by_re.len() - k >= 4 {
+            let a = pair_mul(pair_read<Lane4>(re, im, k), pair_read<Lane4>(by_re, by_im, k))
+            Lane.write(a.re, mut re, k)
+            Lane.write(a.im, mut im, k)
+            k += 4
+        }
+        while k < by_re.len() {
+            let a = pair_mul(pair_read<Lane1>(re, im, k), pair_read<Lane1>(by_re, by_im, k))
+            re[k] = a.re.v
+            im[k] = a.im.v
+            k += 1
+        }
+        return
+    }
+    for k in 0..by_re.len() {
+        let w = Pair { re: Lane.all<Lane4>(by_re[k]), im: Lane.all<Lane4>(by_im[k]) }
+        let q: u64 = 0
+        while q < s {
+            let a = pair_mul(pair_read<Lane4>(re, im, k * s + q), w)
+            Lane.write(a.re, mut re, k * s + q)
+            Lane.write(a.im, mut im, k * s + q)
+            q += 4
+        }
+    }
+}
+
+// Transform `s` lines, one or a multiple of four, in place. The inverse isn't divided by the length.
+priv fn transform(p: Plan, mut w: WorkLines, s: u64, inverse: bool) {
+    let .Some(c) = p.chirp else {
+        run_passes(p.passes, p.re, p.im, mut w, s, inverse)
+        return
+    }
+    if inverse { std.mem.swap(mut w.re, mut w.im) }
+    turn_lines(mut w.re, mut w.im, s, c.re, c.im)
+    for i in p.size * s..p.passes.size * s {
+        w.re[i] = 0.0
+        w.im[i] = 0.0
+    }
+    run_passes(p.passes, c.root_re, c.root_im, mut w, s, false)
+    turn_lines(mut w.re, mut w.im, s, c.filter_re, c.filter_im)
+    run_passes(p.passes, c.root_re, c.root_im, mut w, s, true)
+    turn_lines(mut w.re, mut w.im, s, c.re, c.im)
+    if inverse { std.mem.swap(mut w.re, mut w.im) }
+}
