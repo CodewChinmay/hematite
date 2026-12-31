@@ -5,6 +5,8 @@
 **Added**
 
 - `log_softmax` and `cross_entropy` for arrays and graphs. Both are safe for large scores.
+- `conv2d` for arrays and graphs: two-dimensional convolution with a stride and padding, and gradients for the images and the filters.
+- `hematite.Error` has a new variant, `WindowSize`, for a filter that does not fit in its image.
 - `Graph.relu`, with slope zero at zero.
 - `GradientDescent`, with optional momentum, and `Adam`. One optimizer updates all weights of a model in place, with the same steps as
   `torch.optim`. A refused step, such as one with a NaN gradient, changes nothing.

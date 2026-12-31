@@ -147,6 +147,30 @@ let loss = scores.cross_entropy([2, 0, -1])?
 - Classes are column positions and may be negative, as in `take`. One outside the columns returns `.Index`.
 - `cross_entropy` returns `.Rank` for anything but a matrix, `.Length` for a wrong number of classes and `.EmptyReduction` for no rows.
 
+## Images
+
+`x.conv2d(filters, stride, padding)?` slides filters over a batch of images. `stride` is 1 and `padding` is 0 unless you give them.
+
+```blood
+let y = x.view().conv2d(filters.view(), padding: 1)?
+```
+
+| Array | Shape |
+|---|---|
+| images | `[batch, channels, height, width]` |
+| filters | `[outputs, channels, rows, columns]` |
+| result | `[batch, outputs, down, across]`, with `down = (height + 2 * padding - rows) / stride + 1` rounded down, and the same for `across` |
+
+- Filters are not flipped, as in PyTorch. There is no bias. Add one of shape `[outputs, 1, 1]` to the result.
+- One `stride` and one `padding` count for both axes. Padding is zeros on all four sides. They take part in the sums, so zero padding
+  times an infinite weight is NaN.
+- When the stride leaves pixels over at the bottom or the right, they are not used.
+- Any view works. An empty batch gives an empty result.
+- It needs a `blas` provider, like a matrix product. The patches of one image at a time are copied into a matrix, which takes
+  `channels * rows * columns * down * across` elements of memory.
+- `.Rank`: an array without four axes. `.Contraction`: different numbers of channels. `.ZeroStep`: a zero stride.
+  `.WindowSize`: a filter without rows or columns, or larger than the padded image. `.ShapeOverflow`: a result, padding or patch matrix that is too large.
+
 ## Masks and selection
 
 `x.compare(op, y)?` broadcasts two views and returns a `hematite.Mask`.
@@ -311,6 +335,9 @@ higher derivatives.
 of each element and zero. Its slope is zero at zero, and an element it switches off has gradient zero, even behind an infinite
 or NaN slope. A NaN stays NaN and passes its slope through.
 
+`conv2d(x, filters, stride, padding)` gives the same bits and errors as the array method, and has gradients for the images and the
+filters. A pixel that no place uses has gradient zero, even behind an infinite or NaN slope. The gradient holds no copy of the patches.
+
 `reshape(x, shape)`, `permute(x, order)`, `transpose(x)`, `broadcast_to(x, shape)`, `slice(x, axis, s)` and
 `take(x, axis, positions)` work like the array methods, and `concatenate(nodes, axis)` and `stack(nodes, axis)` like the
 functions. They return the same errors. Each one copies its result, so a strided input is never a problem.
@@ -473,12 +500,13 @@ A project that also uses its `linalg` package directly must pick the same versio
 | `.Length` | Expected and actual element counts for a shape, or numbers of weights or gradients for an optimizer |
 | `.Rank` | Number of indices, minimum matrix rank or target broadcast rank |
 | `.Axis`, `.Index` | Signed axis or coordinate outside its domain |
-| `.Permutation`, `.ZeroStep` | Repeated, missing or invalid axis, or a zero slice step |
+| `.Permutation`, `.ZeroStep` | Repeated, missing or invalid axis, a zero slice step, or a zero stride in `conv2d` |
 | `.NonContiguous` | A reshape would require an element copy |
 | `.Broadcast` | Incompatible extents and their aligned output axis |
 | `.OutputShape` | Incorrect reused destination, even when element counts match, or a weight or gradient whose shape the optimizer does not expect |
 | `.EmptyReduction` | At least one empty group lacks an identity, or `cross_entropy` got no rows |
-| `.Contraction` | Unequal inner matrix dimensions |
+| `.Contraction` | Unequal inner matrix dimensions, or images and filters with different numbers of channels |
+| `.WindowSize` | A filter without rows or columns, or larger than the padded image, with the image axis and both sizes |
 | `.MaskShape` | A mask whose shape differs from the view it selects from |
 | `.NotSquare`, `.RightSide` | A matrix that must be square, or a right-hand side with the wrong number of rows |
 | `.NotFinite` | NaN or infinity given to a solver, in the input or loss of `check_gradient`, or in a gradient given to an optimizer |

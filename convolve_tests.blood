@@ -332,6 +332,13 @@ priv fn conv_hidden<T: Element + Copy + std.Storable>() needs { blas.Blas } fail
     assert conv_equal(g.value(some)?, conv_grid<T>([1, 2, 1, 4], [0.0, 0.0, 0.25, 0.5, 0.0, 0.0, 0.75, 1.0])?.view())
     let twice = g.gradient(g.sum(some)?, [k])?[0]
     assert conv_equal(g.value(twice)?, conv_grid<T>([1, 2, 1, 4], [0.0, 0.0, -0.03125, -0.0625, 0.0, 0.0, -0.09375, -0.125])?.view())
+    // With several images and outputs, only the first place of the second output of the second image is kept.
+    let q = g.input(conv_grid<T>([2, 1, 1, 3], [0.0, 0.0, 0.0, 4.0, 4.0, 0.0])?.view())
+    let many = g.conv2d(g.sqrt(q)?, g.input(conv_grid<T>([2, 1, 1, 2], [1.0, 1.0, 2.0, 3.0])?.view()))?
+    let single = Mask.from_vec([2, 2, 1, 2], [false, false, false, false, false, false, true, false])?
+    let chosen = g.where(single, many, g.input(Tensor.zeros<T>([1, 1, 1, 1])?.view()))?
+    let few = g.gradient(g.sum(chosen)?, [q])?[0]
+    assert conv_equal(g.value(few)?, conv_grid<T>([2, 1, 1, 3], [0.0, 0.0, 0.0, 0.5, 0.75, 0.0])?.view())
     // An infinite pixel or weight does not reach a slope through a place that the choice leaves out.
     let far = g.input(conv_grid<T>([1, 1, 1, 4], [inf, 1.0, 2.0, 3.0])?.view())
     let steep = g.input(conv_grid<T>([2, 1, 1, 2], [1.0, 1.0, inf, nan])?.view())

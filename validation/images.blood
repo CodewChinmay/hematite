@@ -1,0 +1,71 @@
+// Convolutions with their slopes and second derivatives, for images.py to check. Writes NPY arrays, each preceded by its
+// length as eight little-endian bytes.
+namespace validation.images
+
+fn put<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, x: hematite.View<T>) fails { hematite.Error } {
+    let bytes = x.to_npy()?
+    out.push_u64_le(bytes.len())
+    out.push_bytes(bytes)
+}
+
+fn draw<T: hematite.Element + Copy + std.Storable>(shape: [u64], whole: bool, mut rng: std.rand.Rng) -> hematite.Tensor<T> fails { hematite.Error } {
+    if !whole { return hematite.Tensor.normal<T>(shape, mut rng)? }
+    let size: u64 = 1
+    for d in shape { size *= d }
+    let xs = Vec.with_capacity<T>(size)
+    for _ in 0..size { xs.push(hematite.Element.narrow<T>(rng.below(17).to_f64() - 8.0)) }
+    hematite.Tensor.from_vec<T>(shape, xs)?
+}
+
+// The inputs x and f, the values y, weights w for y, the slopes of sum(w y) for x and f, weights u and v for those slopes,
+// then the slopes of sum(u dx) for f and w, and the slopes of sum(v df) for x and w.
+fn probe<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, x: [u64], f: [u64], stride: u64, padding: u64, whole: bool, mut rng: std.rand.Rng) needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let plan = [stride.to_f64(), padding.to_f64(), if whole { 1.0 } else { 0.0 }]
+    put(mut out, hematite.View.from_slice<f64>([3], plan)?)?
+    let images = draw<T>(x, whole, mut rng)?
+    let filters = draw<T>(f, whole, mut rng)?
+    let y = images.view().conv2d(filters.view(), stride, padding)?
+    let g = hematite.Graph.new<T>()
+    let a = g.input(images.view())
+    let b = g.input(filters.view())
+    let w = g.input(draw<T>(y.shape(), whole, mut rng)?.view())
+    let slopes = g.gradient(g.sum(g.mul(g.conv2d(a, b, stride, padding)?, w)?)?, [a, b])?
+    let u = g.input(draw<T>(x, whole, mut rng)?.view())
+    let v = g.input(draw<T>(f, whole, mut rng)?.view())
+    let first = g.gradient(g.sum(g.mul(slopes[0], u)?)?, [b, w])?
+    let second = g.gradient(g.sum(g.mul(slopes[1], v)?)?, [a, w])?
+    put(mut out, images.view())?
+    put(mut out, filters.view())?
+    put(mut out, y.view())?
+    for n in [w, slopes[0], slopes[1], u, v, first[0], first[1], second[0], second[1]] { put(mut out, g.value(n)?)? }
+}
+
+pub fn main() fails { std.sys.IoError, hematite.Error, blas.Error } {
+    provide { std.sys.Host, hematite.Portable } {
+        let rng = std.rand.seeded(20261231)
+        let out: Vec<u8> = []
+        for round in 0..150 {
+            let rows = rng.below(4) + 1
+            let cols = rng.below(4) + 1
+            let channels = rng.below(4) + 1
+            // Every tenth filter is as large as its image.
+            let exact = round % 10 == 0
+            let height = rows + (if exact { 0 } else { rng.below(12) })
+            let width = cols + (if exact { 0 } else { rng.below(12) })
+            let x = [rng.below(5), channels, height, width]
+            let f = [rng.below(6) + 1, channels, rows, cols]
+            let stride = rng.below(4) + 1
+            let padding = rng.below(3)
+            probe<f64>(mut out, x, f, stride, padding, round % 2 == 0, mut rng)?
+            probe<f32>(mut out, x, f, stride, padding, round % 2 == 0, mut rng)?
+        }
+        // The sizes that are timed, and a second layer.
+        for whole in [true, false] {
+            probe<f64>(mut out, [32, 1, 28, 28], [16, 1, 3, 3], 1, 0, whole, mut rng)?
+            probe<f32>(mut out, [32, 1, 28, 28], [16, 1, 3, 3], 1, 0, whole, mut rng)?
+            probe<f64>(mut out, [8, 16, 26, 26], [16, 16, 3, 3], 2, 1, whole, mut rng)?
+            probe<f32>(mut out, [8, 16, 26, 26], [16, 16, 3, 3], 2, 1, whole, mut rng)?
+        }
+        std.sys.Stdio.write_out(out)?
+    }
+}

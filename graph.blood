@@ -669,7 +669,7 @@ priv fn pull_convolution<T: Element + Copy + std.Storable>(mut g: Graph<T>, part
         // Padding is zeros that take part, unless the images are a slope with a support of their own.
         let live = Parts { images: images.view(), filters: filters.view(), outputs: outputs.view(), edge: if parts[0].support is .Some(_) { 0.0 } else { 1.0 } }
         if inner {
-            let reached = above_zero(convolve(w, part, live, .None)?.view())?
+            let reached = if part is .Images && parts[1].support is .None { touched(w, outputs)? } else { above_zero(convolve(w, part, live, .None)?.view()) }
             for hit in reached.data { if Element.wide<T>(hit) == 0.0 { support = .Some(reached); break } }
         }
         convolve(w, part, part_values(g, parts)?, if finite { .None } else { .Some(live) })?
@@ -680,6 +680,21 @@ priv fn pull_convolution<T: Element + Copy + std.Storable>(mut g: Graph<T>, part
     pass_selected(mut g, to, record(mut g, result, .Convolve { makes: part, parts, stride, padding }), next, mut slopes)?
 }
 
+// The pixels that a selected output depends on, when no filter was left out. All channels of a pixel and all outputs
+// of a place are then alike, so one of each is enough.
+priv fn touched<T: Element + Copy + std.Storable>(w: Window, outputs: Tensor<T>) -> Tensor<T> needs { blas.Blas } fails { Error, blas.Error } {
+    let one = Element.narrow<T>(1.0)
+    let marks = Tensor.zeros<T>([w.images, 1, w.down, w.across])?
+    let size = w.down * w.across
+    for i in 0..outputs.data.len() {
+        if Element.wide<T>(outputs.data[i]) > 0.0 { marks.data[i / (w.outputs * size) * size + i % size] = one }
+    }
+    let filter = Tensor.full<T>([1, 1, w.rows, w.cols], one)?
+    let thin = window([w.images, 1, w.height, w.width], filter.dims, w.stride, w.padding)?
+    let hits = convolve(thin, .Images, Parts { images: marks.view(), filters: filter.view(), outputs: marks.view(), edge: 0.0 }, .None)?
+    above_zero(hits.view()).view().broadcast_to([w.images, w.channels, w.height, w.width])?.to_tensor()
+}
+
 priv fn part_values<T: Element + Copy + std.Storable>(g: Graph<T>, parts: [Slope; 3]) -> Parts<T> fails { Error } {
     Parts { images: g.value(parts[0].value)?, filters: g.value(parts[1].value)?, outputs: g.value(parts[2].value)?, edge: 0.0 }
 }
@@ -687,14 +702,17 @@ priv fn part_values<T: Element + Copy + std.Storable>(g: Graph<T>, parts: [Slope
 // One where a slope is selected and zero elsewhere.
 priv fn marks_of<T: Element + Copy + std.Storable>(g: Graph<T>, s: Slope) -> Tensor<T> fails { Error } {
     let .Some(n) = s.support else { return g.value(s.value)?.ones_like() }
-    above_zero(g.value(n)?)?
+    above_zero(g.value(n)?)
 }
 
-// One for each positive element and zero for the others.
-priv fn above_zero<T: Element + Copy + std.Storable>(x: View<T>) -> Tensor<T> fails { Error } {
-    let zero = Tensor.scalar<T>(Element.narrow<T>(0.0))
-    let one = Tensor.scalar<T>(Element.narrow<T>(1.0))
-    x.compare(.Gt, zero.view())?.where(one.view(), zero.view())?
+// One for each positive element of a dense array and zero for the others. `compare` and `where` do the same, but they
+// find the place of every element from its number.
+priv fn above_zero<T: Element + Copy + std.Storable>(x: View<T>) -> Tensor<T> {
+    let zero = Element.narrow<T>(0.0)
+    let one = Element.narrow<T>(1.0)
+    let data = Vec.with_capacity<T>(x.len())
+    for v in x.data { data.push(if Element.wide<T>(v) > 0.0 { one } else { zero }) }
+    Tensor { data, dims: x.shape().to_vec() }
 }
 
 priv fn pull_math<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, s: Node, a: Node, op: MathOp, support: Option<Node>, mut slopes: Vec<Option<Slope>>) fails { Error } {
