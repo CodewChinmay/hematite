@@ -1,0 +1,85 @@
+namespace hematite
+
+/// The element where a gradient and finite differences disagree most, from `check_gradient`.
+pub struct GradientCheck {
+    /// The difference between the two slopes, relative to their size. Infinite when a slope is infinite or NaN.
+    error: f64
+    /// The position of that element in the input, with one number per axis.
+    index: Vec<u64>
+    /// The slope that `Graph.gradient` gives there.
+    gradient: f64
+    /// The slope measured by moving that element, on the side that disagrees more.
+    measured: f64
+}
+
+/// Compare the gradient of your own function `f` at `x` with finite differences, one element at a time. `f` gets an empty
+/// graph and the node of `x`, and must return one value. Compare `error` with a limit: 1e-4 suits f64, and 5e-2 suits f32.
+pub fn check_gradient<T: Element + Copy + std.Storable>(x: View<T>, f: |mut Graph<T>, Node| -> Node fails E) -> GradientCheck needs { blas.Blas } fails { Error, blas.Error, E } {
+    if x.is_empty() { fail .EmptyInput }
+    let g = Graph.new<T>()
+    let n = g.input(x)
+    let loss = f(mut g, n)?
+    let slopes = g.gradient(loss, [n])?
+    compare_slopes(x, g.value(slopes[0])?, f)?
+}
+
+// `slopes` holds the gradient at `x`. Tests pass wrong ones.
+priv fn compare_slopes<T: Element + Copy + std.Storable>(x: View<T>, slopes: View<T>, f: |mut Graph<T>, Node| -> Node fails E) -> GradientCheck fails { Error, E } {
+    let point = x.to_tensor()
+    let start = loss_at(f, point)?
+    if !dense_finite(point.view()) || !start.is_finite() { fail .NotFinite }
+    let part = Element.precision<T>().cbrt()
+    let worst = GradientCheck { error: -1.0, index: [], gradient: 0.0, measured: 0.0 }
+    for i in 0..point.len() {
+        let size = Element.wide<T>(point.data[i]).abs().max(1.0)
+        let gradient = Element.wide<T>(flat(slopes, i))
+        // Rounding and curvature leave errors of this size times `part` in a measured slope, so smaller slopes count as zero.
+        let least = part * start.abs().max(1.0) / size
+        // Each side is measured alone. At a kink the sides differ, so no gradient can agree with both.
+        for step in [part * size, -part * size] {
+            let measured = side_slope(f, mut point, i, start, step)?
+            let error = (gradient - measured).abs() / gradient.abs().max(measured.abs()).max(least)
+            if !error.is_finite() { error = std.f64.INFINITY }
+            if error > worst.error { worst = GradientCheck { error, index: position(point.shape(), i), gradient, measured } }
+        }
+    }
+    worst
+}
+
+// The slope on one side of element i, from the loss at one and two steps. The two together cancel the curvature.
+priv fn side_slope<T: Element + Copy + std.Storable>(f: |mut Graph<T>, Node| -> Node fails E, mut point: Tensor<T>, i: u64, start: f64, step: f64) -> f64 fails { Error, E } {
+    let old = flat(point.view(), i)
+    let near = Element.narrow<T>(Element.wide<T>(old) + step)
+    let far = Element.narrow<T>(Element.wide<T>(old) + 2.0 * step)
+    point.data[i] = near
+    let first = loss_at(f, point)?
+    point.data[i] = far
+    let second = loss_at(f, point)?
+    point.data[i] = old
+    // Divide by the steps that were really taken, after rounding.
+    let a = Element.wide<T>(near) - Element.wide<T>(old)
+    let b = Element.wide<T>(far) - Element.wide<T>(old)
+    let short = (first - start) / a
+    let long = (second - start) / b
+    short + (short - long) * (a / (b - a))
+}
+
+priv fn loss_at<T: Element + Copy + std.Storable>(f: |mut Graph<T>, Node| -> Node fails E, x: Tensor<T>) -> f64 fails { Error, E } {
+    let g = Graph.new<T>()
+    let n = g.input(x.view())
+    let y = f(mut g, n)?
+    let loss = g.value(y)?
+    if loss.len() != 1 { fail .NotOneValue { size: loss.len() } }
+    Element.wide<T>(loss.data[0])
+}
+
+priv fn position(shape: [u64], i: u64) -> Vec<u64> {
+    let out = shape.to_vec()
+    let rest = i
+    for k in 0..shape.len() {
+        let axis = shape.len() - 1 - k
+        out[axis] = rest % shape[axis]
+        rest /= shape[axis]
+    }
+    out
+}

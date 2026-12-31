@@ -1,0 +1,429 @@
+namespace hematite
+
+priv fn constant<T: Element + Copy + std.Storable>(mut g: Graph<T>, shape: [u64], xs: [f64]) -> Node fails { Error } {
+    g.input(View.from_slice<f64>(shape, xs)?.convert<f64, T>().view())
+}
+
+// One value from every element, each with its own weight, so that a rule which mixes up elements cannot pass.
+priv fn total<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node) -> Node fails { Error } {
+    let shape = g.value(y)?.shape().to_vec()
+    let weights: Vec<f64> = []
+    for i in 0..g.value(y)?.len() { weights.push(1.0 + 0.37 * (i % 7).to_f64()) }
+    let w = constant(mut g, shape, weights)?
+    g.sum(g.mul(y, w)?)?
+}
+
+// Functions of an input of shape [2, 3] with values from 0.5 to 1.5, a few for each family of rules.
+priv fn arithmetic<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: Node, way: u64) -> Node fails { Error } {
+    let row = constant(mut g, [3], [0.5, -2.0, 1.5])?
+    let stack = constant(mut g, [2, 1, 1], [0.7, -1.2])?
+    match way {
+        0 => g.add(g.mul(x, x)?, row)?,
+        1 => g.sub(stack, g.mul(x, g.mul(x, stack)?)?)?,
+        2 => g.div(row, x)?,
+        3 => g.mul(g.reshape(x, [6, 1])?, g.reshape(x, [1, 6])?)?,
+        4 => g.div(x, g.sub(stack, g.mul(g.neg(x)?, constant(mut g, [], [3.0])?)?)?)?,
+        _ => g.pow(x, Element.narrow<T>(-1.5))?,
+    }
+}
+
+priv fn math<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: Node, way: u64) -> Node fails { Error } {
+    match way {
+        0 => g.exp(x)?,
+        1 => g.expm1(x)?,
+        2 => g.log(x)?,
+        3 => g.log1p(x)?,
+        4 => g.sqrt(x)?,
+        5 => g.sin(x)?,
+        6 => g.cos(x)?,
+        7 => g.tan(g.mul(x, constant(mut g, [], [0.5])?)?)?,
+        _ => g.abs(g.sub(constant(mut g, [3], [0.2, 2.0, 0.1])?, g.mul(x, x)?)?)?,
+    }
+}
+
+priv fn choice<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: Node, way: u64) -> Node fails { Error } {
+    let mask = Mask.from_vec([2, 1, 3], [true, false, true, false, false, true])?
+    match way {
+        0 => g.where(mask, g.mul(x, x)?, g.exp(x)?)?,
+        1 => g.clip(g.pow(x, Element.narrow<T>(3.0))?, Element.narrow<T>(0.9), Element.narrow<T>(2.0))?,
+        _ => g.where(mask, g.sum(g.mul(x, x)?)?, x)?,
+    }
+}
+
+priv fn reduction<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: Node, way: u64) -> Node fails { Error } {
+    let y = g.mul(x, x)?
+    match way {
+        0 => g.sum(y)?,
+        1 => g.reduce(y, .Mean)?,
+        2 => g.reduce(y, .Max)?,
+        3 => g.reduce_axis(y, 0, .Sum)?,
+        4 => g.reduce_axis(y, 1, .Mean, .Keep)?,
+        5 => g.reduce_axis(y, 1, .Min)?,
+        _ => g.reduce_axis(y, 0, .Max)?,
+    }
+}
+
+priv fn shape<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: Node, way: u64) -> Node fails { Error } {
+    let y = g.mul(x, x)?
+    match way {
+        0 => g.reshape(y, [3, 2])?,
+        1 => g.permute(y, [1, 0])?,
+        2 => g.transpose(y)?,
+        3 => g.broadcast_to(y, [2, 2, 3])?,
+        4 => g.slice(y, 1, Slice { step: -2 })?,
+        5 => g.take(y, 1, [2, 0, 2])?,
+        6 => g.concatenate([y, x, y], 0)?,
+        _ => g.stack([x, y], 1)?,
+    }
+}
+
+priv fn product_case<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: Node, way: u64) -> Node needs { blas.Blas } fails { Error, blas.Error } {
+    match way {
+        0 => g.matmul(x, g.transpose(x)?)?,
+        1 => g.matmul(x, constant(mut g, [3], [1.0, -0.5, 2.0])?)?,
+        2 => g.matmul(constant(mut g, [2], [0.3, -1.0])?, x)?,
+        _ => g.matmul(constant(mut g, [2, 1, 2], [1.0, 0.5, -1.0, 2.0])?, x)?,
+    }
+}
+
+// x xᵀ plus a diagonal is positive definite.
+priv fn linear<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: Node, way: u64) -> Node needs { blas.Blas } fails { Error, blas.Error } {
+    let a = g.add(g.matmul(x, g.transpose(x)?)?, constant(mut g, [2, 2], [2.0, 0.0, 0.0, 2.0])?)?
+    match way {
+        0 => g.solve(a, constant(mut g, [2], [1.0, -2.0])?)?,
+        1 => g.solve(a, x)?,
+        2 => g.cholesky(a)?,
+        _ => g.solve(g.cholesky(a)?, x)?,
+    }
+}
+
+// The largest errors of the first and second derivatives of f, at `x`.
+priv fn worst_errors<T: Element + Copy + std.Storable>(x: View<T>, cases: u64, f: |mut Graph<T>, Node, u64| -> Node fails E) -> (f64, f64) needs { blas.Blas } fails { Error, blas.Error, E } {
+    let worst: [f64; 2] = [0.0, 0.0]
+    for i in 0..2 * cases {
+        let report = check_gradient(x, |mut g, n| {
+            let y = f(mut g, n, i / 2)?
+            let loss = total(mut g, y)?
+            if i % 2 == 1 {
+                // The gradient of a sum of slopes is a second derivative.
+                let slopes = g.gradient(loss, [n])?
+                loss = total(mut g, slopes[0])?
+            }
+            loss
+        })?
+        worst[i % 2] = worst[i % 2].max(report.error)
+    }
+    (worst[0], worst[1])
+}
+
+// Each family at random points in f64, and at one point in f32 where no kink is within its larger steps.
+priv fn check_family(cases: u64, f: |mut Graph<f64>, Node, u64| -> Node fails E) needs { blas.Blas } fails { Error, blas.Error, E } {
+    let rng = std.rand.seeded(20)
+    for _ in 0..4 {
+        let (first, second) = worst_errors(near_one([2, 3], mut rng)?.view(), cases, f)?
+        assert first < 1.0e-7
+        assert second < 1.0e-6
+    }
+}
+
+priv fn spaced() -> Tensor<f32> fails { Error } { Tensor.from_vec<f32>([2, 3], [0.6, 1.3, 0.8, 1.1, 0.7, 1.5])? }
+
+test "the checker accepts first and second derivatives of arithmetic with broadcasting" {
+    provide { Portable } {
+        check_family(6, |mut g, x, way| arithmetic(mut g, x, way)?)?
+        let (first, second) = worst_errors(spaced()?.view(), 6, |mut g, x, way| arithmetic(mut g, x, way)?)?
+        assert first < 0.02
+        assert second < 0.02
+    }
+}
+
+test "the checker accepts first and second derivatives of math functions" {
+    provide { Portable } {
+        check_family(9, |mut g, x, way| math(mut g, x, way)?)?
+        let (first, second) = worst_errors(spaced()?.view(), 9, |mut g, x, way| math(mut g, x, way)?)?
+        assert first < 0.02
+        assert second < 0.02
+    }
+}
+
+test "the checker accepts first and second derivatives of choices" {
+    provide { Portable } {
+        check_family(3, |mut g, x, way| choice(mut g, x, way)?)?
+        let (first, second) = worst_errors(spaced()?.view(), 3, |mut g, x, way| choice(mut g, x, way)?)?
+        assert first < 0.02
+        assert second < 0.02
+    }
+}
+
+test "the checker accepts first and second derivatives of reductions" {
+    provide { Portable } {
+        check_family(7, |mut g, x, way| reduction(mut g, x, way)?)?
+        let (first, second) = worst_errors(spaced()?.view(), 7, |mut g, x, way| reduction(mut g, x, way)?)?
+        assert first < 0.02
+        assert second < 0.02
+    }
+}
+
+test "the checker accepts first and second derivatives of shape operations" {
+    provide { Portable } {
+        check_family(8, |mut g, x, way| shape(mut g, x, way)?)?
+        let (first, second) = worst_errors(spaced()?.view(), 8, |mut g, x, way| shape(mut g, x, way)?)?
+        assert first < 0.02
+        assert second < 0.02
+    }
+}
+
+test "the checker accepts first and second derivatives of products" {
+    provide { Portable } {
+        check_family(4, |mut g, x, way| product_case(mut g, x, way)?)?
+        let (first, second) = worst_errors(spaced()?.view(), 4, |mut g, x, way| product_case(mut g, x, way)?)?
+        assert first < 0.02
+        assert second < 0.02
+    }
+}
+
+test "the checker accepts first and second derivatives of solve and cholesky" {
+    provide { Portable } {
+        check_family(4, |mut g, x, way| linear(mut g, x, way)?)?
+        let (first, second) = worst_errors(spaced()?.view(), 4, |mut g, x, way| linear(mut g, x, way)?)?
+        assert first < 0.02
+        assert second < 0.02
+    }
+}
+
+// The error for a gradient that is changed on purpose before the comparison.
+priv fn error_of<T: Element + Copy + std.Storable>(x: View<T>, f: |mut Graph<T>, Node| -> Node fails E, change: |View<T>| -> Tensor<T> fails E) -> f64 needs { blas.Blas } fails { Error, blas.Error, E } {
+    let g = Graph.new<T>()
+    let n = g.input(x)
+    let loss = f(mut g, n)?
+    let slopes = g.gradient(loss, [n])?
+    let changed = change(g.value(slopes[0])?)?
+    compare_slopes(x, changed.view(), f)?.error
+}
+
+priv fn wrong_gradients<T: Element + Copy + std.Storable>(x: View<T>, cases: u64, limit: f64, f: |mut Graph<T>, Node, u64| -> Node fails E) needs { blas.Blas } fails { Error, blas.Error, E } {
+    for way in 0..cases {
+        for factor in [1.0f64, -1.0, 2.0, 0.5, 0.0] {
+            let error = error_of(x, |mut g, n| { let y = f(mut g, n, way)?
+                total(mut g, y)? }, |s| s.mul(Tensor.scalar<T>(Element.narrow<T>(factor)).view())?)?
+            assert (error < limit) == (factor == 1.0)
+        }
+    }
+}
+
+test "a wrong sign and a missing factor are caught for each family" {
+    provide { Portable } {
+        let x = spaced()?
+        let y = x.view().convert<f32, f64>()
+        wrong_gradients(x.view(), 6, 0.05, |mut g, n, way| arithmetic(mut g, n, way)?)?
+        wrong_gradients(y.view(), 6, 1.0e-4, |mut g, n, way| arithmetic(mut g, n, way)?)?
+        wrong_gradients(x.view(), 9, 0.05, |mut g, n, way| math(mut g, n, way)?)?
+        wrong_gradients(y.view(), 9, 1.0e-4, |mut g, n, way| math(mut g, n, way)?)?
+        wrong_gradients(x.view(), 3, 0.05, |mut g, n, way| choice(mut g, n, way)?)?
+        wrong_gradients(y.view(), 3, 1.0e-4, |mut g, n, way| choice(mut g, n, way)?)?
+        wrong_gradients(x.view(), 7, 0.05, |mut g, n, way| reduction(mut g, n, way)?)?
+        wrong_gradients(y.view(), 7, 1.0e-4, |mut g, n, way| reduction(mut g, n, way)?)?
+        wrong_gradients(x.view(), 8, 0.05, |mut g, n, way| shape(mut g, n, way)?)?
+        wrong_gradients(y.view(), 8, 1.0e-4, |mut g, n, way| shape(mut g, n, way)?)?
+        wrong_gradients(x.view(), 4, 0.05, |mut g, n, way| product_case(mut g, n, way)?)?
+        wrong_gradients(y.view(), 4, 1.0e-4, |mut g, n, way| product_case(mut g, n, way)?)?
+        wrong_gradients(x.view(), 4, 0.05, |mut g, n, way| linear(mut g, n, way)?)?
+        wrong_gradients(y.view(), 4, 1.0e-4, |mut g, n, way| linear(mut g, n, way)?)?
+    }
+}
+
+test "a missing sum over a broadcast axis is caught" {
+    provide { Portable } {
+        let x = Tensor.from_vec<f64>([1, 3], [1.0, 2.0, -3.0])?
+        let scale = Tensor.from_vec<f64>([2, 1], [2.0, 5.0])?
+        let right = check_gradient(x.view(), |mut g, n| g.sum(g.mul(n, g.input(scale.view()))?)?)?
+        assert right.error < 1.0e-8
+        // The rule without its sum would return only the first row of the slopes.
+        let first = x.view().full_like(2.0)
+        let wrong = compare_slopes(x.view(), first.view(), |mut g, n| g.sum(g.mul(n, g.input(scale.view()))?)?)?
+        assert (wrong.error - 5.0 / 7.0).abs() < 1.0e-6
+        assert wrong.gradient == 2.0
+        assert (wrong.measured - 7.0).abs() < 1.0e-6
+    }
+}
+
+test "the report names the worst element of a strided input" {
+    provide { Portable } {
+        let x = Tensor.from_vec<f64>([2, 3], [1.0, 2.0, 3.0, 4.0, 5.0, 6.0])?
+        let slopes = Tensor.full<f64>([3, 2], 1.0)?
+        slopes.set([2, 0], 1.5)?
+        slopes.set([1, 1], 1.1)?
+        let turned = x.view().transpose()?
+        let r = compare_slopes(turned, slopes.view(), |mut g, n| g.sum(n)?)?
+        assert r.index == [2, 0]
+        assert r.gradient == 1.5
+        assert (r.measured - 1.0).abs() < 1.0e-9
+        assert (r.error - 1.0 / 3.0).abs() < 1.0e-9
+        assert x.as_slice() == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+        // Of equal errors, the first is reported.
+        let zeros = Tensor.zeros<f64>([3, 2])?
+        let first = compare_slopes(turned, zeros.view(), |mut g, n| g.sum(g.mul(n, g.input(Tensor.scalar<f64>(0.0).view()))?)?)?
+        assert first.error == 0.0
+        assert first.index == [0, 0]
+    }
+}
+
+test "small and large gradients are judged by their own size" {
+    provide { Portable } {
+        let x = Tensor.from_vec<f64>([3], [1.0, 1.0e6, -1.0e-3])?
+        for scale in [1.0e-5f64, 1.0, 1.0e9] {
+            let by = Tensor.scalar<f64>(scale)
+            let r = check_gradient(x.view(), |mut g, n| g.sum(g.mul(g.sin(g.div(n, g.input(View.from_slice<f64>([3], [1.0, 1.0e6, 1.0])?))?)?, g.input(by.view()))?)?)?
+            assert r.error < 1.0e-4
+            for factor in [-1.0f64, 0.5, 1.01] {
+                let e = error_of(x.view(), |mut g, n| g.sum(g.mul(n, g.input(by.view()))?)?, |s| s.mul(Tensor.scalar<f64>(factor).view())?)?
+                assert e > 5.0e-3
+            }
+        }
+        // At a minimum both slopes are zero, up to rounding.
+        for shift in [0.0f64, 1.0, 1000.0] {
+            let zero = Tensor.zeros<f64>([2])?
+            let r = check_gradient(zero.view(), |mut g, n| g.add(g.sum(g.mul(n, n)?)?, g.input(Tensor.scalar<f64>(shift).view()))?)?
+            assert r.error < 1.0e-4
+            let single = Tensor.zeros<f32>([2])?
+            let q = check_gradient(single.view(), |mut g, n| g.add(g.sum(g.mul(n, n)?)?, g.input(Tensor.scalar<f32>(shift.to_f32()).view()))?)?
+            assert q.error < 0.05
+        }
+    }
+}
+
+test "a measured slope uses the step that was really taken" {
+    provide { Portable } {
+        // Near 1.7 the f32 steps are rounded by up to 1e-5 of their length.
+        let x = Tensor.from_vec<f32>([2], [1.7, -0.3])?
+        let r = check_gradient(x.view(), |mut g, n| g.reduce_axis(g.take(n, 0, [0])?, 0, .Sum)?)?
+        assert r.error < 1.0e-9
+    }
+}
+
+test "kinks and jumps never pass" {
+    provide { Portable } {
+        for at in [0.0f64, -0.0] {
+            let x = Tensor.from_vec<f64>([2], [1.0, at])?
+            let r = check_gradient(x.view(), |mut g, n| g.sum(g.abs(n)?)?)?
+            assert r.error == 1.0
+            assert r.index == [1]
+            assert r.gradient == 0.0
+        }
+        let same = Tensor.ones<f64>([2])?
+        let tied = check_gradient(same.view(), |mut g, n| g.reduce(n, .Max)?)?
+        assert tied.error > 0.4
+        let bound = check_gradient(same.view(), |mut g, n| g.sum(g.clip(n, 0.0, 1.0)?)?)?
+        assert bound.error > 0.4
+        let single = Tensor.zeros<f32>([])?
+        let small = check_gradient(single.view(), |mut g, n| g.abs(n)?)?
+        assert small.error == 1.0
+        // The user's function picks its mask from the value, so its loss jumps.
+        let jump = check_gradient(same.view(), |mut g, n| {
+            let one = Tensor.scalar<f64>(1.0)
+            let above = g.value(n)?.compare(.Gt, one.view())?
+            g.sum(g.where(above, g.neg(n)?, n)?)?
+        })?
+        assert jump.error > 0.4
+    }
+}
+
+test "infinite and NaN slopes give an infinite error where they are" {
+    provide { Portable } {
+        let x = Tensor.from_vec<f64>([2], [4.0, 0.0])?
+        let r = check_gradient(x.view(), |mut g, n| g.sum(g.sqrt(n)?)?)?
+        assert r.error == std.f64.INFINITY
+        assert r.index == [1]
+        assert r.gradient == std.f64.INFINITY
+        // The loss is finite here, but not on the left of zero.
+        let power = check_gradient(x.view(), |mut g, n| g.sum(g.pow(n, 1.5)?)?)?
+        assert power.error == std.f64.INFINITY
+        for bad in [std.f64.NAN, std.f64.INFINITY, -std.f64.INFINITY] {
+            let slopes = Tensor.from_vec<f64>([2], [1.0, bad])?
+            let wrong = compare_slopes(x.view(), slopes.view(), |mut g, n| g.sum(n)?)?
+            assert wrong.error == std.f64.INFINITY
+            assert wrong.index == [1]
+        }
+        let huge = Tensor.full<f64>([1], 1.7976931348623157e308)?
+        let over = check_gradient(huge.view(), |mut g, n| g.sum(n)?)?
+        assert over.error == std.f64.INFINITY
+    }
+}
+
+priv fn refused(x: View<f64>, way: u64) -> str needs { blas.Blas } fails { Error, blas.Error } {
+    try {
+        check_gradient(x, |mut g, n| match way {
+            0 => g.mul(n, n)?,
+            1 => g.slice(n, 0, Slice { stop: .Some(0) })?,
+            2 => g.sum(g.log(g.neg(n)?)?)?,
+            3 => g.sum(g.reshape(n, [7])?)?,
+            4 => g.sum(g.take(n, 0, [0])?)?,
+            5 => g.sum(g.cholesky(n)?)?,
+            6 => g.sum(g.matmul(n, g.input(Tensor.ones<f64>([5])?.view()))?)?,
+            // One value at the point itself, and two after a step to the right.
+            7 => if g.value(n)?.get([0])? > 1.0 { n } else { g.sum(n)? },
+            _ => g.sum(n)?,
+        })?
+        "nothing"
+    } catch {
+        Error.NotOneValue { size } => if size == 2 { "two values" } else if size == 0 { "no value" } else { "other" },
+        Error.NotFinite => "not finite",
+        Error.Length => "length",
+        Error.EmptyInput => "empty",
+        Error.NotPositiveDefinite => "not positive definite",
+        Error.Contraction => "contraction",
+        _ => ?,
+    }
+}
+
+test "the checker refuses what it cannot judge with typed errors" {
+    provide { Portable } {
+        let x = Tensor.ones<f64>([2])?
+        assert refused(x.view(), 0)? == "two values"
+        assert refused(x.view(), 1)? == "no value"
+        assert refused(x.view(), 2)? == "not finite"
+        assert refused(x.view(), 3)? == "length"
+        assert refused(x.view(), 7)? == "two values"
+        assert refused(x.view(), 6)? == "contraction"
+        for bad in [std.f64.NAN, std.f64.INFINITY] {
+            // The function ignores the bad element, so its loss is finite.
+            let y = Tensor.from_vec<f64>([2], [1.0, bad])?
+            assert refused(y.view(), 4)? == "not finite"
+        }
+        assert refused(Tensor.zeros<f64>([0, 2])?.view(), 8)? == "empty"
+        // The matrix is positive definite, but not after one step to the left.
+        let edge = Tensor.full<f64>([1, 1], 1.0e-9)?
+        assert refused(edge.view(), 5)? == "not positive definite"
+    }
+}
+
+test "one value is enough, for a loss of any rank" {
+    provide { Portable } {
+        let x = Tensor.scalar<f64>(3.0)
+        let r = check_gradient(x.view(), |mut g, n| g.mul(n, n)?)?
+        assert r.error < 1.0e-8
+        assert r.index == []
+        assert r.gradient == 6.0
+        let y = Tensor.full<f32>([1, 1], 3.0)?
+        let s = check_gradient(y.view(), |mut g, n| g.mul(n, n)?)?
+        assert s.error < 1.0e-2
+        assert s.index == [0, 0]
+    }
+}
+
+test "each input of a model can be checked on its own" {
+    provide { Portable } {
+        let inputs = Tensor.from_vec<f64>([3, 2], [1.0, 2.0, 0.5, -1.0, 3.0, 0.2])?
+        let weights = Tensor.from_vec<f64>([2], [0.3, -0.7])?
+        let bias = Tensor.scalar<f64>(0.1)
+        let w = check_gradient(weights.view(), |mut g, n| squares(mut g, inputs.view(), n, g.input(bias.view()))?)?
+        assert w.error < 1.0e-8
+        let b = check_gradient(bias.view(), |mut g, n| squares(mut g, inputs.view(), g.input(weights.view()), n)?)?
+        assert b.error < 1.0e-8
+    }
+}
+
+priv fn squares(mut g: Graph<f64>, inputs: View<f64>, w: Node, b: Node) -> Node needs { blas.Blas } fails { Error, blas.Error } {
+    let y = g.add(g.matmul(g.input(inputs), w)?, b)?
+    g.reduce(g.mul(y, y)?, .Mean)?
+}
