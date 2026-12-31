@@ -142,7 +142,8 @@ priv fn single_rows<T: Element + Copy + std.Storable>(v: View<T>, s: Sixteen, fi
 }
 
 // The same for up to 32 rows of f64, where a step can leave the range. An overflow stays infinite or turns into NaN, so
-// the end shows it. An underflow can hide, so the smallest size is kept. Such a group is multiplied again with every
+// the end shows it. An underflow can hide, so the smallest size is kept. The smallest normal number itself counts as an
+// underflow, because a product just below it can round up to it. Such a group is multiplied again with every
 // factor split, and the powers of two go to `total`.
 priv fn double_rows<T: Element + Copy + std.Storable>(v: View<T>, s: Sixteen, first: u64, mut out: Products, mut total: [i64; 16]) -> u64 {
     let one = std.simd.f64x4.splat(1.0)
@@ -159,7 +160,7 @@ priv fn double_rows<T: Element + Copy + std.Storable>(v: View<T>, s: Sixteen, fi
         }
     }
     for k in 0..4 {
-        let fine = ((least[k] >= normal) & (q[k] - q[k] == zero)) | (out.small[k] == zero)
+        let fine = ((least[k] > normal) & (q[k] - q[k] == zero)) | (out.small[k] == zero)
         let from = out.p[k].to_array()
         out.p[k] = q[k]
         if std.simd.boolx4.all(fine) { continue }

@@ -1,0 +1,59 @@
+// Time random orders, picks and distributions, for draws.py. Each row gives the job, element bytes and the median ns per call.
+namespace benchmarks.draws
+
+@inline(never)
+fn draw<T: hematite.Element + Copy + std.Storable>(job: u64, n: u64, mut rng: std.rand.Rng) -> f64 fails { hematite.Error } {
+    let out = match job {
+        0 => hematite.Tensor.integers<T>([n], 0, 100, mut rng)?,
+        1 => hematite.Tensor.exponential<T>([n], 2.0, mut rng)?,
+        2 => hematite.Tensor.gamma<T>([n], 0.5, 2.0, mut rng)?,
+        3 => hematite.Tensor.gamma<T>([n], 2.5, 2.0, mut rng)?,
+        4 => hematite.Tensor.poisson<T>([n], 3.0, mut rng)?,
+        5 => hematite.Tensor.poisson<T>([n], 100.0, mut rng)?,
+        6 => hematite.Tensor.binomial<T>([n], 20, 0.3, mut rng)?,
+        _ => hematite.Tensor.binomial<T>([n], 1000, 0.4, mut rng)?,
+    }
+    hematite.Element.wide<T>(out.as_slice()[n / 2])
+}
+
+@inline(never)
+fn pick(job: u64, n: u64, few: hematite.View<f64>, many: hematite.View<f64>, mut rng: std.rand.Rng) -> i64 fails { hematite.Error } {
+    let out = match job {
+        8 => hematite.permutation(n, mut rng)?,
+        9 => hematite.choice(n, n, .Allow, mut rng)?,
+        10 => hematite.choice(n, 1000, .Never, mut rng)?,
+        11 => hematite.choice(n, n / 2, .Never, mut rng)?,
+        12 => hematite.weighted_choice(few, n, .Allow, mut rng)?,
+        13 => hematite.weighted_choice(many, n, .Allow, mut rng)?,
+        14 => hematite.weighted_choice(many, 1000, .Never, mut rng)?,
+        _ => hematite.weighted_choice(many, n / 10, .Never, mut rng)?,
+    }
+    out[out.len() / 2]
+}
+
+pub fn main() fails { std.sys.IoError, hematite.Error } {
+    provide { std.sys.Host } {
+        let rng = std.rand.seeded(164)
+        let n: u64 = 1000000
+        let few = hematite.Tensor.uniform<f64>([1000], mut rng)?
+        let many = hematite.Tensor.uniform<f64>([n], mut rng)?
+        for bytes in [8u64, 4] {
+            for job in 0..(if bytes == 8 { 16u64 } else { 8 }) {
+                let times: Vec<u64> = []
+                for _ in 0..25 {
+                    let start = std.perf.now_ns()
+                    if job >= 8 {
+                        let _ = pick(job, n, few.view(), many.view(), mut rng)?.black_box()
+                    } else if bytes == 8 {
+                        let _ = draw<f64>(job, n, mut rng)?.black_box()
+                    } else {
+                        let _ = draw<f32>(job, n, mut rng)?.black_box()
+                    }
+                    times.push(std.perf.now_ns() - start)
+                }
+                times.sort()
+                std.sys.Stdio.write_out("$job $bytes ${times[12]}\n")?
+            }
+        }
+    }
+}

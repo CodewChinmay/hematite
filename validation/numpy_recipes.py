@@ -124,6 +124,14 @@ def operators():
         "np.any(n, axis=0)": np.any(n, axis=0),
         "np.all(n, axis=0)": np.all(n, axis=0),
         "np.count_nonzero(n, axis=0)": np.count_nonzero(n, axis=0),
+        "np.random.permutation(a)": np.random.permutation(a),
+        "np.random.choice(x, 5)": np.random.choice(x, 5),
+        "np.random.choice(x, 5, p=y / y.sum())": np.random.choice(x, 5, p=y / y.sum()),
+        "np.random.randint(0, 9, (2, 3))": np.random.randint(0, 9, (2, 3)),
+        "np.random.exponential(2., (2, 3))": np.random.exponential(2., (2, 3)),
+        "np.random.gamma(3., 2., (2, 3))": np.random.gamma(3., 2., (2, 3)),
+        "np.random.poisson(4., (2, 3))": np.random.poisson(4., (2, 3)),
+        "np.random.binomial(9, 0.5, (2, 3))": np.random.binomial(9, 0.5, (2, 3)),
         "np.fft.rfft(a).real": np.fft.rfft(a).real,
         "np.fft.irfft(np.fft.rfft(a), 2)": np.fft.irfft(np.fft.rfft(a), 2),
         "np.fft.fft(a + 1j * b).imag": np.fft.fft(a + 1j * b).imag,
@@ -190,7 +198,7 @@ def assertions(name, expected):
             return [f"assert (got - {number(expected)}).abs() < 1.0e-11"]
         return [f"assert got == {str(expected).lower()}"]
     checks = [f"assert got.shape() == {list(expected.shape)}"]
-    if name.startswith("random."):
+    if name.startswith(("random.", "np.random.")):
         checks.append(f"assert got.view().is_finite().all() == {str(np.isfinite(expected).all()).lower()}")
     elif expected.dtype == bool or "count" in name:
         checks.append(f"assert got.as_slice() == {str(expected.ravel().tolist()).lower()}")

@@ -91,7 +91,8 @@ for p in positions {
 }
 ```
 
-For rows of a tensor, use `x.view().take(0, positions)?` with `i64` positions. Keep some data out of training, here
+For rows of a tensor, use `x.view().take(0, positions)?` with `i64` positions. To see every row once in each round,
+cut a random order into batches, as in [the cookbook](COOKBOOK.md#shuffled-batches). Keep some data out of training, here
 the last tenth of the text, to measure the model.
 
 ## Use dropout only while training
@@ -162,6 +163,8 @@ for i in 0..chances.len() {
 // Rounding can leave a tiny rest.
 chances.view().argmax()?.to_i64()
 ```
+
+`hematite.weighted_choice(chances.view(), 1, .Allow, mut rng)?` draws one in a single call.
 
 ## Try a change that is not released yet
 
