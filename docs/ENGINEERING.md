@@ -1103,6 +1103,9 @@ inputs each in [-745, -708], [-708, -1], [-1, 1], [1, 708] and [708, 710]
 differed from Blood by at most one step. The largest error in 50,000 samples
 against 80-digit Decimal was 0.80113961 ulp. Count overflow separately by
 classification. This is a measurement, not an exhaustive proof.
+An independent review tried 591,072 more inputs. The largest error it found was
+0.857 ulp in f64 and 0.500 ulp in f32.
+Equal scores in `log_softmax` can now have a gradient of 2.2e-16 instead of 0.
 Tests failed separately for a reversed ln(2) sign, multiplying q by itself
 instead of r, loading every block at zero, zeroing exceptional results and
 calling the old scalar function in the tail. Each fault was removed.
@@ -1186,3 +1189,14 @@ other workloads, and is reported only if it is above the limit again.
 - **Security.** The job runs on `pull_request` with a read-only token and no secrets. It finds the base as the first parent of the merge commit, so no text
   from the pull request reaches a shell. No pull request from a fork has tried it yet.
 - `direct` is left out because it calls BLAS without Hematite.
+
+## 2026-12-31 · v0.5.0 pages
+
+- **Why.** A coding agent with only the public pages built a working text model. Yet the README, `llms.txt` and the skill still said that Hematite has no
+  layers and no optimizers, and the skill did not name `Adam`, `conv2d`, `layer_norm`, `dropout` or safetensors. The agent found them by luck.
+- **The header of the skill was not valid YAML.** Its description held a colon and was not quoted, so a strict parser refused the file. It is now quoted.
+- **Tested snippets.** The gradient snippets in the README and the skill were marked as text, and nothing compiled them. Both pages now show
+  [one complete program](../examples/xor.blood) instead. `make examples` compares both pages with the source and runs it, and `make consumer` runs it as a dependent project.
+- **Public functions.** `blood map` lists 22 new functions and no changed or removed signature since v0.4.0.
+- **Old programs.** Ten v0.4.0 example programs compile without edits. Eight give the same output and weights, bit for bit. The decay fit changes in the last digit of its RMSE
+  and the Gaussian process fit around the 15th digit, both through `exp`.

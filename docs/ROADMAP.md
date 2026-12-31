@@ -1,7 +1,7 @@
 # Roadmap to v1.0
 
-Hematite aims to be the numerical foundation of Blood: what NumPy is to Python today, and in time what
-PyTorch is. This page says what each release is for, when we aim to ship it, how we will know it is
+Hematite aims to be the numerical foundation of Blood: NumPy-style arrays, with automatic differentiation
+and neural network training. This page says what each release is for, when we aim to ship it, how we will know it is
 done, and [where you can help](#who-does-what).
 
 ## Timeline
@@ -12,15 +12,15 @@ done, and [where you can help](#who-does-what).
 | **v0.2** | Scientific computing: math, masks, statistics, random numbers, NumPy files | Released | |
 | **v0.3** | Everyday arrays: `f32`, indexing, fast portable products, linear algebra | Released | |
 | **v0.4** | Automatic differentiation | Released | |
-| **v0.5** | Neural networks | Mid-January 2027 | A small convolutional network trains, saves, loads and predicts, all in Blood |
-| **v0.6** | Speed and memory | End of January 2027 | No everyday operation takes more than twice NumPy's time on the same machine, except where we document why |
+| **v0.5** | Neural networks | Released | |
+| **v0.6** | Speed and memory ([partly done](#v06-speed-and-memory)) | End of January 2027 | No everyday operation takes more than twice NumPy's time on the same machine, except where we document why |
 | **v0.7** | More kinds of data | February 2027 | The 100 most used NumPy functions each have an equivalent, or a written reason why not |
 | **v0.8** | GPU and other backends | March 2027, if Blood allows | The v0.5 network trains on a GPU by changing one line |
 | **v0.9** | Freeze and harden | April 2027 | Every public name has been reviewed, and four weeks pass without a breaking change |
 | **v1.0** | Stable | Not before May 2027 | At least three independent projects have used it through two releases |
 
-These are targets, not promises. A release ships when it meets its criteria, even if that is late. The first three
-releases were all published on 30 December 2026, and v0.4 on 31 December. Later ones will be slower: they are larger, and v1.0 depends on
+These are targets, not promises. A release ships when it meets its criteria, even if that is late. The first four
+releases were published on 30 and 31 December 2026, and v0.5 came before its target of mid-January. Later ones will be slower: they are larger, and v1.0 depends on
 other people using the library. Progress is on the [milestones](https://github.com/desboisGIT/hematite/milestones).
 
 ## What would make it hard to skip
@@ -46,23 +46,34 @@ Write a calculation once and get its exact gradient, in `f32` or `f64`.
 - The exact criteria are in [the v0.4 contract](ACCEPTANCE-v0.4.md).
 
 [bloodspark](https://github.com/gl00mt1t4n/bloodspark), [hemera](https://github.com/aahmed-se/hemera) and
-[blood-torch](https://github.com/tribaxat/blood-torch) already train neural networks in Blood. Look at them if that is
-what you need today. Hematite's part is gradients for general arrays, statistics and linear algebra, in both element types.
+[blood-torch](https://github.com/tribaxat/blood-torch) also train neural networks in Blood. Look at them too if that is
+what you need. Hematite's part is gradients for general arrays, statistics and linear algebra, in both element types.
 
 ### v0.5 Neural networks
 
+Train small and medium networks on the CPU. [The guide](TRAINING.md) shows how.
+
 - Layers: dense, convolution, pooling, layer normalization, dropout and embedding.
-- Losses, weight initialization, and the SGD, momentum and Adam optimizers.
+- A cross-entropy loss, and the gradient descent, momentum and Adam optimizers.
 - Saving and loading weights as safetensors, so that they move to and from Python.
-- Published accuracy and training time, compared with the same network in PyTorch.
+- [Published accuracy and training time](../examples/images/README.md#five-seeds-on-apple-m4), compared with the same network in PyTorch. The accuracy
+  is the same, 93.83% on average over five seeds. PyTorch was faster, with 227 ms against 262 ms ([raw results](../benchmarks/results/apple-m4-images.json)).
+- Not included: batch normalization, and recurrent and attention layers.
 - The exact criteria are in [the v0.5 contract](ACCEPTANCE-v0.5.md).
 
 ### v0.6 Speed and memory
 
+Already done, and part of v0.5:
+
+- A SIMD `exp` with a stated error limit.
+- Arithmetic that updates an array in place, with `Tensor.apply`.
+- [Slowdowns shown in the pull request](../benchmarks/README.md#speed-of-a-pull-request) that causes them.
+
+Still to do:
+
 - Products and large reductions on several threads, chosen by the program and never by surprise.
-- SIMD versions of `exp`, `log`, `sin`, `cos` and `tan` with stated error limits.
-- Arithmetic that writes into existing arrays, and fewer allocations for small ones.
-- A benchmark history, so that a slowdown shows up in the pull request that causes it.
+- SIMD versions of `log`, `sin`, `cos` and `tan` with stated error limits.
+- Fewer allocations for small arrays.
 
 ### v0.7 More kinds of data
 

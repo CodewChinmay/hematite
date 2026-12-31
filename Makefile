@@ -51,12 +51,16 @@ build:
 	mkdir -p build
 
 examples: | build
-	awk '/^```blood$$/{code=1; next} /^```$$/{code=0} code' README.md | diff -u examples/main.blood -
-	awk '/^```blood$$/{code=1; next} /^```$$/{code=0} code' skills/hematite/SKILL.md | sed 's/^namespace demo$$/namespace examples.predict/' | diff -u examples/predict.blood -
+	awk '/^```blood$$/{code=1; next} /^```$$/{code=0} code' README.md > build/readme.blood
+	cat examples/main.blood examples/xor.blood | diff -u - build/readme.blood
+	awk '/^```blood$$/{code=1; next} /^```$$/{code=0} code' skills/hematite/SKILL.md > build/skill.blood
+	cat examples/predict.blood examples/xor.blood | sed 's/^namespace examples[.].*/namespace demo/' | diff -u - build/skill.blood
 	blood build --frozen examples.predict.main -o build/predict
 	./build/predict
 	blood build --frozen examples.main -o build/center
 	./build/center
+	blood build --frozen examples.xor.main -o build/xor
+	./build/xor
 	blood build --frozen examples.views.main -o build/views
 	./build/views
 	blood build --frozen examples.nearest.main -o build/nearest
@@ -120,9 +124,10 @@ consumer:
 	sed 's/namespace examples/namespace consumer/' "$$root/examples/main.blood" > main.blood; \
 	blood run --release; \
 	blood pkg add csv; \
-	for app in table sensors decay heat views regression gaussian; do \
+	for app in xor table sensors decay heat views regression gaussian; do \
 		sed 's/examples[.]/consumer./g' "$$root/examples/$$app.blood" > "$$app.blood"; \
 	done; \
+	blood run --release consumer.xor.main; \
 	blood run --release consumer.views.main; \
 	blood run --release consumer.sensors.main < "$$root/examples/data/sensors.csv"; \
 	blood run --release consumer.decay.main < "$$root/examples/data/decay.csv"; \

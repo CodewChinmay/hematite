@@ -24,6 +24,16 @@ python3 benchmarks/pull_request.py --base origin/main --head HEAD
 
 This compares commits, so commit your work first. [The log](../docs/ENGINEERING.md) has the measurements behind the limit.
 
+## v0.5.0
+
+Measured on an Apple M4 on 2026-12-31, one thread.
+
+**A convolutional network against PyTorch.** Training took 262 ms in Blood and 227 ms in PyTorch, at the median of five seeds, so PyTorch was faster.
+Both read 93.83% of the unseen digits on average ([raw samples](results/apple-m4-images.json), [method](../examples/images/README.md#five-seeds-on-apple-m4)).
+
+**Updates in place.** Training the dense digit reader with `Tensor.apply` takes 0.96 of the time without it, in the median pair
+([raw samples](results/apple-m4-in-place.json)).
+
 ## v0.4.0
 
 Measured on an Apple M4 on 2026-12-31 at [1dea289](https://github.com/desboisGIT/hematite/commit/1dea289a2377ddbe9d8ae6bd2406b2ba3bbd4c39), one thread.

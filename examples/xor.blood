@@ -1,0 +1,38 @@
+namespace examples.xor
+
+/// Two scores for each row of x, from one hidden layer.
+fn scores(mut g: hematite.Graph<f32>, w: [hematite.Node], x: hematite.View<f32>) -> hematite.Node needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let hidden = g.relu(g.add(g.matmul(g.input(x), w[0])?, w[1])?)?
+    g.add(g.matmul(hidden, w[2])?, w[3])?
+}
+
+pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError } {
+    provide { std.sys.Host, hematite.Portable } {
+        let x = hematite.Tensor.from_vec<f32>([4, 2], [0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0])?
+        let classes: Vec<i64> = [0, 1, 1, 0]
+        let rng = std.rand.seeded(1)
+        let weights: Vec<hematite.NamedTensor<f32>> = [
+            hematite.NamedTensor { name: "hidden", value: hematite.Tensor.normal<f32>([2, 16], mut rng)? }
+            hematite.NamedTensor { name: "hidden_bias", value: hematite.Tensor.zeros<f32>([16])? }
+            hematite.NamedTensor { name: "output", value: hematite.Tensor.normal<f32>([16, 2], mut rng)? }
+            hematite.NamedTensor { name: "output_bias", value: hematite.Tensor.zeros<f32>([2])? }
+        ]
+        let adam = hematite.Adam.new(weights, 0.01)?
+        for _ in 0..500 {
+            let g = hematite.Graph.new<f32>()
+            let w = g.inputs(weights)
+            let y = scores(mut g, w, x.view())?
+            let loss = g.cross_entropy(y, classes)?
+            let slopes = g.gradient(loss, w)?
+            adam.step(mut weights, g.values(slopes)?)?
+        }
+
+        // Predict with the trained weights.
+        let g = hematite.Graph.new<f32>()
+        let w = g.inputs(weights)
+        let y = scores(mut g, w, x.view())?
+        let best = g.value(y)?.argmax_axis(1)?
+        assert best.as_slice() == [0, 1, 1, 0]
+        std.sys.Stdio.write_out("Predicted classes: ${best.as_slice().to_vec()}\n")?
+    }
+}
