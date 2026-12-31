@@ -1,14 +1,10 @@
 {
-  "commit": "f559b3e7b7890daee8070f5ba28d37a275d399aa",
+  "commit": "cb0a9188edd6d5a847ef1d9cca48e0547e2c4912",
   "tracked_changes": false,
   "cpu": "Apple M4",
   "system": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
   "cores": 10,
-  "blood": {
-    "mean_accuracy": 0.9383333333333334,
-    "median_ns": 850646417,
-    "median_peak_rss_bytes": 10960896
-  },
+  "blood_version": "blood 0.0.28 (#43475fb3, store vintage #b6a0044a)",
   "build": [
     [
       "blood",
@@ -31,11 +27,7 @@
   ],
   "clang": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
   "python": "3.15.2",
-  "torch": {
-    "mean_accuracy": 0.9383333333333334,
-    "median_ns": 225474375,
-    "median_peak_rss_bytes": 347357184
-  },
+  "torch_version": "2.16.0",
   "numpy": "2.6.0",
   "safetensors": "0.8.0",
   "threads": {
@@ -71,27 +63,27 @@
         "torch"
       ],
       "blood": {
-        "nanoseconds": 853237042,
+        "nanoseconds": 262043916,
         "correct": 336,
         "total": 360,
-        "peak_rss_bytes": 10960896,
+        "peak_rss_bytes": 11255808,
         "accuracy": 0.9333333333333333,
         "load_before": [
-          4.52783203125,
-          4.2294921875,
-          3.6591796875
+          3.71484375,
+          4.33642578125,
+          4.2841796875
         ]
       },
       "torch": {
-        "nanoseconds": 225474375,
+        "nanoseconds": 227338292,
         "correct": 336,
         "total": 360,
-        "peak_rss_bytes": 347406336,
+        "peak_rss_bytes": 347504640,
         "accuracy": 0.9333333333333333,
         "load_before": [
-          4.52783203125,
-          4.2294921875,
-          3.6591796875
+          3.71484375,
+          4.33642578125,
+          4.2841796875
         ]
       },
       "identical_scores": true
@@ -110,27 +102,27 @@
         "blood"
       ],
       "torch": {
-        "nanoseconds": 225632708,
+        "nanoseconds": 226531375,
         "correct": 337,
         "total": 360,
-        "peak_rss_bytes": 347357184,
+        "peak_rss_bytes": 347111424,
         "accuracy": 0.9361111111111111,
         "load_before": [
-          4.52783203125,
-          4.2294921875,
-          3.6591796875
+          3.71484375,
+          4.33642578125,
+          4.2841796875
         ]
       },
       "blood": {
-        "nanoseconds": 850646417,
+        "nanoseconds": 263333292,
         "correct": 337,
         "total": 360,
         "peak_rss_bytes": 10960896,
         "accuracy": 0.9361111111111111,
         "load_before": [
-          4.52783203125,
-          4.2294921875,
-          3.6591796875
+          3.5771484375,
+          4.29736328125,
+          4.2705078125
         ]
       },
       "identical_scores": true
@@ -149,27 +141,27 @@
         "torch"
       ],
       "blood": {
-        "nanoseconds": 859738792,
+        "nanoseconds": 262146292,
         "correct": 338,
         "total": 360,
         "peak_rss_bytes": 10960896,
         "accuracy": 0.9388888888888889,
         "load_before": [
-          4.4853515625,
-          4.2255859375,
-          3.6611328125
+          3.5771484375,
+          4.29736328125,
+          4.2705078125
         ]
       },
       "torch": {
-        "nanoseconds": 225202833,
+        "nanoseconds": 227447792,
         "correct": 338,
         "total": 360,
-        "peak_rss_bytes": 347013120,
+        "peak_rss_bytes": 347504640,
         "accuracy": 0.9388888888888889,
         "load_before": [
-          4.4853515625,
-          4.2255859375,
-          3.6611328125
+          3.5771484375,
+          4.29736328125,
+          4.2705078125
         ]
       },
       "identical_scores": true
@@ -188,27 +180,27 @@
         "blood"
       ],
       "torch": {
-        "nanoseconds": 226459292,
+        "nanoseconds": 226478333,
         "correct": 341,
         "total": 360,
-        "peak_rss_bytes": 347095040,
+        "peak_rss_bytes": 347357184,
         "accuracy": 0.9472222222222222,
         "load_before": [
-          4.4853515625,
-          4.2255859375,
-          3.6611328125
+          3.5771484375,
+          4.29736328125,
+          4.2705078125
         ]
       },
       "blood": {
-        "nanoseconds": 849932792,
+        "nanoseconds": 259054042,
         "correct": 341,
         "total": 360,
         "peak_rss_bytes": 10960896,
         "accuracy": 0.9472222222222222,
         "load_before": [
-          4.4853515625,
-          4.2255859375,
-          3.6611328125
+          3.5771484375,
+          4.29736328125,
+          4.2705078125
         ]
       },
       "identical_scores": true
@@ -227,32 +219,40 @@
         "torch"
       ],
       "blood": {
-        "nanoseconds": 849704875,
+        "nanoseconds": 263625667,
         "correct": 337,
         "total": 360,
-        "peak_rss_bytes": 10960896,
+        "peak_rss_bytes": 10977280,
         "accuracy": 0.9361111111111111,
         "load_before": [
-          4.4853515625,
-          4.2255859375,
-          3.6611328125
+          3.5771484375,
+          4.29736328125,
+          4.2705078125
         ]
       },
       "torch": {
-        "nanoseconds": 225394334,
+        "nanoseconds": 228686375,
         "correct": 337,
         "total": 360,
-        "peak_rss_bytes": 347439104,
+        "peak_rss_bytes": 347078656,
         "accuracy": 0.9361111111111111,
         "load_before": [
-          4.3662109375,
-          4.205078125,
-          3.6572265625
+          3.37060546875,
+          4.2421875,
+          4.2509765625
         ]
       },
       "identical_scores": true
     }
   ],
-  "blood_version": "blood 0.0.28 (#43475fb3, store vintage #b6a0044a)",
-  "torch_version": "2.16.0"
+  "blood": {
+    "mean_accuracy": 0.9383333333333334,
+    "median_ns": 262146292,
+    "median_peak_rss_bytes": 10960896
+  },
+  "torch": {
+    "mean_accuracy": 0.9383333333333334,
+    "median_ns": 227338292,
+    "median_peak_rss_bytes": 347357184
+  }
 }

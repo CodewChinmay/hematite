@@ -298,13 +298,21 @@ priv fn conv_use<T: Element + Copy + std.Storable>(mut g: Graph<T>, n: Node, ima
 }
 
 test "first and second derivatives of convolution pass the checker in both types" {
+    training_conv_checks(0, 4)?
+}
+
+test "first and second derivatives of stacked and masked convolutions pass the checker" {
+    training_conv_checks(4, 6)?
+}
+
+priv fn training_conv_checks(start: u64, end: u64) fails { Error, blas.Error } {
     provide { Portable } {
         let rng = std.rand.seeded(18)
         for images in [true, false] {
             let shape: [u64; 4] = if images { [2, 2, 3, 4] } else { [3, 2, 2, 2] }
             let x = Tensor.normal<f64>(shape, mut rng)?
             let single = x.view().convert<f64, f32>()
-            for way in 0u64..6 {
+            for way in start..end {
                 let once = check_gradient(x.view(), |mut g, n| total(mut g, conv_use(mut g, n, images, way)?)?)?
                 let twice = check_gradient(x.view(), |mut g, n| {
                     let slopes = g.gradient(total(mut g, conv_use(mut g, n, images, way)?)?, [n])?
