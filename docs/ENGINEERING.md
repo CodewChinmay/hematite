@@ -2824,3 +2824,66 @@ Fourier transforms. Ordinary numbers showed no difference. It found nine cases w
 
 Documented and not changed: a product below the normal range is rounded twice, weights that nearly cancel are judged after rounding, Fourier transforms lose
 digits below about 1e-300, and an inverse, a weighted mean or an area overflows if one of its steps does. NumPy has the last limit too.
+
+## Gradients of einsum, variances, running totals and extremes (#169)
+
+The rules are in `src/gradients.blood`. Values come from the array functions, so they have the same bits and errors, and a refused call adds nothing to the graph.
+
+### Decisions
+
+- **Einsum.** The slope of an input is an `einsum` of the slope of the result and the other input. Letters that only this input has are repeated afterwards, and a
+  diagonal is put into zeros. The step keeps the flags of both factors, as matrix products do, so every higher derivative knows which terms count.
+- **Masked factors.** An unselected slope is zero, so it can only do harm beside a factor that is not finite, and then the result is not finite either. Only such
+  results are added again, term by term. Looking at the result also finds a sum of finite factors that overflows, which a look at the inputs misses.
+- **Variance.** The slope is 2 / (n - ddof) times the distance from the mean. Subtracting the mean is its own rule, so the distance is one step with an exact
+  derivative. It uses the scaled moments of `variance_axis`, with the multiplier applied in f64.
+- **Deviation.** The slope u is the distance divided by sqrt(squares × (n - ddof)). The scale of the group cancels, so u is right even if the deviation itself
+  overflows. Its derivative is t → (center(t) / (n - ddof) - u sum(u t)) / y, with y the deviation.
+- **Zero spread.** The slope of a deviation is 0 there. PyTorch 2.9 does the same: its `std_backward` replaces the slope by 0 where the result is 0. The plain
+  formula gives 0 / 0, so one constant column would fill the weights with NaN.
+- **Running totals.** The rule is a running total from the other end, and the rule of that one is the first again.
+- **Maximum and minimum.** Equal elements get half each, which is the rule of `reduce_axis` for two elements, and of PyTorch. NaN gives NaN to both, also as in
+  `reduce_axis`. PyTorch passes the slope on there instead. The loser is unselected and not only zero.
+
+### Times
+
+Best and median µs of 40 steps on an Apple M4, Blood 0.0.28, `hematite.Portable` on one thread. Run `blood build --release benchmarks.attention.main -o build/attention`.
+The layer has 16 texts of 64 places, 4 heads of width 32, four weight arrays and a mean squared error. Both versions gave the same loss bits, and slopes that differ by rounding.
+
+| Step | Type | `einsum` | `matmul`, `reshape`, `permute`, `transpose` |
+|---|---|---:|---:|
+| loss | f64 | 5,082 / 5,156 | 5,732 / 5,832 |
+| loss and slopes | f64 | 12,166 / 12,349 | 15,380 / 15,610 |
+| loss | f32 | 3,325 / 3,430 | 3,715 / 3,811 |
+| loss and slopes | f32 | 7,401 / 7,516 | 10,033 / 10,229 |
+
+We think that `einsum` gains by reading a transposed input in place, where `transpose` and `permute` store a copy in the graph.
+
+The other operations for 1024 × 1024 values, each with the slope of its sum. The last column builds the same function from operations that the graph already had. Best and median of 15.
+
+| Operation | Type | New | Older operations |
+|---|---|---:|---:|
+| variance of columns | f64 | 4,350 / 4,771 | 3,988 / 4,213 |
+| variance of columns | f32 | 3,711 / 3,853 | 2,127 / 2,239 |
+| variance of rows | f64 | 8,502 / 8,677 | 5,302 / 5,472 |
+| variance of rows | f32 | 13,354 / 14,045 | 4,270 / 4,387 |
+| deviation of columns | f64 | 4,646 / 4,759 | 3,930 / 4,127 |
+| deviation of columns | f32 | 3,317 / 3,393 | 2,083 / 2,124 |
+| running total of rows | f64 | 5,424 / 5,581 | 83,761 / 85,493 |
+| running total of rows | f32 | 3,349 / 3,398 | 42,269 / 42,889 |
+| maximum | f64 | 20,164 / 20,516 | 16,232 / 16,421 |
+| maximum | f32 | 18,436 / 18,787 | 15,093 / 15,327 |
+
+**Slower than the older operations:** variances and deviations take 1.1 to 3.2 times the time of the formula written by hand. They scale each group and make several passes over it, one value
+at a time for rows. That is the price of slopes that stay right for large and small numbers. `maximum` takes 1.2 times the time of a `where` with a fixed mask. It also looks for ties and NaN.
+
+### Tests
+
+- `check_gradient` passes for first and second derivatives in f32 and f64: 19 texts with two inputs, 11 with one, 11 uses of variances and deviations, every axis
+  of a running total, and the broadcast patterns of `maximum` and `minimum`.
+- A generated test makes random texts with sizes from 0 to 3, switches some results off, and puts an infinite slope behind every input element that no kept
+  result uses. The slopes equal plain loops. 1,024 seeds passed.
+- `validation/slopes.py` compares 3,000 random cases: 2,872 with differences in 100-digit decimals, which only need values and no rule for a slope, and 128 ties
+  with the documented rule. The largest error was 4.0e-16 in f64 and 5.7e-7 in f32, relative to the largest slope.
+- We planted 20 faults. Sixteen made a test fail at once. Four did not: flags of a group that reached only the selected element, an inverted order of three
+  letters, a masked second factor beside an infinity, and flags that were not repeated along a summed letter. Each now has a test.
