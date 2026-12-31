@@ -51,10 +51,10 @@ build:
 	mkdir -p build
 
 examples: | build
-	awk '/^```blood$$/{code=1; next} /^```$$/{code=0} code' README.md > build/readme.blood
-	cat examples/main.blood examples/xor.blood | diff -u - build/readme.blood
-	awk '/^```blood$$/{code=1; next} /^```$$/{code=0} code' skills/hematite/SKILL.md > build/skill.blood
-	cat examples/predict.blood examples/xor.blood | sed 's/^namespace examples[.].*/namespace demo/' | diff -u - build/skill.blood
+	awk '/^```blood$$/{code=1; next} /^```$$/{code=0} code' README.md > build/readme.txt
+	cat examples/main.blood examples/xor.blood | diff -u - build/readme.txt
+	awk '/^```blood$$/{code=1; next} /^```$$/{code=0} code' skills/hematite/SKILL.md > build/skill.txt
+	cat examples/predict.blood examples/xor.blood | sed 's/^namespace examples[.].*/namespace demo/' | diff -u - build/skill.txt
 	blood build --frozen examples.predict.main -o build/predict
 	./build/predict
 	blood build --frozen examples.main -o build/center

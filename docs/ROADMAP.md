@@ -63,7 +63,7 @@ Train small and medium networks on the CPU. [The guide](TRAINING.md) shows how.
 
 ### v0.6 Speed and memory
 
-Already done, and part of v0.5:
+Already done:
 
 - A SIMD `exp` with a stated error limit.
 - Arithmetic that updates an array in place, with `Tensor.apply`.
