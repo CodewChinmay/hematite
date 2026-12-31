@@ -1,5 +1,7 @@
 # Working with Hematite
 
+> This page describes `main`, which becomes v0.6. `blood pkg add` gives you v0.5.1, so read [the page for v0.5.1](https://github.com/desboisGIT/hematite/blob/v0.5.1/docs/API.md).
+
 The package exports two kinds of array. `hematite.Tensor` owns dense
 row-major values. `hematite.View` borrows values and owns the metadata
 needed to address them. Numerical operations are methods on a view. For
@@ -257,7 +259,7 @@ Build a mask from your own booleans with
 | Mask operation | Result |
 |---|---|
 | `m.where(yes, no)?` | A tensor that takes `yes` where the mask is true and `no` elsewhere. All three broadcast. The value not chosen has no effect, even if it is NaN. |
-| `m.any()`, `m.all()`, `m.count_true()` | Summaries over all entries. For an empty mask `any` is false and `all` is true. |
+| `m.any()`, `m.all()`, `m.count_true()`, `m.len()` | Summaries over all entries, and their number. For an empty mask `any` is false and `all` is true. |
 | `m.shape()`, `m.get(indices)?`, `m.as_slice()` | Read the shape, one entry or all entries in row-major order. |
 
 ## Selecting and writing
@@ -381,7 +383,7 @@ overflows, NumPy can give an infinity, and here the result is finite.
 
 `v.argmin()?` and `v.argmax()?` return a flat row-major position as u64.
 `argmin_axis(axis, dims)?` and `argmax_axis(axis, dims)?` return
-`hematite.Indices`, with `shape()`, `get(indices)?` and `as_slice()`.
+`hematite.Indices`. Its values are `u64`. It has `shape()`, `len()`, `get(indices)?` and `as_slice()`, which gives a `[u64]`.
 Ties give the first position. If a group contains NaN, the first NaN wins.
 An empty group returns `.EmptyReduction`.
 
@@ -436,7 +438,8 @@ Only NPY version 1.0 with little-endian f32 or f64 values in C order, matching t
 supported. Anything else returns `.UnsupportedNpy`, and damaged input returns
 `.InvalidNpy` before memory is allocated for values. Every bit is preserved,
 including NaN payloads. No Python objects are ever decoded. From NumPy,
-save with `np.save(path, np.ascontiguousarray(x, dtype="<f8"))`.
+save with `np.save(path, np.ascontiguousarray(x, dtype="<f8"))`. This also works for
+whole numbers and booleans, such as class labels. f64 holds whole numbers exactly up to 2⁵³.
 
 ### Several arrays in one file
 

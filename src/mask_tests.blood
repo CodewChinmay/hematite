@@ -125,3 +125,11 @@ test "count_true counts one entry at a time across blocks of 255" (seed: u64) {
         assert Mask.from_vec([n], data)?.count_true() == count
     }
 }
+
+test "masks and indices know how many entries they have" {
+    let x = Tensor.from_vec<f64>([2, 3], [1.0, 5.0, 2.0, 7.0, 0.0, 3.0])?
+    let m = x.view().is_finite()
+    assert m.len() == 6 && m.len() == m.count_true()
+    assert x.view().argmax_axis(1)?.len() == 2
+    assert Tensor.zeros<f64>([0, 3])?.view().is_nan().len() == 0
+}
