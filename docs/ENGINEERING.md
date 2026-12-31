@@ -2346,3 +2346,18 @@ Every function is compared with a plain loop in six layouts, with ties, NaNs of 
 every edge and the numbers right beside it, for eight numbers of bins and six ranges. `validation/sets.py` compares 120 pairs of arrays with NumPy. The sets are equal.
 Edges differ by at most three units in the last place of the largest edge, and NumPy finds the same counts when it gets our edges.
 We planted 14 faults, and 13 made a test fail. The last one skipped the search for extreme ranges, which only costs time, because the edges decide.
+
+## A second review of the code for v0.6
+
+An independent reviewer, another coding agent, tried to break everything that is new since v0.5.1. It found five problems, and none of them was in a release:
+
+- **`quantile_axis`** reserved memory for one group even without any group. A view of shape [0, 2^60] stopped the program. Fixed.
+- **`pow` in f32** gave infinity for a result just below the point where rounding goes to infinity: 0.77718967^-351.9758 is the largest f32. The short logarithm
+  is not exact enough there. Results within one part in a million of that point now use the scalar path in f64.
+- **`.npz` files** with a wrong checksum in front of an array were read, because only the one in the directory was compared. Now both must be right, unless
+  the file says that the checksum follows the bytes.
+- **An array name that looks like a zip record** gave a file that neither Hematite nor Python can read. `to_npz` now refuses it as a last name.
+- **`allclose`** compares infinity with infinity if the difference and the tolerance both overflow, so the largest and the smallest f64 are close with
+  `rtol = 1.5`. NumPy 2.6.0 does the same. We kept it and documented it.
+
+The reviewer also ran 4,096 cases each against f32 column sums, math lanes, views with five axes, extremes, `einsum`, histograms and sets, without a difference.

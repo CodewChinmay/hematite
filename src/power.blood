@@ -94,7 +94,13 @@ priv impl Curve for Power {
         }
         let signed = std.simd.f64x4.select(x > wide_constant(0.0), y, y * wide_constant(k.sign))
         let normal = (size >= wide_constant(2.2250738585072014e-308)) & (size < wide_constant(std.f64.INFINITY))
-        Lanes { y: signed, usual: normal & (std.simd.f64x4.abs(h) <= wide_constant(708.0)) }
+        let usual = normal & (std.simd.f64x4.abs(h) <= wide_constant(708.0))
+        if k.single {
+            // Half a unit above the largest f32, results round to infinity. The short logarithm cannot decide that close to it.
+            let limit = wide_constant(3.4028235677973366e38)
+            usual = usual & (std.simd.f64x4.abs(y - limit) > wide_constant(3.4e32))
+        }
+        Lanes { y: signed, usual }
     }
     fn scalar(k: Power, x: f64) -> f64 { x.pow(k.exponent) }
 }

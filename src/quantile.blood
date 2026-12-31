@@ -46,7 +46,8 @@ pub fn View.quantile_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i6
     let g = groups(v, axis, dims)?
     if g.size == 0 && g.count != 0 { fail .EmptyReduction }
     let data = Vec.with_capacity<T>(g.count)
-    let xs = Vec.filled(g.size, 0.0f64)
+    // Without groups their size can be anything, even more than fits in memory.
+    let xs = Vec.filled(if g.count == 0 { 0 } else { g.size }, 0.0f64)
     for i in 0..g.count { data.push(Element.narrow<T>(group_quantile(v, group_at(g, v, i), q, mut xs))) }
     Tensor { data, dims: g.shape }
 }
