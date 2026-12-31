@@ -607,3 +607,7 @@ mirrored places. This is the derivative of what the function computes, and centr
 - **Speed.** The digit reader takes 1.112 times the manual time on Apple M4, the median of nine pairs (143.3 and 129.0 ms).
 
 Known limit: `solve` does not look for zeros in a. A triangular a, such as a Cholesky factor, still counts as used in full.
+The `cholesky` rule solves with triangular matrices too. If only some elements of its gradient are differentiated again, an
+unused element behind sqrt(0) can get NaN instead of zero. An independent review found this in 48 of 8,994 random selections.
+Whole gradients had no such case, and no used singular slope was hidden. A solve that knows its matrix is triangular would fix it.
+A new test covers the second derivatives of a good column of `solve` beside an infinite one, which no earlier test did.

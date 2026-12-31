@@ -318,6 +318,9 @@ let white = g.solve(l, g.sub(y, mean)?)?
 - An infinite or NaN slope that reaches `solve` becomes NaN for its whole column of `b` and for all of `a`. In `cholesky` it can
   make the slope of any element that the selected ones use NaN.
 - The gradient solves with aᵀ. For a matrix that is singular up to rounding, that can fail with `Singular` after `solve` itself succeeded.
+- These rules hold for a gradient and for the second derivatives of a whole gradient. When you differentiate only some elements
+  of a `cholesky` or `solve` gradient again, a triangular matrix inside the rule counts as used in full. An unused element
+  behind an infinite or NaN slope can then get NaN instead of zero.
 
 `gradient` needs a `blas` provider, such as `hematite.Portable`, even when the graph has no product. [Issues in the v0.4 milestone](https://github.com/desboisGIT/hematite/milestone/1) add the rest.
 
@@ -325,7 +328,8 @@ let white = g.solve(l, g.sub(y, mean)?)?
 zero where the loss does not depend on the node. Because gradients are nodes, you can take the gradient of a gradient.
 
 - `abs` has slope zero at both signed zeros and NaN at NaN. `clip` passes the slope through at and between the bounds, even when they coincide. Its slope is zero outside the bounds and NaN for a NaN input.
-- Elements tied for the smallest or largest of their group share its slope equally.
+- Elements tied for the smallest or largest of their group share its slope equally. The others have gradient zero, even behind an
+  infinite or NaN slope.
 - The slope of `x^0` is zero everywhere. Other slopes that are infinite or NaN are returned as they are, such as `x^0.5` at 0.
 - A failed operation adds nothing to the graph.
 - A node belongs to the graph that returned it. In another graph it is `UnknownNode` if that graph is smaller, and otherwise it
