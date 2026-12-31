@@ -1,6 +1,6 @@
 // Gradients for gradients.py to check. Writes NPY arrays, each preceded by its
 // length as eight little-endian bytes: a, b, weights, then da and db for each operation.
-// Products follow in the same form, then math, fixed choices and reductions.
+// Products follow in the same form, then math, fixed choices, shape operations and reductions.
 namespace validation.gradients
 
 fn put<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, x: hematite.View<T>) fails { hematite.Error } {
@@ -122,6 +122,52 @@ fn probe_special<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>) ne
     put(mut out, g.value(g.gradient(g.sum(y)?, [x])?[0])?)?
 }
 
+const SHAPE_CASES: u64 = 16
+
+// The inputs, weights and slopes of each shape operation in the order of SHAPES in gradients.py. A second
+// set of slopes comes from differentiating the gradient of the weighted sum of cubes.
+fn probe_shapes<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, mut rng: std.rand.Rng) needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    for op in 0..SHAPE_CASES {
+        let left: Vec<u64> = match op {
+            3 => [3, 1],
+            13 => [0, 3],
+            _ => [2, 3, 4],
+        }
+        let right: Vec<u64> = if op == 10 { [2, 1, 4] } else { left }
+        let a = hematite.Tensor.normal<T>(left, mut rng)?
+        let b = hematite.Tensor.normal<T>(right, mut rng)?
+        let g = hematite.Graph.new<T>()
+        let x = g.input(a.view())
+        let y = g.input(b.view())
+        let z = match op {
+            0 => g.reshape(x, [4, 6])?,
+            1 => g.permute(x, [2, 0, 1])?,
+            2 => g.transpose(x)?,
+            3 => g.broadcast_to(x, [2, 3, 4])?,
+            4 => g.slice(x, -1, hematite.Slice { step: -2 })?,
+            5 => g.slice(x, 1, hematite.Slice { start: .Some(1) })?,
+            6 => g.slice(x, 0, hematite.Slice { start: .Some(5) })?,
+            7 => g.take(x, 0, [1, -1, 0, 1])?,
+            8 => g.take(x, -2, [2, 0])?,
+            9 => g.take(x, 2, [3, 3, 1])?,
+            10 => g.concatenate([x, y, x], 1)?,
+            11 => g.stack([x, y, x], -1)?,
+            12 => g.stack([x, y])?,
+            13 => g.concatenate([x, y], -1)?,
+            14 => g.take(g.reshape(g.concatenate([x, y], -1)?, [6, 8])?, 0, [5, 0, 5])?,
+            _ => g.slice(g.transpose(g.stack([y, x], 1)?)?, 2, hematite.Slice { step: -2 })?,
+        }
+        let w = hematite.Tensor.normal<T>(g.value(z)?.shape().to_vec(), mut rng)?
+        let weights = g.input(w.view())
+        let slopes = g.gradient(g.sum(g.mul(z, weights)?)?, [x, y])?
+        let cube = g.mul(z, g.mul(z, z)?)?
+        let once = g.gradient(g.sum(g.mul(cube, weights)?)?, [x, y])?
+        let total = g.add(g.sum(once[0])?, g.sum(once[1])?)?
+        let twice = g.gradient(total, [x, y])?
+        for v in [x, y, weights, slopes[0], slopes[1], twice[0], twice[1]] { put(mut out, g.value(v)?)? }
+    }
+}
+
 pub fn main() fails { std.sys.IoError, hematite.Error, blas.Error } {
     provide { std.sys.Host, hematite.Portable } {
         let rng = std.rand.seeded(20261230)
@@ -141,6 +187,9 @@ pub fn main() fails { std.sys.IoError, hematite.Error, blas.Error } {
         }
         probe_special<f64>(mut out)?
         probe_special<f32>(mut out)?
+        let shape_rng = std.rand.seeded(20261232)
+        probe_shapes<f64>(mut out, mut shape_rng)?
+        probe_shapes<f32>(mut out, mut shape_rng)?
         let grids: Vec<Vec<u64>> = [[7], [3, 5], [2, 3, 4]]
         for shape in grids {
             probe_reductions<f64>(mut out, shape, mut rng)?

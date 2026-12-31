@@ -7,7 +7,8 @@ sum of the absolute terms.
 
 A product, a sum and a mean are linear in each input. Their exact slope for one
 element is therefore the loss with that element set to one and the others to
-zero, which needs no derivative rule.
+zero, which needs no derivative rule. Shape operations are linear in all their
+inputs together, so the NumPy operation applied to a single one gives their slope.
 """
 
 from fractions import Fraction as Q
@@ -30,6 +31,26 @@ RULES = [
     ("div", lambda a, b: (1 / b, -a / b**2)),
     ("-a + b^-2", lambda a, b: (Q(-1), -2 / b**3)),
     ("a^3 (a / b)", lambda a, b: (4 * a**3 / b, -a**4 / b**2)),
+]
+
+# The NumPy form of each shape operation in probe_shapes.
+SHAPES = [
+    ("reshape", lambda x, y: x.reshape(4, 6)),
+    ("permute", lambda x, y: x.transpose(2, 0, 1)),
+    ("transpose", lambda x, y: x.swapaxes(-1, -2)),
+    ("broadcast_to", lambda x, y: np.broadcast_to(x, (2, 3, 4))),
+    ("slice backwards", lambda x, y: x[..., ::-2]),
+    ("slice", lambda x, y: x[:, 1:]),
+    ("empty slice", lambda x, y: x[5:]),
+    ("take repeated", lambda x, y: np.take(x, [1, -1, 0, 1], axis=0)),
+    ("take", lambda x, y: np.take(x, [2, 0], axis=-2)),
+    ("take last axis", lambda x, y: np.take(x, [3, 3, 1], axis=2)),
+    ("concatenate", lambda x, y: np.concatenate([x, y, x], axis=1)),
+    ("stack last", lambda x, y: np.stack([x, y, x], axis=-1)),
+    ("stack", lambda x, y: np.stack([x, y])),
+    ("concatenate empty", lambda x, y: np.concatenate([x, y], axis=-1)),
+    ("joined, reshaped, taken", lambda x, y: np.concatenate([x, y], axis=-1).reshape(6, 8)[[5, 0, 5]]),
+    ("stacked, transposed, sliced", lambda x, y: np.stack([y, x], axis=1).swapaxes(-1, -2)[:, :, ::-2]),
 ]
 
 
@@ -132,6 +153,29 @@ def check_math(out, worst):
         np.testing.assert_array_equal(got, expected)
 
 
+def check_shapes(out, worst):
+    for dtype in (np.float64, np.float32):
+        for name, op in SHAPES:
+            a, b, w = (next(out) for _ in range(3))
+            slopes, second = [next(out), next(out)], [next(out), next(out)]
+            assert a.dtype == b.dtype == w.dtype == dtype
+            weights, value = exact(w), op(exact(a), exact(b))
+            assert value.shape == w.shape, (name, value.shape, w.shape)
+            # The gradient of sum(w z^3) summed over every input element is sum(3 w z^2 dz), where dz has
+            # each input set to one. Its slope along e is therefore sum(6 w z dz op(e)).
+            ones = op(np.full(a.shape, Q(1), dtype=object), np.full(b.shape, Q(1), dtype=object))
+            bend = 6 * weights * value * ones
+            for side, v in enumerate((a, b)):
+                other = np.full((b, a)[side].shape, Q(0), dtype=object)
+                for got in (slopes[side], second[side]):
+                    assert got.shape == v.shape and got.dtype == dtype, (name, got.shape, got.dtype)
+                for at, e in units(v.shape):
+                    reach = op(e, other) if side == 0 else op(other, e)
+                    for got, factor in ((slopes[side], weights), (second[side], bend)):
+                        terms = reach * factor
+                        compare(got, at, total(terms), total(abs(terms)), worst, (name, "ab"[side]))
+
+
 def check_reductions(out, worst):
     seen = 0
     while (x := next(out, None)) is not None:
@@ -183,8 +227,9 @@ def main():
                     compare(got, at, slope[at], size[at], worst, (name, "ab"[side], a.shape, b.shape))
     check_products(out, worst)
     check_math(out, worst)
+    check_shapes(out, worst)
     check_reductions(out, worst)
-    print(f"gradients: {CASES} shape pairs with {len(RULES)} formulas, {PRODUCTS} products including masked and mixed derivatives and {REDUCTIONS} reductions agree with exact fractions; "
+    print(f"gradients: {CASES} shape pairs with {len(RULES)} formulas, {PRODUCTS} products including masked and mixed derivatives, {len(SHAPES)} shape operations with second derivatives and {REDUCTIONS} reductions agree with exact fractions; "
           f"{CASES} math and choice cases agree with NumPy; "
           + ", ".join(f"{d} error at most {e:.1e} (limit {LIMIT[d]:.0e})" for d, e in worst.items()))
 

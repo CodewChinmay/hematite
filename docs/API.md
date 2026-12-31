@@ -289,6 +289,18 @@ batch first. A selected zero slope still multiplies its factor, including infini
 excluded even when that factor is nonfinite. The graph retains matrix-sized values and selection flags for
 higher derivatives.
 
+`reshape(x, shape)`, `permute(x, order)`, `transpose(x)`, `broadcast_to(x, shape)`, `slice(x, axis, s)` and
+`take(x, axis, positions)` work like the array methods, and `concatenate(nodes, axis)` and `stack(nodes, axis)` like the
+functions. They return the same errors. Each one copies its result, so a strided input is never a problem.
+
+```blood
+let head = g.slice(x, 0, hematite.Slice { stop: .Some(2) })?
+let both = g.concatenate([head, g.take(x, 0, [-1, -1])?])?
+```
+
+A position that `take` picks more than once, or a node that is joined more than once, adds up all its gradients. Elements
+left out by `slice` or `take` have gradient zero, even where the slope of an earlier operation is infinite or NaN.
+
 `gradient` needs a `blas` provider, such as `hematite.Portable`, even when the graph has no product. [Issues in the v0.4 milestone](https://github.com/desboisGIT/hematite/milestone/1) add the rest.
 
 `gradient(loss, wanted)` needs a loss that holds one value. It returns one node per wanted node, with the same shape. The gradient is

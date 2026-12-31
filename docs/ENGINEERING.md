@@ -556,3 +556,25 @@ and [raw samples](../benchmarks/results/apple-m4-digits.json).
 - **Decision.** The README now opens with the words people search for, the install command and a table of calls. It says what Hematite
   adds around the solvers and keeps the credit. `llms.txt` gives agents the same facts. The prompts stay out of the repository,
   because publishing them would spoil later runs.
+
+## 2026-12-31 · Gradients of shape operations
+
+`slice` and `take` record the same step, a list of positions along one axis. Its reverse adds slopes into zeros at those
+positions and is a step of its own, so it can be differentiated too. Repeated positions are added with compensation.
+`concatenate` and `stack` pick each part's range back out. The lists live in the graph and are dropped with it,
+and a failed gradient removes the ones it added.
+
+Every operation also moves the record of which positions can still contribute. A partial `slice` or `take` starts such
+a record when there is none, because the zeros it leaves would otherwise meet an infinite slope and become NaN. An empty
+value now ends the reverse walk. Before this, adding an empty array to sqrt(0) gave NaN for an input that nothing used.
+The new shape methods always make a new node, even when nothing changes. Returning the input would have
+given `gradient` with respect to the result every other use of the input as well.
+
+Nine deliberate faults were tried in the new rules. Seven made a test fail at once. Two lost the record in a choice
+after a partial slice and in a choice on a gradient. Both now fail a new test. First and second derivatives of 16 cases
+agree with exact fractions through NumPy's own shape functions, with errors of at most 4.0e-16 in f64 and 1.7e-7 in f32.
+
+The digit reader still takes 1.098 times the manual time on Apple M4, the median of nine pairs (141.2 and 128.5 ms).
+
+Known gap, not changed here: elements that lose a `min` or `max` are not excluded. The gradient of max(sqrt([0, 4])) is
+NaN at the first element.
