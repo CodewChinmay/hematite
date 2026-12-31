@@ -1881,3 +1881,47 @@ equal values, overflow, underflow and a NaN or infinity at every position. Resul
 
 Of 15 faults in the lanes and the statistics that could change a result, the tests first missed three: a limit of 65 values, no check for overflow, and the limit on the spread, which
 was not needed. The other two now fail. Six more faults were in the blocks. Five made a test fail, and one showed an offset that was never used, and the offset is gone.
+
+## Results written once, straight from the input
+
+`scale` and `shift` copied each block of the input to the result and then updated it. `convert` and arithmetic between two large arrays wrote zeros first.
+Now these loops compute 16 values in a small local array and append that array to the result with `copy_from_slice`. The count is fixed, so the compiler
+replaces the copy with plain vector stores. Blood 0.0.28 has no safe way to get an unfilled buffer of floats, and this needs none.
+
+- **Where it applies.** One number beside a dense array, and two dense arrays of the same shape and any size. Broadcasting, strided input and `apply_into` keep their loops.
+- **Conversion to the same type** is now a copy.
+- **Bits.** They did not change in release builds. In debug builds, f32 to f32 used to turn a signaling NaN into a quiet one. Release builds
+  already kept it, because the compiler removes the way through f64. Now both keep it.
+
+### Times
+
+Median time per call on an Apple M4 with Blood 0.0.28 and one thread: 28 samples in four alternating runs of `main`, this change and NumPy 2.6.0.
+The program is the one of `benchmarks/survey.py` with fewer functions. `sub`, `mul` and `div` take the time of `add` within 8%.
+
+| Function | Type | 8 × 8, ns: before | New | NumPy | 1024 × 1024, µs: before | New | NumPy |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `scale` | f32 | 141 | 137 | 309 | 134 | 70 | 70 |
+| `scale` | f64 | 151 | 138 | 247 | 250 | 139 | 138 |
+| `shift` | f32 | 140 | 137 | 306 | 132 | 69 | 69 |
+| `shift` | f64 | 145 | 138 | 246 | 242 | 136 | 136 |
+| `convert`, f32 to f64 | | 139 | 131 | 153 | 136 | 103 | 113 |
+| `convert`, f64 to f32 | | 138 | 132 | 158 | 123 | 105 | 104 |
+| `add` | f32 | 134 | 131 | 156 | 127 | 104 | 105 |
+| `add` | f64 | 140 | 130 | 155 | 279 | 216 | 217 |
+
+At 128 × 128 the new loops take 0.40 to 0.83 of the time before. Adding a row was not changed, and its time stayed within 9%.
+
+### What did not work
+
+These are times for multiplying 1024 × 1024 f64 values by a number, in a separate program. The old blocks took 231 µs there and the new loop 124. Copying the input alone took 125.
+
+- **`push` for each value.** 260 µs. The compiler does not use vectors for it.
+- **A local array of 256 values.** 234 µs. The values go through memory twice.
+- **Four values at a time.** 131 µs, and 16 ns for 64 values against 11.
+- **The new loop for f64 to f64.** 261 µs against 181 before. That is why the same type is a copy.
+
+### Tests
+
+The generated test for new results now covers every length from 0 to 49 and three longer ones, with an offset. It has NaN, infinities, both zeros and very large and small values on both sides,
+and compares with one row and with one value at a time, bit for bit. A new test fixes the bits of signaling NaNs in all four conversions. Eight faults
+in the new code, such as swapped operands, a wrong block of the second array and a wrong value in the tail, all made a test fail.
