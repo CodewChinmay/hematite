@@ -67,4 +67,4 @@ Defer batch normalization, which needs running averages and a training switch; l
    percentage point of PyTorch's. A separate program loads the saved weights and predicts the same bits.
 7. **Deliberate faults are caught** in every new rule: a wrong sign, a missing factor, and a wrong stride or offset.
 8. **Nothing gets slower.** No v0.4 workload regresses by more than 10%, and the dense digit reader stays within 1.5 times its hand-written version.
-9. **Release.** The v0.4 release check, plus the new checks in CI on both systems.
+9. **Release.** The v0.4 release check, plus the new checks in CI on all three systems.

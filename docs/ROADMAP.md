@@ -67,6 +67,8 @@ Already done:
 
 - A SIMD `exp` with a stated error limit.
 - Arithmetic that updates an array in place, with `Tensor.apply`.
+- Gradients of many slices of one array, without a full copy for each slice.
+- The full checks on Linux on ARM.
 - [Slowdowns shown in the pull request](../benchmarks/README.md#speed-of-a-pull-request) that causes them.
 
 Still to do:
@@ -92,7 +94,7 @@ Still to do:
 
 - Review every public name, argument and error. Rename now or keep it for good.
 - Random and hostile input for every function that reads a file.
-- Linux on ARM and Windows in CI, and the newest Blood release as well as the pinned one.
+- Windows in CI, and the newest Blood release as well as the pinned one.
 - A guide for each kind of user: from NumPy, from PyTorch, and for library authors.
 
 ### v1.0 Stable

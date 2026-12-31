@@ -21,7 +21,9 @@ priv enum Step {
     Flip { a: Node }
     // `order`, `positions` and `parts` are places in `Graph.lists`, since a step cannot own a list.
     Permute { a: Node, order: u64 }
-    // Copy positions along an axis, for `slice` and `take`. `Put` is the reverse: it adds them into zeros.
+    // Slices have distinct positions. A take can repeat a position and needs a compensated sum.
+    Slice { a: Node, axis: u64, positions: u64 }
+    Collect { group: u64 }
     Pick { a: Node, axis: u64, positions: u64 }
     Put { a: Node, axis: u64, positions: u64 }
     Join { parts: u64, axis: u64, insert: bool }
@@ -46,10 +48,11 @@ pub struct Graph<T> {
     priv entries: Vec<Entry<T>>
     priv masks: Vec<Mask>
     priv lists: Vec<Vec<u64>>
+    priv groups: Vec<Vec<Contribution>>
 }
 
 /// An empty graph for f32 or f64 values. Make a new one for each training step.
-pub fn Graph.new<T: Element + Copy + std.Storable>() -> Graph<T> { Graph { entries: [], masks: [], lists: [] } }
+pub fn Graph.new<T: Element + Copy + std.Storable>() -> Graph<T> { Graph { entries: [], masks: [], lists: [], groups: [] } }
 
 /// Copy an array into the graph.
 pub fn Graph.input<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: View<T>) -> Node { record(mut g, x.to_tensor(), .Input) }
@@ -286,7 +289,7 @@ pub fn Graph.slice<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, a
     let at = axis_index(axis, x.rank())?
     let positions = slice_positions(x.shape()[at], s)?
     let list = keep_list(mut g, positions)
-    record(mut g, y, .Pick { a, axis: at, positions: list })
+    record(mut g, y, .Slice { a, axis: at, positions: list })
 }
 
 /// Copy the given positions along an axis, which may repeat and may be negative. A position picked more than
@@ -315,11 +318,13 @@ pub fn Graph.gradient<T: Element + Copy + std.Storable>(mut g: Graph<T>, loss: N
     let before = g.entries.len()
     let masks = g.masks.len()
     let lists = g.lists.len()
+    let groups = g.groups.len()
     try { backward(mut g, loss, wanted)? } catch {
         e => {
             g.entries.truncate(before)
             g.masks.truncate(masks)
             g.lists.truncate(lists)
+            g.groups.truncate(groups)
             fail e
         }
     }
@@ -386,10 +391,11 @@ priv fn slice_positions(size: u64, s: Slice) -> Vec<u64> fails { Error } {
 }
 
 // Copy the positions of a saved list along an axis.
-priv fn pick<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, axis: u64, positions: u64) -> Node fails { Error } {
+priv fn pick<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, axis: u64, positions: u64, slice: bool = false) -> Node fails { Error } {
     let chosen = Vec.with_capacity<i64>(g.lists[positions].len())
     for p in g.lists[positions] { chosen.push(p.to_i64()) }
     let y = gather(g.value(a)?, axis, chosen)?
+    if slice { return record(mut g, y, .Slice { a, axis, positions }) }
     record(mut g, y, .Pick { a, axis, positions })
 }
 
@@ -451,7 +457,7 @@ priv fn permuted<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, ord
     record(mut g, y, .Permute { a, order })
 }
 
-priv fn needs_any(step: Step, lists: [Vec<u64>], needed: [bool]) -> bool {
+priv fn needs_any(step: Step, lists: [Vec<u64>], groups: [Vec<Contribution>], needed: [bool]) -> bool {
     match step {
         .Input => false,
         .Pair { a, b } => needed[a.at] || needed[b.at],
@@ -464,6 +470,11 @@ priv fn needs_any(step: Step, lists: [Vec<u64>], needed: [bool]) -> bool {
         .Shape { a } => needed[a.at],
         .Flip { a } => needed[a.at],
         .Permute { a } => needed[a.at],
+        .Slice { a } => needed[a.at],
+        .Collect { group } => {
+            for part in groups[group] { if needed[part.slope.value.at] { return true } }
+            false
+        },
         .Pick { a } => needed[a.at],
         .Put { a } => needed[a.at],
         .Join { parts } => {
@@ -490,23 +501,99 @@ priv struct Slope {
     support: Option<Node>
 }
 
+// Once a slice contributes, keep subsequent contributions in reverse walk order.
+// Wait until all their inputs exist before recording the sum as a graph node.
+@derive(Copy)
+priv enum Pending { Empty, Ready(Slope), Group(u64) }
+
+@derive(Copy)
+priv struct Region { axis: u64, positions: u64 }
+
+@derive(Copy)
+priv struct Contribution {
+    slope: Slope
+    section: Option<Region> // None for a use of the whole node.
+}
+
+priv fn collect_slices<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, group: u64) -> Slope fails { Error } {
+    let shape = g.value(a)?.shape().to_vec()
+    let (out, live) = slice_sum(g, g.groups[group], shape, !(g.entries[a.at].step is .Input))?
+    let support: Option<Node> = .None
+    if !live.is_empty() { support = .Some(record(mut g, Tensor.from_vec(shape, live)?, .Input)) }
+    Slope { value: record(mut g, out, .Collect { group }), support }
+}
+
+priv fn slice_sum<T: Element + Copy + std.Storable>(g: Graph<T>, parts: [Contribution], shape: [u64], track: bool) -> (Tensor<T>, Vec<T>) fails { Error } {
+    let out = Tensor.zeros<T>(shape)?
+    // A single unmasked use of the whole value makes every position active.
+    let live: Vec<T> = []
+    let partial = track
+    for part in parts {
+        if part.slope.support is .None {
+            if part.section is .Some(r) {
+                if g.lists[r.positions].len() == shape[r.axis] { partial = false }
+            } else { partial = false }
+        }
+    }
+    if partial { live = Vec.filled(out.len(), Element.narrow<T>(0.0)) }
+    let visits = Vec.filled<u64>(out.len(), 0)
+    for part in parts {
+        let outer: u64 = 1
+        let inner = out.len()
+        let size: u64 = 1
+        let positions: [u64] = [0]
+        if part.section is .Some(r) {
+            outer = volume(shape[0..r.axis])?
+            inner = volume(shape[r.axis + 1..])?
+            size = shape[r.axis]
+            positions = g.lists[r.positions]
+        }
+        let from: u64 = 0
+        for i in 0..outer {
+            for p in positions {
+                let base = (i * size + p) * inner
+                for j in 0..inner {
+                    let at = base + j
+                    // Round each addition to T, just as a separate graph add would.
+                    let v = Element.wide<T>(g.entries[part.slope.value.at].value.data[from])
+                    if visits[at] == 0 { out.data[at] = Element.narrow<T>(v) } else {
+                        out.data[at] = Element.narrow<T>(Element.wide<T>(out.data[at]) + v)
+                    }
+                    visits[at] += 1
+                    if !live.is_empty() {
+                        let flag = if part.slope.support is .Some(n) { Element.wide<T>(g.entries[n.at].value.data[from]) } else { 1.0 }
+                        if flag > 0.0 { live[at] = Element.narrow<T>(1.0) }
+                    }
+                    from += 1
+                }
+            }
+        }
+    }
+    // A missing term was a positive zero in the dense sum. Only the sign of zero can change.
+    for i in 0..out.len() {
+        if visits[i] < parts.len() && Element.wide<T>(out.data[i]) == 0.0 { out.data[i] = Element.narrow<T>(0.0) }
+    }
+    (out, live)
+}
+
 // Inputs always come before the values made from them, so one pass each way is enough.
 priv fn backward<T: Element + Copy + std.Storable>(mut g: Graph<T>, loss: Node, wanted: [Node]) -> Vec<Node> needs { blas.Blas } fails { Error, blas.Error } {
     let count = loss.at + 1
     let needed = Vec.filled(count, false)
     for n in wanted { if n.at < count { needed[n.at] = true } }
-    for i in 0..count { if needs_any(g.entries[i].step, g.lists, needed) { needed[i] = true } }
-    let slopes: Vec<Option<Slope>> = Vec.filled(count, .None)
+    for i in 0..count { if needs_any(g.entries[i].step, g.lists, g.groups, needed) { needed[i] = true } }
+    let slopes: Vec<Pending> = Vec.filled(count, .Empty)
     let one = g.value(loss)?.ones_like()
-    slopes[loss.at] = .Some(Slope { value: record(mut g, one, .Input), support: .None })
+    slopes[loss.at] = .Ready(Slope { value: record(mut g, one, .Input), support: .None })
     for k in 0..count {
         let at = loss.at - k
+        if slopes[at] is .Group(group) { slopes[at] = .Ready(collect_slices(mut g, Node { at }, group)?) }
         // An empty value passes nothing on. Its inputs may hold elements, which are then all unselected.
-        if needed[at] && !g.entries[at].value.is_empty() && slopes[at] is .Some(s) { pull(mut g, Node { at }, s, needed, mut slopes)? }
+        if needed[at] && !g.entries[at].value.is_empty() && slopes[at] is .Ready(s) { pull(mut g, Node { at }, s, needed, mut slopes)? }
     }
     let out: Vec<Node> = []
     for n in wanted {
-        if n.at < count && slopes[n.at] is .Some(s) {
+        if n.at < count && slopes[n.at] is .Ready(s) {
             out.push(s.value)
         } else {
             let zero = g.value(n)?.zeros_like()
@@ -517,7 +604,7 @@ priv fn backward<T: Element + Copy + std.Storable>(mut g: Graph<T>, loss: Node, 
 }
 
 // Pass the slope `s` of the value `y` on to the inputs of `y`.
-priv fn pull<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, slope: Slope, needed: [bool], mut slopes: Vec<Option<Slope>>) needs { blas.Blas } fails { Error, blas.Error } {
+priv fn pull<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, slope: Slope, needed: [bool], mut slopes: Vec<Pending>) needs { blas.Blas } fails { Error, blas.Error } {
     let s = slope.value
     let support = slope.support
     match g.entries[y.at].step {
@@ -620,6 +707,31 @@ priv fn pull<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, slope: 
             let next: Option<Node> = if support is .Some(n) { .Some(permuted(mut g, n, inverse)?) } else { .None }
             pass_selected(mut g, a, permuted(mut g, s, inverse)?, next, mut slopes)?
         },
+        .Slice { a, axis, positions } => {
+            let group = if slopes[a.at] is .Group(i) { i } else {
+                let i = g.groups.len()
+                g.groups.push([])
+                if slopes[a.at] is .Ready(old) { g.groups[i].push(Contribution { slope: old, section: .None }) }
+                slopes[a.at] = .Group(i)
+                i
+            }
+            g.groups[group].push(Contribution { slope, section: .Some(Region { axis, positions }) })
+        },
+        .Collect { group } => {
+            // Undo additions from last to first. Each slice reads its own part of the slope.
+            let count = g.groups[group].len()
+            for k in 0..count {
+                let part = g.groups[group][count - 1 - k]
+                let a = part.slope.value
+                if !needed[a.at] { continue }
+                if part.section is .Some(r) {
+                    let next: Option<Node> = if support is .Some(n) { .Some(pick(mut g, n, r.axis, r.positions, true)?) } else { .None }
+                    pass_selected(mut g, a, pick(mut g, s, r.axis, r.positions, true)?, next, mut slopes)?
+                } else {
+                    pass_selected(mut g, a, s, support, mut slopes)?
+                }
+            }
+        },
         .Pick { a, axis, positions } => {
             let size = g.value(a)?.shape()[axis]
             // Positions that were not picked are zero because nothing selects them, so they need a support
@@ -649,8 +761,8 @@ priv fn pull<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, slope: 
                     for i in first..first + width { range.push(i) }
                     let own = keep_list(mut g, range)
                     let next: Option<Node> = .None
-                    if support is .Some(n) { next = .Some(reshaped(mut g, pick(mut g, n, axis, own)?, shape)?) }
-                    pass_selected(mut g, a, reshaped(mut g, pick(mut g, s, axis, own)?, shape)?, next, mut slopes)?
+                    if support is .Some(n) { next = .Some(reshaped(mut g, pick(mut g, n, axis, own, true)?, shape)?) }
+                    pass_selected(mut g, a, reshaped(mut g, pick(mut g, s, axis, own, true)?, shape)?, next, mut slopes)?
                 }
                 first += width
             }
@@ -694,7 +806,7 @@ priv fn pull<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, slope: 
 }
 
 // Make the slope of one of the three arrays from the other two, with the same rules for supports as `contract`.
-priv fn pull_convolution<T: Element + Copy + std.Storable>(mut g: Graph<T>, part: Part, parts: [Slope; 3], stride: u64, padding: u64, mut slopes: Vec<Option<Slope>>) needs { blas.Blas } fails { Error, blas.Error } {
+priv fn pull_convolution<T: Element + Copy + std.Storable>(mut g: Graph<T>, part: Part, parts: [Slope; 3], stride: u64, padding: u64, mut slopes: Vec<Pending>) needs { blas.Blas } fails { Error, blas.Error } {
     let to = parts[part_index(part)].value
     let w = window(g.value(parts[0].value)?.shape(), g.value(parts[1].value)?.shape(), stride, padding)?
     let masked = false
@@ -759,7 +871,7 @@ priv fn above_zero<T: Element + Copy + std.Storable>(x: View<T>) -> Tensor<T> {
     Tensor { data, dims: x.shape().to_vec() }
 }
 
-priv fn pull_math<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, s: Node, a: Node, op: MathOp, support: Option<Node>, mut slopes: Vec<Option<Slope>>) fails { Error } {
+priv fn pull_math<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, s: Node, a: Node, op: MathOp, support: Option<Node>, mut slopes: Vec<Pending>) fails { Error } {
     let t = match op {
         .Exp => g.mul(s, y)?,
         // Adding one to expm1 loses the slope for large negative inputs.
@@ -853,7 +965,7 @@ priv fn flip<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node
 
 // For y = a b the slopes are s b^T and a^T s. A vector is first written as the row or
 // column that the product used. `give` adds up the broadcast stacks.
-priv fn pull_product<T: Element + Copy + std.Storable>(mut g: Graph<T>, slope: Slope, lhs: Slope, rhs: Slope, needed: [bool], mut slopes: Vec<Option<Slope>>) needs { blas.Blas } fails { Error, blas.Error } {
+priv fn pull_product<T: Element + Copy + std.Storable>(mut g: Graph<T>, slope: Slope, lhs: Slope, rhs: Slope, needed: [bool], mut slopes: Vec<Pending>) needs { blas.Blas } fails { Error, blas.Error } {
     let a = lhs.value
     let b = rhs.value
     let s = slope.value
@@ -889,7 +1001,7 @@ priv fn dense_finite<T: Element + Copy + std.Storable>(x: View<T>) -> bool {
 
 // Inactive entries are already zero. Keep the two supports on the product
 // step so a later derivative also knows which factors may participate.
-priv fn contract<T: Element + Copy + std.Storable>(mut g: Graph<T>, to: Node, a: Slope, b: Slope, column: bool, mut slopes: Vec<Option<Slope>>) needs { blas.Blas } fails { Error, blas.Error } {
+priv fn contract<T: Element + Copy + std.Storable>(mut g: Graph<T>, to: Node, a: Slope, b: Slope, column: bool, mut slopes: Vec<Pending>) needs { blas.Blas } fails { Error, blas.Error } {
     let x = g.value(a.value)?
     let y = g.value(b.value)?
     let exceptional = (a.support is .Some(_) && !dense_finite(y)) || (b.support is .Some(_) && !dense_finite(x))
@@ -953,7 +1065,7 @@ priv fn selected_dots<T: Element + Copy + std.Storable>(g: Graph<T>, a: Slope, b
 }
 
 // For a x = b the slope of b is t with aᵀ t = s, and the slope of a is -t xᵀ.
-priv fn pull_solve<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, slope: Slope, a: Node, b: Node, needed: [bool], mut slopes: Vec<Option<Slope>>) needs { blas.Blas } fails { Error, blas.Error } {
+priv fn pull_solve<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, slope: Slope, a: Node, b: Node, needed: [bool], mut slopes: Vec<Pending>) needs { blas.Blas } fails { Error, blas.Error } {
     let own = g.value(b)?.shape().to_vec()
     let rows = own[0]
     let columns: u64 = if own.len() == 1 { 1 } else { own[1] }
@@ -1013,7 +1125,7 @@ priv fn back_solve<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, s
 // Element (i, j) of l depends on the leading j + 1 rows of a and on the start of row i. So only the leading block
 // up to the last selected column takes part, and single rows below it. The rule works on those parts alone, because
 // a solve with all of l would connect the slopes to every element of it when differentiating again.
-priv fn pull_cholesky<T: Element + Copy + std.Storable>(mut g: Graph<T>, l: Node, slope: Slope, a: Node, mut slopes: Vec<Option<Slope>>) needs { blas.Blas } fails { Error, blas.Error } {
+priv fn pull_cholesky<T: Element + Copy + std.Storable>(mut g: Graph<T>, l: Node, slope: Slope, a: Node, mut slopes: Vec<Pending>) needs { blas.Blas } fails { Error, blas.Error } {
     let n = g.value(l)?.shape()[0]
     let ends: Vec<u64> = []
     for i in 0..n { ends.push(i + 1) }
@@ -1101,7 +1213,7 @@ priv fn cholesky_reach<T: Element + Copy + std.Storable>(support: [T], n: u64) -
 }
 
 // Add a slope to what a node already received, after undoing any broadcasting.
-priv fn give<T: Element + Copy + std.Storable>(mut g: Graph<T>, to: Node, s: Node, support: Option<Node>, mut slopes: Vec<Option<Slope>>) fails { Error } {
+priv fn give<T: Element + Copy + std.Storable>(mut g: Graph<T>, to: Node, s: Node, support: Option<Node>, mut slopes: Vec<Pending>) fails { Error } {
     let shape = g.value(to)?.shape().to_vec()
     // Select before adding broadcast lanes. Recording the selection makes it
     // apply again when differentiating this slope.
@@ -1123,7 +1235,7 @@ priv fn give<T: Element + Copy + std.Storable>(mut g: Graph<T>, to: Node, s: Nod
 
 // Choice, addition, contraction and moving elements already produce zero in inactive lanes.
 // Only earlier operations need support, since inputs end the reverse walk.
-priv fn pass_selected<T: Element + Copy + std.Storable>(mut g: Graph<T>, to: Node, s: Node, support: Option<Node>, mut slopes: Vec<Option<Slope>>) fails { Error } {
+priv fn pass_selected<T: Element + Copy + std.Storable>(mut g: Graph<T>, to: Node, s: Node, support: Option<Node>, mut slopes: Vec<Pending>) fails { Error } {
     let shape = g.value(to)?.shape().to_vec()
     let next: Option<Node> = .None
     if support is .Some(n) && !(g.entries[to.at].step is .Input) {
@@ -1132,10 +1244,14 @@ priv fn pass_selected<T: Element + Copy + std.Storable>(mut g: Graph<T>, to: Nod
     merge_slope(mut g, to, sum_to(mut g, s, shape)?, next, mut slopes)?
 }
 
-priv fn merge_slope<T: Element + Copy + std.Storable>(mut g: Graph<T>, to: Node, s: Node, support: Option<Node>, mut slopes: Vec<Option<Slope>>) fails { Error } {
+priv fn merge_slope<T: Element + Copy + std.Storable>(mut g: Graph<T>, to: Node, s: Node, support: Option<Node>, mut slopes: Vec<Pending>) fails { Error } {
     let part = s
     let next = support
-    if slopes[to.at] is .Some(old) {
+    if slopes[to.at] is .Group(i) {
+        g.groups[i].push(Contribution { slope: Slope { value: s, support }, section: .None })
+        return
+    }
+    if slopes[to.at] is .Ready(old) {
         part = g.add(old.value, part)?
         let merged: Option<Node> = .None
         if old.support is .Some(x) {
@@ -1143,5 +1259,5 @@ priv fn merge_slope<T: Element + Copy + std.Storable>(mut g: Graph<T>, to: Node,
         }
         next = merged
     }
-    slopes[to.at] = .Some(Slope { value: part, support: next })
+    slopes[to.at] = .Ready(Slope { value: part, support: next })
 }

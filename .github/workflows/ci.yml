@@ -22,11 +22,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [linux-x86_64, macos-arm64]
+        platform: [linux-x86_64, linux-arm64, macos-arm64]
         part: [check, programs]
         include:
           - platform: linux-x86_64
             os: ubuntu-24.04
+          - platform: linux-arm64
+            os: ubuntu-24.04-arm
           - platform: macos-arm64
             os: macos-15
     name: ${{ matrix.part }} (${{ matrix.platform }})
@@ -51,6 +53,8 @@ jobs:
         include:
           - platform: linux-x86_64
             os: ubuntu-24.04
+          - platform: linux-arm64
+            os: ubuntu-24.04-arm
           - platform: macos-arm64
             os: macos-15
     runs-on: ${{ matrix.os }}

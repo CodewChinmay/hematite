@@ -40,6 +40,11 @@ all take the same list. Start with [a small complete program](README.md#train-a-
   median on one thread of an Apple M4 ([raw results](benchmarks/results/apple-m4-images.json)).
 - A [small training program](examples/xor.blood), complete in 38 lines.
 
+**Speed and memory**
+
+- Slices of one graph node share one gradient array. For 2,000 rows of 100 f64 values, peak memory fell from 3.90 GB to 20.87 MB on an
+  Apple M4. This matters when a program cuts one large array into many slices. Higher derivatives can round differently.
+
 **Not included:** GPU support, threads, batch normalization, and recurrent and attention layers. The state of an optimizer cannot be saved yet.
 
 **Upgrading from v0.4.0**

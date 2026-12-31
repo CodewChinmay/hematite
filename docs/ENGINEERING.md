@@ -1190,6 +1190,48 @@ other workloads, and is reported only if it is above the limit again.
   from the pull request reaches a shell. No pull request from a fork has tried it yet.
 - `direct` is left out because it calls BLAS without Hematite.
 
+## 2026-12-31 · Gradients of many slices (#68)
+
+On 39218ee each slice scattered its slope and its support into separate arrays the size of the source.
+Adding the slopes kept another full array per addition. Even an input allocated support before discarding it.
+A regression that counts full arrays in the backward pass found 192 for 64 rows. It now allows two,
+the broadcast seed and the result.
+
+The reverse walk now saves the slope and positions of each slice until it reaches the source.
+It includes uses of the whole node in the same order. One graph step writes the sum. Its derivative
+reads the same positions in reverse order. A non-input can also need an array marking which elements
+participate. An inactive zero must stay zero even through a singular operation. A numerical zero alone
+cannot tell us that. Repeated indices within one `take` still use the existing compensated sum.
+
+Each addition rounds to the element type in the original order. A count per element lets us skip
+unselected positions yet keep the sign of zero. A missing term in the old dense sum contributed +0.
+For higher derivatives, grouping the reads can change when paths from different branches meet.
+Their addition order can then change rounding. We did not prove bit equality for every graph.
+
+### Row measurements
+
+Apple M4, Blood 0.0.28, release builds, portable provider. Start with an f64 array of ones of shape
+[n, 100]. Slice each row on axis zero, concatenate in order, sum and differentiate with respect to the input.
+Check the last slope is one. After a warm-up, run each size once with `/usr/bin/time -l`.
+Both memory columns use decimal MB. At 2,000 rows the old resident size varied with memory pressure.
+The new times rounded to 0.00 s, so we also timed five separate invocations with Python's
+`time.perf_counter`. Times below are medians including process startup.
+
+| Rows | Peak RSS before | After | Peak footprint before | After | Before (ms) | After (ms) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 500 | 429.38 | 8.45 | 427.34 | 6.11 | 29.36 | 3.09 |
+| 1,000 | 1,645.53 | 12.55 | 1,644.42 | 10.21 | 106.23 | 3.73 |
+| 2,000 | 3,898.16 | 20.87 | 6,011.33 | 18.55 | 568.72 | 5.31 |
+
+The first attempt copied a generic element directly from the graph into the output. Blood treated it
+as a borrow of the graph and refused to record the result. Reading a number with `Element.wide`
+and narrowing after each addition worked. Negating the incoming values made all four new guarded tests
+fail. With the fault removed each took less than 0.4 seconds.
+
+The system Python lacked NumPy. With the Blood project's Python on PATH,
+`python3 benchmarks/pull_request.py --base origin/main` measured 0.98 times the base time for
+`train_digits` and 1.01 for `train_images`. The array and science binaries were identical.
+
 ## 2026-12-31 · v0.5.0 pages
 
 - **Why.** A coding agent with only the public pages built a working text model. Yet the README, `llms.txt` and the skill still said that Hematite has no
