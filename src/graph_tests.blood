@@ -51,6 +51,19 @@ test "inverse trigonometric graph gradients follow their domains" {
     }
 }
 
+test "slopes of asin and acos keep their digits close to an endpoint" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        // 1 - 2^-40. The exact slope is 1 / sqrt(2^-39 - 2^-80).
+        let x = g.input(Tensor.scalar<f64>(1.0 - 9.094947017729282e-13).view())
+        let exact = 741455.2001896339
+        let asin = g.value(g.gradient(g.asin(x)?, [x])?[0])?.get([])?
+        let acos = g.value(g.gradient(g.acos(x)?, [x])?[0])?.get([])?
+        assert (asin - exact).abs() <= 4.0e-16 * exact
+        assert (acos + exact).abs() <= 4.0e-16 * exact
+    }
+}
+
 priv fn smooth_math_f32(mut g: Graph<f32>, x: Node, way: u64) -> Node fails { Error } {
     match way {
         0 => g.tanh(x)?,

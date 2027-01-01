@@ -3050,7 +3050,7 @@ they are added one value at a time. The time for rows of three also changes by u
 
 - Added graph methods for the six elementwise math functions. Their backward
   rules use ordinary graph operations, so higher derivatives use the same rules.
-  Inverse sine and cosine use `sqrt(1 - x²)` in the denominator; this gives the
+  Inverse sine and cosine use `sqrt((1 - x) (1 + x))` in the denominator, which keeps its digits close to an endpoint; this gives the
   documented infinite slope at the endpoints and NaN outside the domain.
 - Added finite difference checks for first and second derivatives, and
   independent NumPy gradient comparisons in both element types. The checks use

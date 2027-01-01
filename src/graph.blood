@@ -950,12 +950,13 @@ priv fn pull_math<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, s:
         .Cosh => g.mul(s, g.sinh(a)?)?,
         // The denominator is zero at either endpoint and NaN outside the domain,
         // matching the scalar inverse-trigonometric functions.
+        // (1 - a) (1 + a) keeps the digits that 1 - a² loses close to an endpoint.
         .Asin => {
-            let inside = g.sub(number(mut g, 1.0), g.mul(a, a)?)?
+            let inside = g.mul(g.sub(number(mut g, 1.0), a)?, g.add(number(mut g, 1.0), a)?)?
             g.div(s, g.sqrt(inside)?)?
         },
         .Acos => {
-            let inside = g.sub(number(mut g, 1.0), g.mul(a, a)?)?
+            let inside = g.mul(g.sub(number(mut g, 1.0), a)?, g.add(number(mut g, 1.0), a)?)?
             g.neg(g.div(s, g.sqrt(inside)?)?)?
         },
         .Atan => g.div(s, g.add(number(mut g, 1.0), g.mul(a, a)?)?)?,
