@@ -2983,3 +2983,13 @@ blood-numerics already factors in blocks of 64. We wanted at most twice NumPy's 
   ones is further from the matrix than before, 0.11 units against less than 0.02. That comes from the limit of 8 units of precision for dropping values.
 
 Not checked: Linux, Intel and AMD processors, and sizes above 600 rows.
+
+## 2026-12-31 · Graph rules for hyperbolic and inverse trigonometric math
+
+- Added graph methods for the six elementwise math functions. Their backward
+  rules use ordinary graph operations, so higher derivatives use the same rules.
+  Inverse sine and cosine use `sqrt(1 - x²)` in the denominator; this gives the
+  documented infinite slope at the endpoints and NaN outside the domain.
+- Added finite difference checks for first and second derivatives, and
+  independent NumPy gradient comparisons in both element types. The checks use
+  moderate inputs inside the inverse trigonometric domain.
